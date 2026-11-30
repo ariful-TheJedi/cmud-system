@@ -25,7 +25,9 @@ class TeacherManagementController extends Controller
 
     public function store(TeacherRequest $request, TeacherManagementService $teachers): JsonResponse
     {
-        return response()->json(['data' => $teachers->create($request->validated())], 201);
+        return response()->json([
+            'data' => $teachers->create($request->validated(), $request->file('photo')),
+        ], 201);
     }
 
     public function update(
@@ -33,7 +35,9 @@ class TeacherManagementController extends Controller
         Teacher $teacher,
         TeacherManagementService $teachers,
     ): JsonResponse {
-        return response()->json(['data' => $teachers->update($teacher, $request->validated())]);
+        return response()->json([
+            'data' => $teachers->update($teacher, $request->validated(), $request->file('photo')),
+        ]);
     }
 
     public function destroy(Teacher $teacher, TeacherManagementService $teachers): JsonResponse

@@ -34,7 +34,11 @@ class StudentPaymentController extends Controller
 
         return response()->json([
             'message' => $result['idempotent_replay'] ? 'This payment was already recorded.' : 'Tuition payment recorded successfully.',
-            'data' => [...$result['payment'], 'idempotent_replay' => $result['idempotent_replay']],
+            'data' => [
+                ...$result['payment'],
+                'enrollment_status' => $result['enrollment_status'],
+                'idempotent_replay' => $result['idempotent_replay'],
+            ],
         ], $result['idempotent_replay'] ? 200 : 201);
     }
 

@@ -1,20 +1,21 @@
 import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem } from '@/types';
 import { Head } from '@inertiajs/react';
-import { BookOpen, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, Eye, GraduationCap, Layers3, LoaderCircle, Pencil, Plus, Search, Settings2, Trash2, Users, X } from 'lucide-react';
+import { BookOpen, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, Eye, GraduationCap, Layers3, LoaderCircle, MapPin, Pencil, Plus, Search, Settings2, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 type InstituteOption = { id: number; name: string };
-type BranchOption = { id: number; institute_id: number; name: string };
+type BranchOption = { id: number; institute_id?: number; name: string };
 type CourseOption = { id: number; code: string; name: string; institute_id?: number };
 type PickerOption = { id: number; name: string; code?: string; course?: Pick<CourseOption, 'name' | 'code'> };
 type SubjectOption = { id: number; code: string; name: string; courses?: CourseOption[]; course_stages?: Array<{ id: number; code: string; name: string; course?: CourseOption }> };
 type CourseStageRecord = { id: number; code: string; name: string; sequence_number: number; duration_months: number; certificate_enabled: boolean; requires_exam: boolean; subjects: SubjectOption[] };
-type CourseRecord = CourseOption & { institute_id: number; description: string | null; duration_months: number; completion_period_months: number; course_mode: string; is_active: boolean; institute?: InstituteOption; subjects: SubjectOption[]; stages?: CourseStageRecord[]; batches: BatchRecord[] };
+type CoursePriceVersion = { amount: string; branch_id: number | null; effective_from: string; effective_to: string | null; status: string };
+type CourseRecord = CourseOption & { institute_id: number; description: string | null; duration_months: number; completion_period_months: number; course_mode: string; is_active: boolean; institute?: InstituteOption; price_versions?: CoursePriceVersion[]; subjects: SubjectOption[]; stages?: CourseStageRecord[]; batches: BatchRecord[] };
 type BatchRecord = { id: number; course_id: number; branch_id: number; code: string; name: string; admission_opens_on?: string | null; admission_closes_on?: string | null; starts_on: string; expected_ends_on: string; actual_ends_on?: string | null; status: string; capacity: number | null; enrolled_students_count?: number; course?: CourseOption; branch?: BranchOption };
 type SubjectRecord = SubjectOption & { description: string | null; is_active: boolean; teachers?: Array<{ id: number; full_name: string }> };
 type SubjectAssignment = { subject_id: number; teaching_role: string; is_active: boolean; notes: string };
-type TeacherRecord = { id: number; institute_id: number; stuff_id: number | null; teacher_code: string; full_name: string; phone: string; email: string | null; qualification: string | null; specialization: string | null; designation: string | null; organization: string | null; bmdc_number: string | null; address: string | null; photo_path: string | null; is_active: boolean; notes: string | null; institute?: InstituteOption; subjects: Array<SubjectOption & { pivot: { teaching_role: string | null; is_active: boolean; notes: string | null } }>; branches: BranchOption[] };
+type TeacherRecord = { id: number; institute_id: number; stuff_id: number | null; teacher_code: string; full_name: string; phone: string; email: string | null; qualification: string | null; specialization: string | null; designation: string | null; organization: string | null; bmdc_number: string | null; address: string | null; photo_path: string | null; photo_url: string | null; is_active: boolean; notes: string | null; institute?: InstituteOption; subjects: Array<SubjectOption & { pivot: { teaching_role: string | null; is_active: boolean; notes: string | null } }>; branches: BranchOption[] };
 type PageData<T> = { data: T[]; current_page: number; last_page: number; from: number | null; to: number | null; total: number };
 type Section = 'courses' | 'batches' | 'subjects' | 'teachers';
 type FormState = Record<string, unknown>;
@@ -65,7 +66,7 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
         ...init,
         headers: {
             Accept: 'application/json',
-            ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+            ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
             ...init?.headers,
         },
         credentials: 'same-origin',
@@ -90,7 +91,7 @@ function createForm(section: Section): FormState {
         case 'subjects':
             return { code: '', name: '', description: '', is_active: true };
         case 'teachers':
-            return { institute_id: '', teacher_code: '', full_name: '', phone: '', email: '', qualification: '', specialization: '', designation: '', organization: '', bmdc_number: '', address: '', is_active: true, notes: '', subject_assignments: [], branch_ids: [] };
+            return { institute_id: '', teacher_code: '', full_name: '', phone: '', email: '', qualification: '', specialization: '', designation: '', organization: '', bmdc_number: '', address: '', photo: null, photo_url: null, is_active: true, notes: '', subject_assignments: [], branch_ids: [] };
     }
 }
 
@@ -200,7 +201,12 @@ export default function CatalogPage({ section, institutes, branches }: Managemen
                 return;
             }
         }
-        setEditor({ section, id: null, form: createForm(section) });
+        const form = createForm(section);
+        if (section === 'batches') {
+            // Preserve the branch selected from Academy settings while the user chooses a course.
+            form.branch_id = new URLSearchParams(window.location.search).get('branch_id') ?? '';
+        }
+        setEditor({ section, id: null, form });
     }
 
     // Translate API relationship objects into the ID collections expected by edit controls.
@@ -320,10 +326,27 @@ export default function CatalogPage({ section, institutes, branches }: Managemen
                 else if (payload[numberField] !== undefined && payload[numberField] !== null) payload[numberField] = Number(payload[numberField]);
             }
             const path = `/api/v1/academy-catalog/${editor.section}${editor.id ? `/${editor.id}` : ''}`;
-            const result = await apiRequest<{ message?: string }>(path, {
-                method: editor.id ? 'PUT' : 'POST',
-                body: JSON.stringify(payload),
-            });
+            let result: { message?: string };
+            if (editor.section === 'teachers') {
+                const formData = new FormData();
+                const teacherPayload = { ...payload };
+                delete teacherPayload.photo;
+                delete teacherPayload.photo_path;
+                delete teacherPayload.photo_url;
+                formData.append('data', JSON.stringify(teacherPayload));
+                if (payload.photo instanceof File) formData.append('photo', await optimizeTeacherPhoto(payload.photo));
+                if (editor.id !== null) formData.append('_method', 'PUT');
+
+                result = await apiRequest<{ message?: string }>(path, {
+                    method: 'POST',
+                    body: formData,
+                });
+            } else {
+                result = await apiRequest<{ message?: string }>(path, {
+                    method: editor.id ? 'PUT' : 'POST',
+                    body: JSON.stringify(payload),
+                });
+            }
             if (editor.section === 'courses' && editor.id !== null && Array.isArray(payload.stages)) {
                 // Stage links are synchronized on the stage endpoint, keeping modules independent.
                 const stageAssignments = payload.stages as Array<{ id?: number; subject_ids?: number[] }>;
@@ -346,7 +369,7 @@ export default function CatalogPage({ section, institutes, branches }: Managemen
 
     /** Create a course and attach existing reusable modules through course or stage pivots. */
     async function createCourseFromDialog(form: FormState): Promise<void> {
-        const instituteId = Number(institutes[0]?.id);
+        const instituteId = Number(form.institute_id);
         if (!instituteId) throw new Error('No institute is available to own this course.');
 
         const asMonths = (value: unknown, unit: unknown) => {
@@ -457,13 +480,60 @@ export default function CatalogPage({ section, institutes, branches }: Managemen
     );
 }
 
+/** Resize large teacher portraits below the PHP upload limit before sending multipart data. */
+async function optimizeTeacherPhoto(file: File): Promise<File> {
+    const maximumBytes = 1_700_000;
+    if (file.size <= maximumBytes) return file;
+
+    const image = await createImageBitmap(file);
+    try {
+        const maximumDimension = 1600;
+        let scale = Math.min(1, maximumDimension / Math.max(image.width, image.height));
+
+        while (scale >= 0.25) {
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(image.width * scale));
+            canvas.height = Math.max(1, Math.round(image.height * scale));
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Your browser could not prepare this teacher photo.');
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+            for (const quality of [0.86, 0.76, 0.66, 0.56]) {
+                const blob = await new Promise<Blob>((resolve, reject) => {
+                    canvas.toBlob((result) => result ? resolve(result) : reject(new Error('Your browser could not prepare this teacher photo.')), 'image/jpeg', quality);
+                });
+                if (blob.size <= maximumBytes) {
+                    return new File([blob], 'teacher-photo.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+                }
+            }
+
+            scale *= 0.8;
+        }
+
+        throw new Error('This photo is too large to prepare for upload. Choose a smaller image.');
+    } finally {
+        image.close();
+    }
+}
+
 function tableHeaders(section: Section): string[] {
     switch (section) {
-        case 'courses': return ['Course', 'Institute', 'Duration', 'Modules', 'Status'];
+        case 'courses': return ['Course', 'Course price', 'Duration', 'Modules', 'Branches', 'Status'];
         case 'batches': return ['Batch', 'Course', 'Branch', 'Starts', 'Students / capacity', 'Status'];
         case 'subjects': return ['Module / subject', 'Code', 'Status'];
         case 'teachers': return ['Teacher', 'Status', 'Phone', 'Modules / subjects', 'Branches'];
     }
+}
+
+/** Display the approved default course fee that applies today, if it is configured. */
+function currentCoursePrice(course: CourseRecord): string {
+    const today = new Date().toISOString().slice(0, 10);
+    const price = course.price_versions?.find((version) => version.branch_id === null
+        && version.status === 'approved'
+        && version.effective_from.slice(0, 10) <= today
+        && (!version.effective_to || version.effective_to.slice(0, 10) >= today));
+
+    return price ? Number(price.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Not set';
 }
 
 function recordLabel(section: Section, record: CourseRecord | BatchRecord | SubjectRecord | TeacherRecord): string {
@@ -492,11 +562,12 @@ function ManagementRow({ section, record, onView, onEdit, onDelete }: { section:
     const cells: ReactNode[] = [];
     if (section === 'courses') {
         const course = record as CourseRecord;
-        cells.push(<CellTitle key="title" title={course.name} subtitle={course.code} />, <span key="institute" className="text-sm text-slate-600">{course.institute?.name ?? '—'}</span>, <span key="duration" className="text-sm text-slate-600">{course.duration_months} mo · max {course.completion_period_months} mo</span>, <span key="modules" className="inline-flex items-center gap-1.5 text-sm text-slate-600"><BookOpen size={14} /> {course.subjects?.length ?? 0}</span>, <StatusBadge key="status" active={course.is_active} />);
+        const branchNames = [...new Map(course.batches.filter((batch) => batch.branch).map((batch) => [batch.branch_id, batch.branch!.name])).values()];
+        cells.push(<CellTitle key="title" title={course.name} subtitle={course.code} />, <span key="price" className="text-sm font-medium text-slate-700">{currentCoursePrice(course)}</span>, <span key="duration" className="text-sm text-slate-600">{course.duration_months} mo · max {course.completion_period_months} mo</span>, <span key="modules" className="inline-flex items-center gap-1.5 text-sm text-slate-600"><BookOpen size={14} /> {course.subjects?.length ?? 0}</span>, <span key="branches" className="max-w-56 text-sm text-slate-600" title={branchNames.join(', ')}>{branchNames.join(', ') || 'No batches yet'}</span>, <StatusBadge key="status" active={course.is_active} />);
     } else if (section === 'batches') {
         const batch = record as BatchRecord;
         const capacity = batch.capacity === null ? 'Unlimited' : batch.capacity;
-        cells.push(<CellTitle key="title" title={batch.name} subtitle={batch.code} />, <span key="course" className="text-sm text-slate-600">{batch.course?.name ?? '—'}</span>, <span key="branch" className="text-sm text-slate-600">{batch.branch?.name ?? '—'}</span>, <span key="starts" className="text-sm text-slate-600">{batch.starts_on}</span>, <span key="enrollment-count" className="text-sm font-medium text-slate-700">{batch.enrolled_students_count ?? 0}<span className="text-slate-400"> / {capacity}</span></span>, <StatusBadge key="status" label={batch.status} active={batch.status === 'active' || batch.status === 'open'} />);
+        cells.push(<CellTitle key="title" title={batch.name} subtitle={batch.code} />, <span key="course" className="text-sm text-slate-600">{batch.course?.name ?? '—'}</span>, <span key="branch" className="inline-flex items-center gap-1.5 rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-cyan-900"><MapPin size={13} aria-hidden="true" />{batch.branch?.name ?? 'Branch unavailable'}</span>, <span key="starts" className="text-sm text-slate-600">{batch.starts_on}</span>, <span key="enrollment-count" className="text-sm font-medium text-slate-700">{batch.enrolled_students_count ?? 0}<span className="text-slate-400"> / {capacity}</span></span>, <StatusBadge key="status" label={batch.status} active={batch.status === 'active' || batch.status === 'open'} />);
     } else if (section === 'subjects') {
         const subject = record as SubjectRecord;
         cells.push(<CellTitle key="title" title={subject.name} subtitle={subject.description ?? 'Independent module'} />, <span key="code" className="font-mono text-xs text-slate-600">{subject.code}</span>, <StatusBadge key="status" active={subject.is_active} />);
@@ -529,6 +600,15 @@ function RecordDetailsModal({ section, record, onClose }: { section: Section; re
     return <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#10233B]/55 p-4 backdrop-blur-[1px]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <section role="dialog" aria-modal="true" aria-labelledby="academy-record-title" className="my-auto max-h-[calc(100vh-2rem)] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
             <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-6 py-5"><div><p className="text-[10px] font-bold tracking-[0.15em] text-[#087586] uppercase">Academy record</p><h2 id="academy-record-title" className="mt-1 text-lg font-semibold text-[#17375C]">{recordLabel(section, record)}</h2></div><button type="button" onClick={onClose} aria-label="Close record details" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></header>
+            {section === 'teachers' && (() => {
+                const teacher = record as TeacherRecord;
+                return <section aria-label="Teacher profile photo" className="flex items-center gap-4 border-b border-slate-100 bg-slate-50/70 px-6 py-5">
+                    {teacher.photo_url
+                        ? <img src={teacher.photo_url} alt={`${teacher.full_name} profile`} className="size-24 rounded-full border border-slate-200 bg-white object-cover shadow-sm" />
+                        : <span className="grid size-24 place-items-center rounded-full border border-slate-200 bg-white text-3xl font-semibold text-[#087586]">{teacher.full_name.slice(0, 1).toUpperCase()}</span>}
+                    <div><p className="font-semibold text-[#17375C]">{teacher.full_name}</p><p className="mt-1 text-sm text-slate-500">{teacher.photo_url ? 'Profile photo' : 'No profile photo uploaded'}</p></div>
+                </section>;
+            })()}
             <dl className="grid gap-4 p-6 sm:grid-cols-2">{details.map(([label, value]) => <div key={label} className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-3"><dt className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase">{label}</dt><dd className="mt-1.5 break-words text-sm text-slate-700">{value}</dd></div>)}</dl>
             {section === 'subjects' && <SubjectCourseAssignments subject={record as SubjectRecord} />}
             {section === 'courses' && <CourseRelationships course={record as CourseRecord} />}
@@ -561,8 +641,13 @@ function CourseRelationships({ course }: { course: CourseRecord }) {
     const stages = [...(course.stages ?? [])].sort((left, right) => left.sequence_number - right.sequence_number);
     const modules = [...new Map([...(course.subjects ?? []), ...stages.flatMap((stage) => stage.subjects ?? [])].map((module) => [module.id, module])).values()];
     const batches = (course.batches ?? []).filter((batch) => ['active', 'open', 'upcoming', 'ongoing'].includes(batch.status.toLowerCase()));
+    const branches = Array.from(new Map(course.batches.filter((batch) => batch.branch).map((batch) => [batch.branch_id, batch.branch!])).values());
 
     return <div className="space-y-5 px-6 pb-6">
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <header className="border-b border-slate-100 bg-slate-50/70 px-4 py-3"><h3 className="text-sm font-semibold text-[#17375C]">Branches offering this course</h3></header>
+            {branches.length ? <ul className="flex flex-wrap gap-2 p-4">{branches.map((branch) => <li key={branch.id} className="rounded-full bg-cyan-50 px-3 py-1.5 text-sm font-medium text-cyan-900">{branch.name}</li>)}</ul> : <p className="px-4 py-5 text-sm text-slate-500">No batches have linked this course to a branch yet.</p>}
+        </section>
         <section aria-labelledby="course-modules-title" className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <header className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-3">
                 <div className="flex items-center gap-2"><BookOpen size={16} className="text-[#087586]" /><h3 id="course-modules-title" className="text-sm font-semibold text-[#17375C]">Modules / subjects</h3></div>
@@ -612,6 +697,17 @@ function TeacherSubjectAssignments({ teacher }: { teacher: TeacherRecord }) {
 
 function EditorModal({ section, id, form, institutes, branches, courses, subjects, saving, error, onChange, onClose, onDelete, onDeleteBatch, onSubmit }: { section: Section; id: number | null; form: FormState; institutes: InstituteOption[]; branches: BranchOption[]; courses: CourseRecord[]; subjects: SubjectOption[]; saving: boolean; error: string; onChange: (name: string, value: unknown) => void; onClose: () => void; onDelete?: () => void; onDeleteBatch: (batch: BatchRecord) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
     const title = `${id ? 'Edit' : 'Add'} ${sectionLabels[section]}`;
+    const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+    useEffect(() => {
+        if (!(form.photo instanceof File)) {
+            setPhotoPreview(null);
+            return;
+        }
+
+        const previewUrl = URL.createObjectURL(form.photo);
+        setPhotoPreview(previewUrl);
+        return () => URL.revokeObjectURL(previewUrl);
+    }, [form.photo]);
     const input = (name: string, label: string, type = 'text', required = false, extra: Record<string, string> = {}) => <FormInput key={name} name={name} label={label} type={type} required={required} value={form[name] == null ? '' : String(form[name])} extra={extra} onChange={(value) => onChange(name, type === 'number' ? (value === '' ? '' : Number(value)) : value)} />;
     const select = (name: string, label: string, options: Array<{ id: number | string; name: string }>, required = false, afterChange?: (value: string) => void, disabled = false) => <label key={name} className="block text-xs font-medium text-slate-600">{label}{required && <span className="ml-1 text-rose-500">*</span>}<select required={required} disabled={disabled} value={String(form[name] ?? '')} onChange={(event) => { const value = event.target.value; onChange(name, value ? Number(value) : ''); afterChange?.(value); }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#16828D] disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"><option value="">Select {label.toLowerCase()}</option>{options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>;
 
@@ -648,7 +744,7 @@ function EditorModal({ section, id, form, institutes, branches, courses, subject
                     {id !== null && <CourseBatchManager batches={Array.isArray(form.batches) ? form.batches as BatchRecord[] : []} onDelete={onDeleteBatch} />}
                 </>}
                 {section === 'batches' && <div className="grid gap-4 sm:grid-cols-2">
-                    <div className="rounded-xl border border-cyan-100 bg-cyan-50/60 p-4 sm:col-span-2">{select('course_id', 'Assign batch to course', courses, true, () => onChange('branch_id', ''))}<p className="mt-2 text-xs text-slate-600">The batch belongs to this course. Its branch options are limited to the course’s institute.</p></div>{select('branch_id', 'Branch', batchBranches, true, undefined, !selectedBatchCourse)}{input('code', 'Batch code', 'text', true)}{input('name', 'Batch name', 'text', true)}{input('admission_opens_on', 'Admission opens', 'date')}{input('admission_closes_on', 'Admission closes', 'date')}{input('starts_on', 'Starts on', 'date', true)}{input('expected_ends_on', 'Expected end date', 'date', true)}{input('actual_ends_on', 'Actual end date', 'date')}{input('capacity', 'Student capacity (blank means unlimited)', 'number', false, { min: '1' })}
+                    <div className="rounded-xl border border-cyan-100 bg-cyan-50/60 p-4 sm:col-span-2">{select('course_id', 'Assign batch to course', courses, true, (value) => { const nextCourse = courses.find((course) => course.id === Number(value)); const currentBranch = branches.find((branch) => branch.id === Number(form.branch_id)); if (!nextCourse || currentBranch?.institute_id !== nextCourse.institute_id) onChange('branch_id', ''); })}<p className="mt-2 text-xs text-slate-600">This batch links the course to one branch. That branch then shows the course as available for enrollment.</p></div>{select('branch_id', 'Branch', batchBranches, true, undefined, !selectedBatchCourse)}{input('code', 'Batch code', 'text', true)}{input('name', 'Batch name', 'text', true)}{input('admission_opens_on', 'Admission opens', 'date')}{input('admission_closes_on', 'Admission closes', 'date')}{input('starts_on', 'Starts on', 'date', true)}{input('expected_ends_on', 'Expected end date', 'date', true)}{input('actual_ends_on', 'Actual end date', 'date')}{input('capacity', 'Student capacity (blank means unlimited)', 'number', false, { min: '1' })}
                     <SelectTextField label="Batch status" value={String(form.status ?? 'active')} options={['active', 'open', 'upcoming', 'ongoing', 'inactive', 'completed', 'cancelled']} onChange={(value) => onChange('status', value)} />
                     <div className="sm:col-span-2">{input('notes', 'Notes')}</div>
                 </div>}
@@ -657,6 +753,13 @@ function EditorModal({ section, id, form, institutes, branches, courses, subject
                     <SelectTextField label="Subject status" value={form.is_active === false ? 'inactive' : 'active'} options={['active', 'inactive']} onChange={(value) => onChange('is_active', value === 'active')} />
                 </div>}
                 {section === 'teachers' && <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:col-span-2">
+                        {photoPreview || typeof form.photo_url === 'string' ? <img src={photoPreview ?? String(form.photo_url)} alt="Teacher profile preview" className="size-20 rounded-full border border-slate-200 object-cover" /> : <span className="grid size-20 shrink-0 place-items-center rounded-full bg-cyan-50 text-2xl font-semibold text-[#087586]">{String(form.full_name || 'T').slice(0, 1).toUpperCase()}</span>}
+                        <label className="block flex-1 text-xs font-medium text-slate-600">Profile photo (optional)
+                            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => onChange('photo', event.target.files?.[0] ?? null)} className="mt-2 block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-cyan-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#087586] hover:file:bg-cyan-100" />
+                            <span className="mt-1 block text-[11px] text-slate-500">JPG, PNG, or WebP. Larger photos are resized automatically before upload. Selecting a new image replaces the current photo.</span>
+                        </label>
+                    </div>
                     {select('institute_id', 'Institute', institutes, true)}{input('teacher_code', 'Teacher code', 'text', true)}{input('full_name', 'Full name', 'text', true)}{input('phone', 'Phone', 'tel', true)}{input('email', 'Email', 'email')}{input('qualification', 'Qualification')}{input('specialization', 'Specialization')}{input('designation', 'Designation')}{input('organization', 'Organization')}{input('bmdc_number', 'BMDC number')}<div className="sm:col-span-2">{input('address', 'Address')}</div><div className="sm:col-span-2">{input('notes', 'Notes')}</div>
                     <div className="sm:col-span-2"><CheckList title="Branch assignments" options={branches} selected={Array.isArray(form.branch_ids) ? form.branch_ids as number[] : []} onToggle={(branchId, checked) => toggleId('branch_ids', branchId, checked)} emptyText="No branches are available." /></div>
                     <div className="sm:col-span-2"><SearchableMultiSelect title="Assigned modules / subjects" options={subjects} selected={Array.isArray(form.subject_assignments) ? (form.subject_assignments as SubjectAssignment[]).map((assignment) => assignment.subject_id) : []} onToggle={toggleTeacherSubject} emptyText="Create modules / subjects first to assign them to a teacher." /></div>
@@ -682,7 +785,7 @@ function CourseSetupForm({ form, institutes, subjects, select, input, onChange, 
     form: FormState;
     institutes: InstituteOption[];
     subjects: SubjectOption[];
-    select: (name: string, label: string, options: Array<{ id: number | string; name: string }>, required?: boolean) => ReactNode;
+    select: (name: string, label: string, options: Array<{ id: number | string; name: string }>, required?: boolean, afterChange?: (value: string) => void) => ReactNode;
     input: (name: string, label: string, type?: string, required?: boolean, extra?: Record<string, string>) => ReactNode;
     onChange: (name: string, value: unknown) => void;
     toggleId: (field: string, idValue: number, checked: boolean) => void;
@@ -697,7 +800,7 @@ function CourseSetupForm({ form, institutes, subjects, select, input, onChange, 
 
     return <div className="grid gap-5">
         <div className="grid gap-4 sm:grid-cols-2">
-            {input('code', 'Course code', 'text', true)}{input('name', 'Course name', 'text', true)}
+            {select('institute_id', 'Institute', institutes, true)}{input('code', 'Course code', 'text', true)}{input('name', 'Course name', 'text', true)}
             {durationField('course_duration', 'course_duration_unit', 'Course duration')}{durationField('course_validity', 'course_validity_unit', 'Course validity')}
             <SelectTextField label="Course mode" value={String(form.course_mode ?? 'offline')} options={['online', 'offline', 'dual']} onChange={(value) => onChange('course_mode', value)} />
             <div className="sm:col-span-2">{input('description', 'Description')}</div>

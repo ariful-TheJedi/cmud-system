@@ -66,6 +66,8 @@ Route::get('students/search', [StudentController::class, 'billingSearch'])
     ->middleware(['web', 'auth', \App\Http\Middleware\RequireBillingBranch::class])->name('students.finance.search');
 Route::get('students', [StudentController::class, 'index'])->name('students.index');
 Route::get('students/{studentCode}', [StudentController::class, 'show'])->name('students.show');
+Route::get('students/{studentCode}/enrollment-lookup', [StudentEnrollmentController::class, 'lookup'])
+    ->name('students.enrollments.lookup');
 Route::get('students/{studentCode}/academic', [StudentAcademicOverviewController::class, 'student'])
     ->name('students.academic');
 Route::get('students/{studentCode}/certificates', [CertificateOverviewController::class, 'student'])
@@ -82,6 +84,7 @@ Route::post('students/admissions', [StudentAdmissionController::class, 'store'])
 Route::post('student/admission', [StudentAdmissionController::class, 'store'])
     ->name('student.admission.store');
 Route::post('students/{studentCode}/enrollments', [StudentEnrollmentController::class, 'store'])
+    ->middleware('web')
     ->name('students.enrollments.store');
 
 // Enrollment assignment and status changes are recorded independently per enrollment.

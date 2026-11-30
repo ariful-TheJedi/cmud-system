@@ -19,8 +19,8 @@ class ExamControlStatusRequest extends FormRequest
             'status' => ['required', Rule::in([
                 'eligible', 'paper_submitted', 'pending_result', 'passed', 'failed', 'retake', 'absent', 'incomplete',
             ])],
-            'exam_name' => ['required_if:status,eligible,retake', 'string', 'max:255'],
-            'exam_date' => ['required_if:status,eligible,retake', 'date'],
+            'exam_name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'exam_date' => ['sometimes', 'nullable', 'date'],
             'total_marks' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'obtained_marks' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'grade' => ['sometimes', 'nullable', 'string', 'max:50'],

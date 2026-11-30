@@ -19,25 +19,27 @@
 
 ## 1. Goal
 
-Register a student with personal/contact details, qualifications, admission date, course and batch; assign a unique student ID.
+Register a student with personal/contact details, qualifications, and admission date; assign a unique student ID. Course enrollment is a separate workflow.
 
 ## 2. Requirements & rules
 
 - Capture the approved required student fields and admission date.
-- Select an existing institute, branch, course and batch; validate their relationships.
-- Create **one student identity** (`students`) and a linked course enrollment (`enrollments`) when the approved admission workflow requires both.
+- Select an active admission branch and validate its relationship to the institute.
+- Create **one student identity** (`students`) during admission. Course enrollment is created later through its own workflow.
+- Keep admission (`students`), course enrollment (`enrollments`), and tuition receipts (`student_tuition_payments`) as separate records with their existing relationships.
+- A later course enrollment starts with `pending_payment`. Record the initial tuition payment separately against that enrollment, and activate it only after a confirmed payment.
 - A student may enroll in multiple courses without duplicate registration.
 - Generate a unique `student_code` using FTR-SAM-01-003.
 - Check possible duplicates using FTR-SAM-01-002.
 - Require authenticated, authorized staff.
-- Save student and enrollment atomically using a database transaction.
-- Return student and enrollment identifiers on success.
+- Save the student atomically using a database transaction.
+- Return the student identifier on success.
 
-**Not included:** Documents, profile editing, student search, enrollment changes, tuition, or payment processing.
+**Not included:** Documents, profile editing, student search, and payment collection UI. The finance module remains responsible for recording and verifying tuition payments.
 
 ## 3. Dependencies & API
 
-- **Models:** `Student`, `Enrollment`, `Institute`, `Branch`, `Course`, `Batch`.
+- **Models:** `Student`, `Institute`, `Branch`.
 - **Modules:** Students & Academy (owner), Institute & Branches (lookup), Security (permission), Finance (downstream).
 - **Dependencies:** FTR-SAM-01-002, FTR-SAM-01-003.
 - **API (proposed):** `POST /api/students/admissions` — authenticated; permission to confirm.
@@ -48,8 +50,8 @@ Register a student with personal/contact details, qualifications, admission date
 | Type | Required checks |
 |---|---|
 | Unit | Student-code generation and isolated admission business rules |
-| Feature / API | Valid admission; required-field validation; invalid branch/course/batch relationships; authentication; authorization; duplicate policy |
-| Integration (PostgreSQL) | Student and enrollment persistence; transaction rollback; unique student codes; foreign-key constraints; concurrent admissions |
+| Feature / API | Valid admission without a course or batch; invalid/inactive branch; authentication; authorization; duplicate policy |
+| Integration (PostgreSQL) | Student persistence; unique student codes; foreign-key constraints; concurrent admissions; admission creates no enrollment |
 | Manual (Postman/Bruno) | Login with session/CSRF → submit fictional student → inspect response and PostgreSQL records → test invalid and unauthorized requests |
 
 **Suggested files:**
@@ -63,7 +65,7 @@ Run targeted Pest tests on a **separate PostgreSQL test database**, followed by 
 
 - [ ] Approved admission rules implemented.
 - [ ] Authentication and authorization enforced.
-- [ ] Student and enrollment records created correctly.
+- [ ] Student is created without an enrollment.
 - [ ] Unique student code generated.
 - [ ] Failed operations leave no partial records.
 - [ ] Relevant Pest and regression tests pass.

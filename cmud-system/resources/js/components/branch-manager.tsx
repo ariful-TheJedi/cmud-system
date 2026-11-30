@@ -20,6 +20,7 @@ type Branch = {
     address: string;
     is_active: boolean;
     is_main_branch: boolean;
+    batches?: Array<{ id: number; course_id: number; name: string; code: string; status: string; course?: { id: number; code: string; name: string } }>;
 };
 
 type BranchDraft = Omit<Branch, 'id'> & { id?: number };
@@ -255,6 +256,13 @@ export default function BranchManager({
                                             <p className="mt-1 text-xs leading-5 text-slate-500 sm:col-span-2">
                                                 {branch.address}
                                             </p>
+                                        </div>
+                                        <div className="mt-4 rounded-xl bg-slate-50 p-3 sm:col-span-2">
+                                            <p className="text-xs font-semibold text-slate-600">Assigned courses and batches</p>
+                                            {branch.batches?.length ? <ul className="mt-2 space-y-2">{Array.from(new Map(branch.batches.filter((batch) => batch.course).map((batch) => [batch.course_id, batch.course!])).values()).map((course) => {
+                                                const courseBatches = branch.batches!.filter((batch) => batch.course_id === course.id);
+                                                return <li key={course.id} className="text-sm text-slate-700"><span className="font-medium">{course.name}</span><span className="ml-1 text-xs text-slate-500">({course.code})</span><span className="ml-2 text-xs text-slate-500">{courseBatches.map((batch) => batch.name).join(', ')}</span></li>;
+                                            })}</ul> : <p className="mt-1 text-xs text-slate-500">No course batches at this branch yet. Add one from Academy → Batches.</p>}
                                         </div>
                                     </div>
                                     <button

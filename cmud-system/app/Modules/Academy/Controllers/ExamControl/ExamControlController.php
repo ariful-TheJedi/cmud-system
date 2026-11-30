@@ -23,6 +23,9 @@ class ExamControlController extends Controller
 
         return response()->json([
             'data' => $students->items(),
+            'summary' => $request->filled('batch_id')
+                ? $examControl->summary((int) $request->validated('batch_id'), $request->user())
+                : ['students' => $students->total(), 'exam_stages' => $students->getCollection()->sum(fn (array $student): int => count($student['stages'])), 'passed_exams' => $students->getCollection()->sum(fn (array $student): int => collect($student['stages'])->where('exam_status', 'passed')->count())],
             'meta' => [
                 'current_page' => $students->currentPage(),
                 'per_page' => $students->perPage(),

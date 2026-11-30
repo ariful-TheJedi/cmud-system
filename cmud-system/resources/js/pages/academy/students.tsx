@@ -146,7 +146,7 @@ type StudentDetails = {
     graduation_year: number | null;
     bmdc_number: string | null;
     status: string;
-    institute: { name: string } | null;
+    institute: { id: number; name: string } | null;
     admission_branch: { id?: number; name: string } | null;
     medical_college: { name: string } | null;
     enrollments: EnrollmentRecord[];
@@ -282,7 +282,6 @@ export default function Students() {
     const [detailLoading, setDetailLoading] = useState(false);
     const [detailError, setDetailError] = useState('');
     const [editingStudentCode, setEditingStudentCode] = useState<string | null>(null);
-    const [editStartedFromDetails, setEditStartedFromDetails] = useState(false);
 
     // Debounce free-text input to avoid an API request for every keystroke.
     useEffect(() => {
@@ -599,7 +598,7 @@ export default function Students() {
                                         <td className="px-5 py-4 text-xs text-slate-500">{student.admitted}</td>
                                         <td className="px-5 py-4"><div className="flex items-center gap-1">
                                             <button type="button" onClick={() => setSelectedStudentCode(student.code)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#008295] opacity-80 transition hover:bg-[#EAF6F7] hover:opacity-100">View <span aria-hidden="true">↗</span></button>
-                                            <button type="button" onClick={() => { setEditStartedFromDetails(false); setEditingStudentCode(student.code); }} className="inline-flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1B365D] transition hover:bg-[#EDF1F7]">Update</button>
+                                            <button type="button" onClick={() => setEditingStudentCode(student.code)} className="inline-flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1B365D] transition hover:bg-[#EDF1F7]">Update</button>
                                         </div></td>
                                     </tr>)}
                                 </tbody>
@@ -624,20 +623,15 @@ export default function Students() {
                     <div className="px-1 pb-4 text-xs text-slate-400"><span>CMUD ERP · Students &amp; Academy</span></div>
                 </div>
             </main>
-            {selectedStudentCode && <StudentDetailModal student={studentDetails} loading={detailLoading} error={detailError} onEdit={() => { setEditStartedFromDetails(true); setEditingStudentCode(selectedStudentCode); }} onClose={() => setSelectedStudentCode(null)} />}
+            {selectedStudentCode && <StudentDetailModal student={studentDetails} loading={detailLoading} error={detailError} onClose={() => setSelectedStudentCode(null)} />}
             {editingStudentCode && <StudentEditModal
                 studentCode={editingStudentCode}
                 onClose={() => setEditingStudentCode(null)}
                 onUpdated={(updated) => {
-                    if (editStartedFromDetails) {
-                        setStudentDetails(updated);
-                        setSelectedStudentCode(updated.student_code);
-                    }
                     setStudents((current) => current.map((student) => student.code === updated.student_code || student.code === editingStudentCode
                         ? { ...student, code: updated.student_code, name: updated.full_name, phone: updated.phone_numbers?.[0] ?? updated.phone, branch: updated.admission_branch?.name ?? student.branch }
                         : student));
                     setEditingStudentCode(null);
-                    setEditStartedFromDetails(false);
                 }}
             />}
         </AppLayout>
@@ -702,15 +696,12 @@ function StatusPill({ status }: { status: string }) {
     return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${style}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{status}</span>;
 }
 
-function StudentDetailModal({ student, loading, error, onClose, onEdit }: { student: StudentDetails | null; loading: boolean; error: string; onClose: () => void; onEdit: () => void }) {
+function StudentDetailModal({ student, loading, error, onClose }: { student: StudentDetails | null; loading: boolean; error: string; onClose: () => void }) {
     return <div className="fixed inset-0 z-40 flex justify-end bg-[#10233B]/45 backdrop-blur-[1px]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <aside role="dialog" aria-modal="true" aria-labelledby="student-detail-title" className="h-full w-full max-w-3xl overflow-y-auto bg-[#F8F9FA] shadow-2xl">
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-6 py-5">
                 <div><p className="text-[10px] font-bold tracking-[0.15em] text-[#008295] uppercase">Student record</p><h2 id="student-detail-title" className="mt-1 text-lg font-semibold text-[#1B365D]">{student?.full_name ?? 'Student details'}</h2></div>
-                <div className="flex items-center gap-2">
-                    {student && <button type="button" onClick={onEdit} className="rounded-lg bg-[#1B365D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#254878]">Edit student</button>}
-                    <button type="button" onClick={onClose} aria-label="Close student details" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button>
-                </div>
+                <button type="button" onClick={onClose} aria-label="Close student details" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button>
             </div>
 
             {loading && <div role="status" className="space-y-5 p-6"><p className="text-sm text-slate-500">Loading student details…</p><div className="animate-pulse space-y-4"><div className="h-28 rounded-2xl bg-white" /><div className="h-48 rounded-2xl bg-white" /><div className="h-56 rounded-2xl bg-white" /></div></div>}
@@ -769,7 +760,6 @@ function StudentDetailModal({ student, loading, error, onClose, onEdit }: { stud
 }
 
 function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: string; onClose: () => void; onUpdated: (student: StudentDetails) => void }) {
-    const [student, setStudent] = useState<StudentDetails | null>(null);
     const [branches, setBranches] = useState<Array<{ id: number; name: string }>>([]);
     const [form, setForm] = useState<StudentUpdatePayload | null>(null);
     const [loading, setLoading] = useState(true);
@@ -789,7 +779,6 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
                 });
                 const result = await response.json() as StudentEditApiResponse;
                 if (!response.ok) throw new Error(response.status === 404 ? 'Student record was not found.' : 'Could not load student information for editing.');
-                setStudent(result.data);
                 setBranches(result.branches);
                 setForm({
                     student_code: result.data.student_code,

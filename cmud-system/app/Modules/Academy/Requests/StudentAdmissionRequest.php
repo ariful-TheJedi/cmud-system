@@ -17,8 +17,6 @@ class StudentAdmissionRequest extends FormRequest
         return [
             'student_code' => ['required', 'string', 'max:255', 'unique:students,student_code'],
             'admission_branch_id' => ['required', 'integer', 'exists:branches,id'],
-            'batch_id' => ['required', 'integer', 'exists:batches,id'],
-            'course_id' => ['sometimes', 'nullable', 'integer', 'exists:courses,id'],
             'admission_date' => ['nullable', 'date'],
             'full_name' => ['required', 'string', 'max:255'],
             'father_name' => ['nullable', 'string', 'max:255'],

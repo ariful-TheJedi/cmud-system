@@ -10,9 +10,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
 
 class Teacher extends Model
 {
+    protected $appends = ['photo_url'];
+
     protected $fillable = [
         'institute_id',
         'stuff_id',
@@ -36,6 +39,14 @@ class Teacher extends Model
         return [
             'is_active' => 'boolean',
         ];
+    }
+
+    /** Resolve the stored teacher portrait through the configured public media disk. */
+    public function getPhotoUrlAttribute(): ?string
+    {
+        return filled($this->photo_path)
+            ? Storage::disk('public')->url($this->photo_path)
+            : null;
     }
 
     /** @return BelongsTo<Institute, $this> */

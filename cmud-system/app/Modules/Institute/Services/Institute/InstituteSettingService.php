@@ -17,7 +17,10 @@ class InstituteSettingService
     public function get(int $instituteId): Institute
     {
         return Institute::query()
-            ->with(['branches' => fn ($query) => $query->orderBy('name')])
+            ->with([
+                'branches' => fn ($query) => $query->orderBy('name'),
+                'branches.batches' => fn ($query) => $query->with('course:id,code,name')->orderBy('name'),
+            ])
             ->findOrFail($instituteId);
     }
 

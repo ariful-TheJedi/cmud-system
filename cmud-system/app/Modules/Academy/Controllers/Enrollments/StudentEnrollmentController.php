@@ -10,6 +10,29 @@ use Illuminate\Http\JsonResponse;
 
 class StudentEnrollmentController extends Controller
 {
+    /** Resolve a student ID before enrollment and return only enrollment form details. */
+    public function lookup(string $studentCode, StudentSearchService $students): JsonResponse
+    {
+        $student = $students->findByCode($studentCode);
+        $branch = $student->admissionBranch()->first(['id', 'name', 'institute_id']);
+        $status = (string) $student->getRawOriginal('status');
+
+        return response()->json([
+            'data' => [
+                'student_code' => $student->student_code,
+                'full_name' => $student->full_name,
+                'status' => $status,
+                'institute_id' => $student->institute_id,
+                'eligible_for_enrollment' => in_array($status, ['registered', 'active'], true),
+                'admission_branch' => $branch ? [
+                    'id' => $branch->id,
+                    'name' => $branch->name,
+                    'institute_id' => $branch->institute_id,
+                ] : null,
+            ],
+        ]);
+    }
+
     public function store(
         StudentEnrollmentRequest $request,
         string $studentCode,
@@ -22,6 +45,8 @@ class StudentEnrollmentController extends Controller
             'course_id' => (int) $validated['course_id'],
             'batch_id' => (int) $validated['batch_id'],
             'enrollment_date' => (string) $validated['enrollment_date'],
+            'tuition_waiver_amount' => (string) ($validated['tuition_waiver_amount'] ?? '0'),
+            'tuition_waiver_reason' => $validated['tuition_waiver_reason'] ?? null,
         ]);
 
         return response()->json([
@@ -37,6 +62,8 @@ class StudentEnrollmentController extends Controller
                     'expected_completion_on' => $enrollment->getRawOriginal('expected_completion_on'),
                     'completion_deadline_on' => $enrollment->getRawOriginal('completion_deadline_on'),
                     'status' => $enrollment->getRawOriginal('status'),
+                    'is_active' => $enrollment->is_active,
+                    'initial_payment_required' => true,
                 ],
             ],
         ], 201);

@@ -11,16 +11,13 @@ class StudentAdmissionController extends Controller
 {
     public function store(StudentAdmissionRequest $request, StudentAdmissionService $admissions): JsonResponse
     {
-        $result = $admissions->admit($request->validated());
+        $student = $admissions->admit($request->validated());
 
         return response()->json([
             'data' => [
                 'student' => [
-                    'student_code' => $result['student']->student_code,
-                    'full_name' => $result['student']->full_name,
-                ],
-                'enrollment' => [
-                    'enrollment_code' => $result['enrollment']->enrollment_code,
+                    'student_code' => $student->student_code,
+                    'full_name' => $student->full_name,
                 ],
             ],
         ], 201);

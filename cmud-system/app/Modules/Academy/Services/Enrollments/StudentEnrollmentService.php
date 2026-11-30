@@ -6,11 +6,13 @@ use App\Enums\Academy\CertificateStatus;
 use App\Enums\Academy\EnrollmentStatus;
 use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
+use App\Models\Academy\CoursePriceVersion;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\EnrollmentHistory;
 use App\Models\Academy\Student;
 use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
+use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
@@ -33,7 +35,7 @@ class StudentEnrollmentService
         'ongoing',
     ];
 
-    /** @param array{course_id: int, batch_id: int, enrollment_date: string} $data */
+    /** @param array{course_id: int, batch_id: int, enrollment_date: string, tuition_waiver_amount?: string, tuition_waiver_reason?: ?string} $data */
     public function enroll(Student $student, array $data): Enrollment
     {
         return DB::transaction(function () use ($student, $data): Enrollment {
@@ -136,8 +138,45 @@ class StudentEnrollmentService
             $startsOn = Carbon::parse($batch->getRawOriginal('starts_on'));
             $expectedCompletion = $startsOn->copy()->addMonths($course->duration_months);
             $completionDeadline = $startsOn->copy()->addMonths($course->completion_period_months);
+            $priceVersion = $this->applicableCoursePrice($course, (int) $batch->branch_id, $enrollmentDate);
 
-            $enrollment = Enrollment::query()->create([
+            // Every enrollment needs a fixed fee balance so its own initial payment can be verified.
+            if ($priceVersion === null) {
+                throw ValidationException::withMessages([
+                    'course_id' => 'An approved course fee is required before enrollment can be created.',
+                ]);
+            }
+
+            $waiverAmount = number_format((float) ($data['tuition_waiver_amount'] ?? 0), 2, '.', '');
+            $waiverCents = $this->moneyToCents($waiverAmount);
+
+            if ($waiverCents > 0) {
+                if ($priceVersion === null) {
+                    throw ValidationException::withMessages([
+                        'tuition_waiver_amount' => 'A fee adjustment requires an approved course price for the enrollment branch and date.',
+                    ]);
+                }
+
+                if ($waiverCents > $this->moneyToCents((string) $priceVersion->amount)) {
+                    throw ValidationException::withMessages([
+                        'tuition_waiver_amount' => 'The fee adjustment cannot exceed the course price.',
+                    ]);
+                }
+
+                if (blank($data['tuition_waiver_reason'] ?? null)) {
+                    throw ValidationException::withMessages([
+                        'tuition_waiver_reason' => 'Enter a reason for the fee adjustment.',
+                    ]);
+                }
+
+                if (auth()->id() === null) {
+                    throw ValidationException::withMessages([
+                        'tuition_waiver_amount' => 'A signed-in user is required to approve a fee adjustment.',
+                    ]);
+                }
+            }
+
+            $enrollmentData = [
                 'enrollment_code' => 'ENR-'.Str::upper((string) Str::uuid()),
                 'student_id' => $lockedStudent->id,
                 'course_id' => $course->id,
@@ -147,16 +186,30 @@ class StudentEnrollmentService
                 'starts_on' => $startsOn,
                 'expected_completion_on' => $expectedCompletion,
                 'completion_deadline_on' => $completionDeadline,
-                'status' => 'enrolled',
-                'is_active' => true,
-            ]);
+                'status' => 'pending_payment',
+                'is_active' => false,
+            ];
 
-            $this->createInitialStageRecords($enrollment, $course, $batch, $startsOn);
-            $this->createInitialCertificate($enrollment, $lockedStudent, $course);
+            // Snapshot the approved branch or default price so later price changes do not alter this enrollment.
+            if ($priceVersion !== null) {
+                $enrollmentData += [
+                    'course_price_version_id' => $priceVersion->id,
+                    'tuition_original_amount' => $priceVersion->amount,
+                    'tuition_waiver_amount' => $waiverAmount,
+                    'tuition_waiver_reason' => $waiverCents > 0 ? trim((string) $data['tuition_waiver_reason']) : null,
+                    'tuition_waiver_approved_by' => $waiverCents > 0 ? auth()->id() : null,
+                    'tuition_waiver_approved_at' => $waiverCents > 0 ? now() : null,
+                    'tuition_issued_on' => $enrollmentDate->toDateString(),
+                    'tuition_status' => 'unpaid',
+                ];
+            }
+
+            $enrollment = Enrollment::query()->create($enrollmentData);
+
             $this->recordEnrollmentHistory($enrollment, 'created', null, [
                 'course_id' => $course->id,
                 'batch_id' => $batch->id,
-                'status' => 'enrolled',
+                'status' => 'pending_payment',
             ]);
 
             return $enrollment;
@@ -391,6 +444,14 @@ class StudentEnrollmentService
                 ->firstOrFail();
             $oldStatus = $lockedEnrollment->getRawOriginal('status');
 
+            // Payment confirmation is the gate between a reserved enrollment and active study.
+            if (in_array($status, self::ACTIVE_ENROLLMENT_STATUSES, true)
+                && ! $this->hasConfirmedInitialPayment($lockedEnrollment)) {
+                throw ValidationException::withMessages([
+                    'status' => 'A confirmed initial tuition payment is required before enrollment can become active.',
+                ]);
+            }
+
             if ($oldStatus === $status) {
                 return $lockedEnrollment;
             }
@@ -412,6 +473,15 @@ class StudentEnrollmentService
                 $updates['completed_on'] = null;
             }
 
+            if ($status === 'enrolled' && $oldStatus === 'pending_payment') {
+                $course = Course::query()->findOrFail($lockedEnrollment->course_id);
+                $batch = Batch::query()->findOrFail($lockedEnrollment->batch_id);
+                $startsOn = Carbon::parse($lockedEnrollment->getRawOriginal('starts_on'));
+                // Academic participation records are created only after finance confirms the initial receipt.
+                $this->createInitialStageRecords($lockedEnrollment, $course, $batch, $startsOn);
+                $this->createInitialCertificate($lockedEnrollment, $lockedEnrollment->student, $course);
+            }
+
             $lockedEnrollment->update($updates);
             $this->recordEnrollmentHistory(
                 $lockedEnrollment,
@@ -423,6 +493,29 @@ class StudentEnrollmentService
 
             return $lockedEnrollment->refresh();
         });
+    }
+
+    /** Activate a reserved enrollment once Finance records enough confirmed tuition. */
+    public function activateAfterConfirmedInitialPayment(Enrollment $enrollment): void
+    {
+        $freshEnrollment = Enrollment::query()->findOrFail($enrollment->id);
+
+        if ($freshEnrollment->getRawOriginal('status') === 'pending_payment'
+            && $this->hasConfirmedInitialPayment($freshEnrollment)) {
+            $this->updateStatus($freshEnrollment, 'enrolled', 'Initial tuition payment confirmed.');
+        }
+    }
+
+    /** Require at least one positive confirmed tuition receipt before activation. */
+    private function hasConfirmedInitialPayment(Enrollment $enrollment): bool
+    {
+        // A positive deposit satisfies the initial-payment policy; the remaining tuition stays due.
+        $confirmedAmount = StudentTuitionPayment::query()
+            ->where('enrollment_id', $enrollment->id)
+            ->where('status', 'confirmed')
+            ->sum('amount');
+
+        return (float) $confirmedAmount > 0;
     }
 
     /** @return Collection<int, EnrollmentHistory> */
@@ -559,5 +652,28 @@ class StudentEnrollmentService
         }
 
         return true;
+    }
+
+    /** Use a valid branch-specific approved price before the approved course default. */
+    private function applicableCoursePrice(Course $course, int $branchId, Carbon $date): ?CoursePriceVersion
+    {
+        $effectivePriceQuery = static fn () => CoursePriceVersion::query()
+            ->where('course_id', $course->id)
+            ->where('status', 'approved')
+            ->whereDate('effective_from', '<=', $date->toDateString())
+            ->where(fn ($query) => $query->whereNull('effective_to')->orWhereDate('effective_to', '>=', $date->toDateString()))
+            ->orderByDesc('effective_from')
+            ->orderByDesc('version_number');
+
+        return $effectivePriceQuery()->where('branch_id', $branchId)->first()
+            ?? $effectivePriceQuery()->whereNull('branch_id')->first();
+    }
+
+    /** Convert a validated decimal amount into cents for exact comparisons. */
+    private function moneyToCents(string $amount): int
+    {
+        [$whole, $fraction] = array_pad(explode('.', number_format((float) $amount, 2, '.', '')), 2, '00');
+
+        return ((int) $whole * 100) + (int) str_pad($fraction, 2, '0');
     }
 }

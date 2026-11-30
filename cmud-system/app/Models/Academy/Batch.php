@@ -57,7 +57,7 @@ class Batch extends Model
     /** Return the students who currently occupy a batch place for capacity reporting. */
     public function currentlyEnrolledStudents(): HasMany
     {
-        return $this->enrollments()->whereIn('status', ['enrolled', 'ongoing', 'on_hold']);
+        return $this->enrollments()->whereIn('status', ['pending_payment', 'enrolled', 'ongoing', 'on_hold']);
     }
 
     /** @return HasMany<StudentStageRecord, $this> */

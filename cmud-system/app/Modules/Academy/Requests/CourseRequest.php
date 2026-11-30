@@ -26,6 +26,7 @@ class CourseRequest extends FormRequest
             'institute_id' => [$required, 'integer', 'exists:institutes,id'],
             'code' => [$required, 'string', 'max:255', Rule::unique('courses', 'code')->ignore($course?->id)],
             'name' => [$required, 'string', 'max:255'],
+            'search' => ['sometimes', 'nullable', 'string', 'max:100'],
             'description' => ['sometimes', 'nullable', 'string'],
             'duration_months' => [$required, 'integer', 'min:1', 'max:65535'],
             'completion_period_months' => [$required, 'integer', 'min:1', 'max:65535'],

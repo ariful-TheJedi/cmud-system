@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import {
     AlertCircle,
+    ChevronDown,
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
@@ -23,23 +24,9 @@ import {
 import {
     useCallback,
     useEffect,
-    useMemo,
     useState,
     type FormEvent,
 } from 'react';
-
-type Batch = {
-    id: number;
-    course_id: number;
-    code: string;
-    name: string;
-    starts_on: string | null;
-    expected_ends_on: string | null;
-    status: string;
-    course: { id: number; name: string; duration_months: number };
-    branch: { id: number; name: string };
-};
-type Course = { id: number; name: string; duration_months: number };
 type Exam = {
     id: number;
     exam_name: string;
@@ -82,8 +69,12 @@ type RosterStudent = {
     stages: Stage[];
 };
 type ApiEnvelope<T> = { data: T };
+type Batch = { id: number; course_id: number; code: string; name: string };
+type Course = { id: number; code: string; name: string; duration_months: number };
+type CourseCatalogPage = { data: Course[]; current_page: number; last_page: number };
 type RosterResponse = {
     data: RosterStudent[];
+    summary: { students: number; exam_stages: number; passed_exams: number };
     meta: {
         current_page: number;
         last_page: number;
@@ -143,6 +134,7 @@ const field =
     'mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/10';
 const primary =
     'inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#17375C] px-5 text-sm font-semibold text-white hover:bg-[#254878] disabled:cursor-not-allowed disabled:opacity-50';
+
 const statusLabels: Record<string, string> = {
     eligible: 'Eligible for exam',
     not_eligible: 'Not eligible',
@@ -154,10 +146,6 @@ const statusLabels: Record<string, string> = {
     absent: 'Absent',
     incomplete: 'Incomplete',
 };
-const localDate = () => {
-    const date = new Date();
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
 const newStatusForm = (): StatusForm => ({
     status: 'eligible',
     exam_name: '',
@@ -167,6 +155,10 @@ const newStatusForm = (): StatusForm => ({
     grade: '',
     remarks: '',
 });
+const localDate = () => {
+    const date = new Date();
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
 const errorMessage = (error: unknown, fallback: string) =>
     error instanceof ApiRequestError
         ? (Object.values(error.errors ?? {}).flat()[0] ?? error.message)
@@ -185,14 +177,15 @@ export default function ExamControl() {
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [students, setStudents] = useState<RosterStudent[]>([]);
+    const [summary, setSummary] = useState({ students: 0, exam_stages: 0, passed_exams: 0 });
     const [meta, setMeta] = useState({
         current_page: 1,
         last_page: 1,
         per_page: 15,
         total: 0,
     });
-    const [loadingBatches, setLoadingBatches] = useState(true);
     const [loadingRoster, setLoadingRoster] = useState(false);
+    const [loadingFilters, setLoadingFilters] = useState(true);
     const [saving, setSaving] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [formError, setFormError] = useState('');
@@ -203,51 +196,40 @@ export default function ExamControl() {
     } | null>(null);
     const [form, setForm] = useState<StatusForm>(newStatusForm());
 
-    const availableBatches = batches.filter(
-        (batch) => String(batch.course_id) === selectedCourseId,
-    );
-    const selectedBatch =
-        batches.find((batch) => String(batch.id) === selectedBatchId) ?? null;
-    const examStages = useMemo(
-        () =>
-            students.flatMap((student) =>
-                student.stages.map((stage) => ({ student, stage })),
-            ),
-        [students],
-    );
+    const availableBatches = batches.filter((batch) => String(batch.course_id) === selectedCourseId);
+    const hasActiveFilter = Boolean(search.trim() || selectedCourseId || selectedBatchId);
 
-    const loadBatches = useCallback(
-        async (signal?: AbortSignal) => {
-            setLoadingBatches(true);
+    // Load available filters once; selecting them is optional for student search.
+    useEffect(() => {
+        const controller = new AbortController();
+        const loadFilters = async () => {
             try {
-                const response = await request<
-                    ApiEnvelope<{ courses: Course[]; batches: Batch[] }>
-                >('/exam-control/batches', { signal });
-                const courseOptions = response.data.data.courses;
-                const batchOptions = response.data.data.batches;
-                setCourses(courseOptions);
-                setBatches(batchOptions);
-                setSelectedCourseId(
-                    (current) => current || String(courseOptions[0]?.id ?? ''),
+                const [firstCoursePage, batchResponse] = await Promise.all([
+                    request<CourseCatalogPage>('/academy-catalog/courses?page=1&per_page=100', { signal: controller.signal }),
+                    request<ApiEnvelope<{ batches: Batch[] }>>('/exam-control/batches', { signal: controller.signal }),
+                ]);
+                const remainingPages = await Promise.all(
+                    Array.from({ length: Math.max(0, firstCoursePage.data.last_page - 1) }, (_, index) =>
+                        request<CourseCatalogPage>(`/academy-catalog/courses?page=${index + 2}&per_page=100`, { signal: controller.signal }),
+                    ),
                 );
-                setSelectedBatchId(
-                    (current) => current || String(batchOptions[0]?.id ?? ''),
-                );
-                setLoadError('');
+                setCourses([...firstCoursePage.data.data, ...remainingPages.flatMap((page) => page.data.data)]);
+                setBatches(batchResponse.data.data.batches);
             } catch (error) {
-                if (signal?.aborted) return;
-                setLoadError(errorMessage(error, 'Unable to load batches.'));
+                if (!controller.signal.aborted) setLoadError(errorMessage(error, 'Unable to load course and batch filters.'));
             } finally {
-                if (!signal?.aborted) setLoadingBatches(false);
+                if (!controller.signal.aborted) setLoadingFilters(false);
             }
-        },
-        [request],
-    );
+        };
+        void loadFilters();
+        return () => controller.abort();
+    }, [request]);
 
     const loadRoster = useCallback(
         async (signal?: AbortSignal) => {
-            if (!selectedBatchId) {
+            if (!search.trim() && !selectedCourseId && !selectedBatchId) {
                 setStudents([]);
+                setSummary({ students: 0, exam_stages: 0, passed_exams: 0 });
                 setMeta({
                     current_page: 1,
                     last_page: 1,
@@ -258,47 +240,50 @@ export default function ExamControl() {
             }
             setLoadingRoster(true);
             try {
-                const params = new URLSearchParams({
-                    batch_id: selectedBatchId,
-                    search,
-                    page: String(page),
-                    per_page: '15',
-                });
+                const params = new URLSearchParams({ page: String(page), per_page: '15' });
+                if (selectedCourseId) params.set('course_id', selectedCourseId);
+                if (selectedBatchId) params.set('batch_id', selectedBatchId);
+                if (search.trim()) params.set('search', search.trim());
                 const response = await request<RosterResponse>(
                     `/exam-control/students?${params.toString()}`,
                     { signal },
                 );
                 setStudents(response.data.data);
+                setSummary(response.data.summary);
                 setMeta(response.data.meta);
                 setLoadError('');
             } catch (error) {
                 if (signal?.aborted) return;
                 setStudents([]);
+                setSummary({ students: 0, exam_stages: 0, passed_exams: 0 });
                 setLoadError(
                     errorMessage(
                         error,
-                        'Unable to load students for this batch.',
+                        'Unable to find student exam records.',
                     ),
                 );
             } finally {
                 if (!signal?.aborted) setLoadingRoster(false);
             }
         },
-        [page, request, search, selectedBatchId],
+        [page, request, search, selectedCourseId, selectedBatchId],
     );
 
     useEffect(() => {
-        if (
-            selectedBatchId &&
-            !availableBatches.some(
-                (batch) => String(batch.id) === selectedBatchId,
-            )
-        ) {
-            setSelectedBatchId('');
-        }
-        // The course selection controls batch options, so use the course ID as the stable dependency.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedCourseId, selectedBatchId]);
+        const controller = new AbortController();
+        void loadRoster(controller.signal);
+        return () => controller.abort();
+    }, [loadRoster]);
+
+    // Look up records as the user types in the single student search field.
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            setPage(1);
+            setSearch(searchInput.trim());
+            setSelected(null);
+        }, 250);
+        return () => window.clearTimeout(timer);
+    }, [searchInput]);
 
     useEffect(() => {
         setPage(1);
@@ -306,16 +291,10 @@ export default function ExamControl() {
     }, [selectedCourseId, selectedBatchId]);
 
     useEffect(() => {
-        const controller = new AbortController();
-        void loadBatches(controller.signal);
-        return () => controller.abort();
-    }, [loadBatches]);
-
-    useEffect(() => {
-        const controller = new AbortController();
-        void loadRoster(controller.signal);
-        return () => controller.abort();
-    }, [loadRoster]);
+        if (selectedBatchId && !availableBatches.some((batch) => String(batch.id) === selectedBatchId)) {
+            setSelectedBatchId('');
+        }
+    }, [availableBatches, selectedBatchId]);
 
     function submitSearch(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -328,9 +307,10 @@ export default function ExamControl() {
     function openStatus(student: RosterStudent, stage: Stage) {
         const latest = stage.latest_exam;
         const form = newStatusForm();
-        const actions = stageActions(stage);
-        if (latest && actions.length > 0) {
-            form.status = actions[0];
+        if (latest) {
+            form.status = stage.exam_status in statusLabels && stage.exam_status !== 'not_eligible'
+                ? stage.exam_status as StatusAction
+                : 'eligible';
             form.exam_name = latest.exam_name;
             form.exam_date = latest.exam_date?.slice(0, 10) ?? localDate();
             form.total_marks = latest.total_marks ?? '';
@@ -355,16 +335,12 @@ export default function ExamControl() {
                 remarks: form.remarks || null,
             };
             if (form.status === 'eligible' || form.status === 'retake') {
-                payload.exam_name = form.exam_name;
-                payload.exam_date = form.exam_date;
-                payload.total_marks = form.total_marks
-                    ? Number(form.total_marks)
-                    : null;
+                payload.exam_name = form.exam_name || 'Manual status update';
+                payload.exam_date = form.exam_date || localDate();
+                payload.total_marks = form.total_marks ? Number(form.total_marks) : null;
             }
             if (['passed', 'failed', 'incomplete'].includes(form.status)) {
-                payload.obtained_marks = form.obtained_marks
-                    ? Number(form.obtained_marks)
-                    : null;
+                payload.obtained_marks = form.obtained_marks ? Number(form.obtained_marks) : null;
                 payload.grade = form.grade || null;
             }
             const response = await request<ApiEnvelope<{ status: string }>>(
@@ -386,36 +362,16 @@ export default function ExamControl() {
         }
     }
 
-    const stageActions = (stage: Stage): StatusAction[] => {
-        const latest = stage.latest_exam;
-        if (!latest) return [];
-        if (latest.result_status === 'passed') return [];
-        if (latest.result_status === 'failed')
-            return stage.can_schedule ? ['retake'] : [];
-        if (latest.result_status === 'incomplete')
-            return stage.can_schedule ? ['retake'] : [];
-        if (latest.attempt_status === 'scheduled')
-            return ['paper_submitted', 'absent'];
-        if (latest.attempt_status === 'appeared')
-            return ['pending_result', 'passed', 'failed', 'incomplete'];
-        if (latest.attempt_status === 'absent')
-            return stage.can_schedule ? ['retake'] : [];
-        return [];
-    };
+    const stageActions = (_stage: Stage): StatusAction[] => [
+        'eligible', 'paper_submitted', 'pending_result', 'passed', 'failed', 'retake', 'absent', 'incomplete',
+    ];
 
-    const canEditStage = (stage: Stage): boolean =>
-        stage.can_schedule || stageActions(stage).length > 0;
+    const canEditStage = (_stage: Stage): boolean => true;
 
     const statCards = [
-        { label: 'Students in this page', value: students.length, icon: Users },
-        { label: 'Exam stages', value: examStages.length, icon: ClipboardList },
-        {
-            label: 'Passed exams',
-            value: examStages.filter(
-                ({ stage }) => stage.latest_exam?.result_status === 'passed',
-            ).length,
-            icon: CheckCircle2,
-        },
+        { label: 'Matching students', value: summary.students, icon: Users },
+        { label: 'Course stages tracked', value: summary.exam_stages, icon: ClipboardList },
+        { label: 'Stages passed', value: summary.passed_exams, icon: CheckCircle2 },
     ];
 
     return (
@@ -431,9 +387,8 @@ export default function ExamControl() {
                             Exam Control
                         </h1>
                         <p className="mt-2 max-w-2xl text-sm text-cyan-50/85">
-                            Search students by name or ID, review course stages,
-                            and manage eligibility, submissions, results, and
-                            retakes.
+                            Find students by course and batch, then update their
+                            exam status manually for institute tracking.
                         </p>
                     </header>
 
@@ -469,95 +424,59 @@ export default function ExamControl() {
                             Find students
                         </h2>
                         <p className="mt-1 text-sm text-slate-500">
-                            Choose a batch, then search by student name or
-                            student ID.
+                            Filter by course and batch, or search by student name or ID. Use any filter independently or combine them.
                         </p>
                         <form
                             onSubmit={submitSearch}
-                            className="mt-5 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]"
+                            className="mt-5 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.5fr_auto]"
                         >
                             <label className="text-xs font-medium text-slate-600">
                                 Course
-                                <select
-                                    required
-                                    value={selectedCourseId}
-                                    onChange={(event) => {
-                                        setSelectedCourseId(event.target.value);
-                                        setSelectedBatchId('');
-                                    }}
-                                    className={field}
-                                    disabled={loadingBatches || !courses.length}
-                                >
-                                    <option value="">
-                                        {loadingBatches
-                                            ? 'Loading courses...'
-                                            : courses.length
-                                              ? 'Select a course'
-                                              : 'No courses available'}
-                                    </option>
-                                    {courses.map((course) => (
-                                        <option
-                                            key={course.id}
-                                            value={course.id}
-                                        >
-                                            {course.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                <span className="relative mt-1.5 block">
+                                    <select
+                                        value={selectedCourseId}
+                                        onChange={(event) => { setSelectedCourseId(event.target.value); setSelectedBatchId(''); }}
+                                        disabled={loadingFilters}
+                                        className={`${field} appearance-none pr-10`}
+                                    >
+                                        <option value="">All courses</option>
+                                        {courses.map((course) => <option key={course.id} value={course.id}>{course.name} ({course.code})</option>)}
+                                    </select>
+                                    <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                </span>
                             </label>
                             <label className="text-xs font-medium text-slate-600">
                                 Batch
-                                <select
-                                    required
-                                    value={selectedBatchId}
-                                    onChange={(event) =>
-                                        setSelectedBatchId(event.target.value)
-                                    }
-                                    className={field}
-                                    disabled={
-                                        !selectedCourseId ||
-                                        !availableBatches.length
-                                    }
-                                >
-                                    <option value="">
-                                        {availableBatches.length
-                                            ? 'Select a batch'
-                                            : 'No batches for this course'}
-                                    </option>
-                                    {availableBatches.map((batch) => (
-                                        <option key={batch.id} value={batch.id}>
-                                            {batch.name} ({batch.code})
-                                        </option>
-                                    ))}
-                                </select>
+                                <span className="relative mt-1.5 block">
+                                    <select
+                                        value={selectedBatchId}
+                                        onChange={(event) => setSelectedBatchId(event.target.value)}
+                                        disabled={loadingFilters || !selectedCourseId}
+                                        className={`${field} appearance-none pr-10`}
+                                    >
+                                        <option value="">{selectedCourseId ? 'All batches' : 'Choose a course first'}</option>
+                                        {availableBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}
+                                    </select>
+                                    <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                </span>
                             </label>
-                            <label className="text-xs font-medium text-slate-600">
+                            <label className="min-w-0 flex-1 text-xs font-medium text-slate-600 sm:max-w-xl">
                                 Student name or ID
                                 <input
                                     value={searchInput}
-                                    onChange={(event) =>
-                                        setSearchInput(event.target.value)
-                                    }
-                                    placeholder="e.g. CMUD-1001 or Ayesha Rahman"
+                                    onChange={(event) => setSearchInput(event.target.value)}
+                                    placeholder="Search name or student ID"
                                     className={field}
                                 />
                             </label>
                             <button
                                 type="submit"
                                 className={primary}
-                                disabled={!selectedBatchId || loadingRoster}
+                                disabled={!searchInput.trim() || loadingRoster}
                             >
-                                <Search size={16} /> Search students
+                                <Search size={16} /> Search
                             </button>
                         </form>
-                        {selectedBatch && (
-                            <p className="mt-3 text-xs text-slate-500">
-                                {selectedBatch.course.duration_months} month
-                                course / Batch starts{' '}
-                                {dateLabel(selectedBatch.starts_on)} ·{' '}
-                                {selectedBatch.branch.name}
-                            </p>
-                        )}
                     </section>
 
                     {notice && (
@@ -757,13 +676,7 @@ export default function ExamControl() {
                                                                 }
                                                                 className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold whitespace-nowrap text-teal-800 hover:bg-teal-100"
                                                             >
-                                                                {!stage.latest_exam &&
-                                                                stage.can_schedule
-                                                                    ? 'Schedule exam'
-                                                                    : actions[0] ===
-                                                                        'retake'
-                                                                      ? 'Schedule retake'
-                                                                      : 'Update status'}
+                                                                Update status
                                                                 <span className="sr-only">
                                                                     {' '}
                                                                     for{' '}
@@ -799,9 +712,9 @@ export default function ExamControl() {
                                                     colSpan={6}
                                                     className="px-6 py-12 text-center text-slate-500"
                                                 >
-                                                    {selectedBatchId
-                                                        ? 'No enrolled students match this batch and search.'
-                                                        : 'Select a batch to load its students.'}
+                                                    {hasActiveFilter
+                                                        ? 'No exam records match the selected filters.'
+                                                        : 'Choose a course or search by student name or ID to view exam records.'}
                                                 </td>
                                             </tr>
                                         )}
@@ -833,7 +746,7 @@ export default function ExamControl() {
                                     : <button
                                         key={item}
                                         type="button"
-                                        disabled={loadingRoster || !selectedBatchId}
+                                        disabled={loadingRoster || !hasActiveFilter}
                                         aria-current={item === meta.current_page ? 'page' : undefined}
                                         onClick={() => setPage(item)}
                                         className={`grid h-8 min-w-8 place-items-center rounded-lg px-2 ${item === meta.current_page ? 'bg-[#1B365D] font-semibold text-white' : 'border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
@@ -861,12 +774,10 @@ export default function ExamControl() {
                             <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
                                 <DialogHeader>
                                     <DialogTitle className="text-[#17375C]">
-                                        {selected.stage.latest_exam
-                                            ? 'Update exam status'
-                                            : 'Schedule exam'}
+                                        Update exam status
                                     </DialogTitle>
                                     <DialogDescription>
-                                        Change the exam record for this selected
+                                        Set a manual tracking status for this
                                         student and course stage.
                                     </DialogDescription>
                                 </DialogHeader>
@@ -888,17 +799,7 @@ export default function ExamControl() {
                                                 }
                                                 className={field}
                                             >
-                                                {(selected.stage.latest_exam
-                                                    ? stageActions(
-                                                          selected.stage,
-                                                      )
-                                                    : selected.stage
-                                                            .can_schedule
-                                                      ? [
-                                                            'eligible' as StatusAction,
-                                                        ]
-                                                      : []
-                                                ).map((status) => (
+                                                {stageActions(selected.stage).map((status) => (
                                                     <option
                                                         key={status}
                                                         value={status}
@@ -914,7 +815,6 @@ export default function ExamControl() {
                                                 <label className="text-xs font-medium text-slate-600">
                                                     Exam name
                                                     <input
-                                                        required
                                                         maxLength={255}
                                                         value={form.exam_name}
                                                         onChange={(event) =>
@@ -935,7 +835,6 @@ export default function ExamControl() {
                                                 <label className="text-xs font-medium text-slate-600">
                                                     Exam date
                                                     <input
-                                                        required
                                                         type="date"
                                                         value={form.exam_date}
                                                         onChange={(event) =>

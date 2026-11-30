@@ -2,9 +2,16 @@
 
 use App\Modules\Finance\Controllers\InstituteBill\InstituteBillController;
 use App\Modules\Finance\Controllers\InstituteOtherBill\InstituteOtherBillController;
+use App\Modules\Finance\Controllers\CourseFeeControlController;
 use App\Modules\Finance\Controllers\StudentPaymentController;
 use App\Http\Middleware\RequireBillingBranch;
 use Illuminate\Support\Facades\Route;
+
+// Academic fee changes use the authenticated session user for approval history.
+Route::prefix('academic-fees')->name('academic-fees.')->middleware(['web', 'auth'])->group(function (): void {
+    Route::get('/courses', [CourseFeeControlController::class, 'index'])->name('courses.index');
+    Route::put('/courses/{course}/fee', [CourseFeeControlController::class, 'update'])->name('courses.fee.update');
+});
 
 // Student receipts remain session-authenticated and branch-scoped at the route and query layers.
 Route::middleware(['web', 'auth', RequireBillingBranch::class])->group(function (): void {

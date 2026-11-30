@@ -6,6 +6,7 @@ import SecurityProfile from './pages/security/settings/profile';
 import AppearanceSettings from './pages/security/settings/appearance';
 import Students from './pages/academy/students';
 import StudentAdmission from './pages/academy/student-admission';
+import StudentEnrollment from './pages/academy/student-enrollment';
 import ExamControl from './pages/academy/students/exam-control';
 import Certificates from './pages/academy/certificates';
 import StudentBill from './pages/billings/student-bill';
@@ -36,6 +37,7 @@ const pages = {
     'security/settings/appearance': AppearanceSettings,
     'academy/students': Students,
     'academy/student-admission': StudentAdmission,
+    'academy/student-enrollment': StudentEnrollment,
     'academy/students/exam-control': ExamControl,
     'academy/certificates': Certificates,
     'finance/student-revenue': StudentRevenue,

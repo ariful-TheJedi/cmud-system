@@ -4,6 +4,7 @@ namespace App\Enums\Academy;
 
 enum EnrollmentStatus: string
 {
+    case PendingPayment = 'pending_payment';
     case Enrolled = 'enrolled';
     case Ongoing = 'ongoing';
     case OnHold = 'on_hold';

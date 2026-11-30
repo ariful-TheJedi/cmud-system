@@ -3,17 +3,18 @@
 namespace App\Modules\Academy\Services\ExamControl;
 
 use App\Models\Academy\Batch;
+use App\Models\Academy\Course;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\ExamRecord;
 use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
+use App\Models\Institute\Branch;
 use App\Models\Security\User;
 use App\Modules\Academy\Services\AcademicProgress\AcademicProgressService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 class ExamControlService
 {
@@ -22,6 +23,14 @@ class ExamControlService
     /** @return array<int, array<string, mixed>> */
     public function batches(?User $user, ?string $search = null): array
     {
+        $branchInstituteId = $user !== null && ! $user->is_super_admin
+            ? Branch::query()->whereKey($user->branch_id ?? 0)->value('institute_id')
+            : null;
+        $courses = Course::query()
+            ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('institute_id', $branchInstituteId ?? 0))
+            ->orderBy('name')
+            ->get(['id', 'code', 'name', 'duration_months']);
+
         $batches = Batch::query()
             ->with(['course:id,name,duration_months', 'branch:id,name'])
             ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id ?? 0))
@@ -29,13 +38,13 @@ class ExamControlService
                 $searchQuery->where('name', 'ilike', '%'.trim((string) $search).'%')
                     ->orWhere('code', 'ilike', '%'.trim((string) $search).'%');
             }))
-            ->whereHas('enrollments')
             ->orderByDesc('starts_on')
             ->get();
 
         return [
-            'courses' => $batches->pluck('course')->unique('id')->values()->map(fn ($course): array => [
+            'courses' => $courses->map(fn (Course $course): array => [
                 'id' => $course->id,
+                'code' => $course->code,
                 'name' => $course->name,
                 'duration_months' => $course->duration_months,
             ])->all(),
@@ -57,26 +66,37 @@ class ExamControlService
         ];
     }
 
-    /** @param array{batch_id: int, search?: string|null, page?: int, per_page?: int} $filters */
+    /** @param array{course_id?: int|null, batch_id?: int|null, student_id?: int|null, search?: string|null, page?: int, per_page?: int} $filters */
     public function students(array $filters, ?User $user): LengthAwarePaginator
     {
-        $batch = Batch::query()
-            ->with(['course:id,duration_months', 'branch:id,name'])
-            ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id ?? 0))
-            ->findOrFail($filters['batch_id']);
-
         $enrollments = Enrollment::query()
-            ->where('batch_id', $batch->id)
+            ->when(filled($filters['course_id'] ?? null), fn (Builder $query) => $query->where('course_id', (int) $filters['course_id']))
+            ->when(filled($filters['batch_id'] ?? null), function (Builder $query) use ($filters, $user): void {
+                $batchId = (int) $filters['batch_id'];
+                // Scope the chosen batch before applying its roster filter to prevent cross-branch access.
+                Batch::query()
+                    ->when($user !== null && ! $user->is_super_admin, fn (Builder $batchQuery) => $batchQuery->where('branch_id', $user->branch_id ?? 0))
+                    ->findOrFail($batchId);
+                $query->where('batch_id', $batchId);
+            })
             ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id ?? 0))
             ->whereIn('status', ['enrolled', 'ongoing', 'on_hold', 'completed'])
-            ->whereHas('student', function (Builder $query) use ($filters): void {
-                if (filled($filters['search'] ?? null)) {
-                    $term = mb_strtolower(trim((string) $filters['search']));
-                    $query->where(function (Builder $searchQuery) use ($term): void {
-                        $searchQuery->whereRaw('LOWER(student_code) LIKE ?', ['%'.$term.'%'])
-                            ->orWhereRaw('LOWER(full_name) LIKE ?', ['%'.$term.'%']);
-                    });
-                }
+            ->when(filled($filters['student_id'] ?? null), fn (Builder $query) => $query->where('student_id', (int) $filters['student_id']))
+            ->when(filled($filters['search'] ?? null), function (Builder $query) use ($filters): void {
+                $term = trim((string) $filters['search']);
+                $partialTerm = '%'.mb_strtolower($term).'%';
+
+                // Staff use public student codes, numeric student IDs, names, or roster enrollment codes.
+                $query->where(function (Builder $searchQuery) use ($term, $partialTerm): void {
+                    $searchQuery->whereHas('student', function (Builder $studentQuery) use ($term, $partialTerm): void {
+                        $studentQuery->whereRaw('LOWER(student_code) LIKE ?', [$partialTerm])
+                            ->orWhereRaw('LOWER(full_name) LIKE ?', [$partialTerm]);
+
+                        if (ctype_digit($term)) {
+                            $studentQuery->orWhereKey((int) $term);
+                        }
+                    })->orWhereRaw('LOWER(enrollments.enrollment_code) LIKE ?', [$partialTerm]);
+                });
             })
             ->with([
                 'student:id,student_code,full_name,phone,status',
@@ -156,6 +176,37 @@ class ExamControlService
         return $enrollments;
     }
 
+    /** Build a student record search query without requiring course or batch filters. */
+
+    /** Return batch-wide exam tracking totals, independent of the roster's current page. */
+    public function summary(int $batchId, ?User $user): array
+    {
+        Batch::query()
+            ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id ?? 0))
+            ->findOrFail($batchId);
+
+        $enrollmentIds = Enrollment::query()
+            ->where('batch_id', $batchId)
+            ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id ?? 0))
+            ->whereIn('status', ['enrolled', 'ongoing', 'on_hold', 'completed'])
+            ->select('id');
+        $stages = StudentStageRecord::query()->whereIn('enrollment_id', $enrollmentIds);
+
+        $passedStageCount = (clone $stages)->whereExists(function ($query): void {
+            $query->selectRaw('1')
+                ->from('exam_records as latest_exam')
+                ->whereColumn('latest_exam.student_stage_record_id', 'student_stage_records.id')
+                ->whereRaw('latest_exam.attempt_number = (SELECT MAX(previous_exam.attempt_number) FROM exam_records AS previous_exam WHERE previous_exam.student_stage_record_id = student_stage_records.id)')
+                ->where('latest_exam.result_status', 'passed');
+        })->count();
+
+        return [
+            'students' => (clone $enrollmentIds)->count(),
+            'exam_stages' => (clone $stages)->count(),
+            'passed_exams' => $passedStageCount,
+        ];
+    }
+
     /** @param array<string, mixed> $data */
     public function updateStatus(StudentStageRecord $stage, array $data): array
     {
@@ -172,91 +223,52 @@ class ExamControlService
         }
 
         $eligibility = $this->academics->examEligibility($enrollment, $stage);
-        $latestExam = $stage->examRecords()->orderByDesc('attempt_number')->first();
 
-        if (in_array($status, ['eligible', 'retake'], true)) {
-            $duration = $eligibility['duration'] ?? null;
-            if (! $eligibility['eligible'] || ($duration !== null && ! $duration['completed'])) {
-                throw ValidationException::withMessages(['status' => implode(' ', $eligibility['reasons'])]);
-            }
-            if ($status === 'retake' && ($latestExam === null || $latestExam->getRawOriginal('result_status') !== 'failed')) {
-                throw ValidationException::withMessages(['status' => 'A retake can only be scheduled after a failed attempt.']);
-            }
-            if ($status === 'eligible' && $latestExam !== null
-                && ! in_array($latestExam->getRawOriginal('result_status'), ['failed', 'incomplete'], true)) {
-                throw ValidationException::withMessages(['status' => 'A new exam can only be scheduled when no current attempt exists or the previous attempt was not passed.']);
-            }
+        return DB::transaction(function () use ($stage, $status, $data, $eligibility): array {
+            $lockedStage = StudentStageRecord::query()->whereKey($stage->id)->lockForUpdate()->firstOrFail();
+            $latestExam = $lockedStage->examRecords()->orderByDesc('attempt_number')->lockForUpdate()->first();
+            $oldStatus = $latestExam
+                ? $this->displayStatus($latestExam, $eligibility['eligible'])
+                : null;
+            $startsNewAttempt = $latestExam === null
+                || $status === 'retake'
+                || ($status === 'eligible' && $latestExam->getRawOriginal('result_status') !== 'pending');
+            $attemptStatus = match ($status) {
+                'eligible', 'retake' => 'scheduled',
+                'absent' => 'absent',
+                default => 'appeared',
+            };
+            $resultStatus = in_array($status, ['passed', 'failed', 'incomplete'], true)
+                ? $status
+                : 'pending';
+            $examFields = [
+                'attempt_status' => $attemptStatus,
+                'exam_name' => $data['exam_name'] ?? $latestExam?->exam_name ?? 'Manual status update',
+                'exam_date' => $data['exam_date'] ?? $latestExam?->getRawOriginal('exam_date') ?? now()->toDateString(),
+                'total_marks' => $data['total_marks'] ?? $latestExam?->getRawOriginal('total_marks'),
+                'obtained_marks' => $data['obtained_marks'] ?? $latestExam?->getRawOriginal('obtained_marks'),
+                'grade' => $data['grade'] ?? $latestExam?->grade,
+                'result_status' => $resultStatus,
+                'result_published_on' => in_array($status, ['passed', 'failed', 'incomplete'], true)
+                    ? now()->toDateString()
+                    : null,
+                'remarks' => $data['remarks'] ?? $latestExam?->remarks,
+            ];
 
-            // Save the eligibility decision and scheduled attempt together for an auditable transition.
-            $attempt = DB::transaction(function () use ($enrollment, $stage, $data, $status): ExamRecord {
-                $attempt = $this->academics->recordExamAttempt($enrollment, $stage, [
-                    'exam_name' => (string) $data['exam_name'],
-                    'exam_date' => (string) $data['exam_date'],
-                    'total_marks' => $data['total_marks'] ?? null,
+            if ($startsNewAttempt) {
+                $attempt = $lockedStage->examRecords()->create([
+                    ...$examFields,
+                    'attempt_number' => (int) $lockedStage->examRecords()->max('attempt_number') + 1,
                 ]);
-                // The shared academic workflow creates the attempt before Exam Control schedules it.
-                $attempt->update(['attempt_status' => 'scheduled']);
-                $this->recordStatusHistory($stage, $attempt, $status, null, $data['remarks'] ?? null);
+            } else {
+                $latestExam->update($examFields);
+                $attempt = $latestExam->refresh();
+            }
 
-                return $attempt;
-            });
+            // Manual status changes remain auditable even when staff bypass eligibility checks.
+            $this->recordStatusHistory($lockedStage, $attempt, $status, $oldStatus, $data['remarks'] ?? null);
 
             return ['status' => $status, 'exam' => $attempt->fresh(), 'eligibility' => $eligibility];
-        }
-
-        if ($latestExam === null) {
-            throw ValidationException::withMessages(['status' => 'Schedule an eligible examination before updating its status.']);
-        }
-
-        if (in_array($status, ['paper_submitted', 'pending_result'], true)) {
-            if ($latestExam->getRawOriginal('attempt_status') === 'cancelled') {
-                throw ValidationException::withMessages(['status' => 'A cancelled examination cannot be marked as submitted.']);
-            }
-            if ($latestExam->getRawOriginal('attempt_status') === 'absent') {
-                throw ValidationException::withMessages(['status' => 'An absent examination cannot be marked as submitted.']);
-            }
-            if ($latestExam->getRawOriginal('result_status') !== 'pending') {
-                throw ValidationException::withMessages(['status' => 'A published exam result cannot be changed back to pending.']);
-            }
-            $oldStatus = $this->displayStatus($latestExam, $eligibility['eligible']);
-            DB::transaction(function () use ($latestExam, $stage, $status, $oldStatus, $data): void {
-                $latestExam->update(['attempt_status' => 'appeared', 'result_status' => 'pending']);
-                $this->recordStatusHistory($stage, $latestExam, $status, $oldStatus, $data['remarks'] ?? null);
-            });
-
-            return ['status' => $status, 'exam' => $latestExam->fresh(), 'eligibility' => $eligibility];
-        }
-
-        $result = match ($status) {
-            'passed' => 'passed',
-            'failed' => 'failed',
-            'incomplete' => 'incomplete',
-            'absent' => null,
-            default => throw ValidationException::withMessages(['status' => 'The selected exam-control status is invalid.']),
-        };
-
-        return DB::transaction(function () use ($stage, $latestExam, $status, $result, $data, $eligibility): array {
-            $oldStatus = $this->displayStatus($latestExam, $eligibility['eligible']);
-            if ($latestExam->getRawOriginal('result_status') !== 'pending'
-                && $latestExam->getRawOriginal('attempt_status') !== 'absent') {
-                throw ValidationException::withMessages(['status' => 'The result for this attempt has already been published.']);
-            }
-            if ($latestExam->getRawOriginal('attempt_status') !== 'appeared' && $status !== 'absent') {
-                throw ValidationException::withMessages(['status' => 'Submit the paper before publishing its result.']);
-            }
-            if ($status === 'absent') {
-                $latestExam->update(['attempt_status' => 'absent']);
-            } else {
-                $this->academics->updateExamResult($latestExam, [
-                    'result_status' => $result,
-                    'obtained_marks' => $data['obtained_marks'] ?? null,
-                    'grade' => $data['grade'] ?? null,
-                    'remarks' => $data['remarks'] ?? null,
-                ]);
-            }
-            $this->recordStatusHistory($stage, $latestExam, $status, $oldStatus, $data['remarks'] ?? null);
-
-            return ['status' => $status, 'exam' => $latestExam->fresh(), 'eligibility' => $eligibility];
         });
     }
 

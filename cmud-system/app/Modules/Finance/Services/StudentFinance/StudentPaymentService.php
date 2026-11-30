@@ -12,6 +12,7 @@ use App\Models\Finance\StudentExpensePriceVersion;
 use App\Models\Finance\StudentExpenseType;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Security\User;
+use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -89,7 +90,11 @@ class StudentPaymentService
                 ->first();
 
             if ($duplicate !== null) {
-                return ['payment' => $this->formatPayment($duplicate, 'tuition'), 'idempotent_replay' => true];
+                return [
+                    'payment' => $this->formatPayment($duplicate, 'tuition'),
+                    'enrollment_status' => $enrollment->getRawOriginal('status'),
+                    'idempotent_replay' => true,
+                ];
             }
 
             $amount = $this->money($data['amount']);
@@ -112,7 +117,16 @@ class StudentPaymentService
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            return ['payment' => $this->formatPayment($payment, 'tuition'), 'idempotent_replay' => false];
+            // Confirmed tuition receipts activate only the enrollment they pay for.
+            if ($status === 'confirmed') {
+                app(StudentEnrollmentService::class)->activateAfterConfirmedInitialPayment($enrollment);
+            }
+
+            return [
+                'payment' => $this->formatPayment($payment, 'tuition'),
+                'enrollment_status' => $enrollment->fresh()->getRawOriginal('status'),
+                'idempotent_replay' => false,
+            ];
         });
     }
 
@@ -237,8 +251,8 @@ class StudentPaymentService
     private function visibleEnrollments(Student $student, User $user)
     {
         return $student->enrollments()
-            ->whereIn('status', ['enrolled', 'ongoing'])
-            ->where('is_active', true)
+            ->whereIn('status', ['pending_payment', 'enrolled', 'ongoing'])
+            ->where('tuition_original_amount', '>', 0)
             ->when(! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id))
             ->with(['course', 'batch', 'branch'])
             ->orderByDesc('enrollment_date')->get();
@@ -258,8 +272,8 @@ class StudentPaymentService
 
         $query = $student->enrollments()
             ->when(! $user->is_super_admin, fn (Builder $builder) => $builder->where('branch_id', $user->branch_id))
-            ->whereIn('status', ['enrolled', 'ongoing'])
-            ->where('is_active', true)
+            ->whereIn('status', ['pending_payment', 'enrolled', 'ongoing'])
+            ->where('tuition_original_amount', '>', 0)
             ->with(['course', 'branch']);
 
         if (! empty($data['enrollment_id'])) {

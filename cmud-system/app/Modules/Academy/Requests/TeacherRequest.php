@@ -8,6 +8,14 @@ use Illuminate\Validation\Rule;
 
 class TeacherRequest extends FormRequest
 {
+    /** Read regular teacher fields from the multipart JSON payload. */
+    public function validationData(): array
+    {
+        $payload = json_decode((string) $this->input('data', '{}'), true);
+
+        return [...(is_array($payload) ? $payload : []), ...$this->allFiles()];
+    }
+
     public function authorize(): bool
     {
         return true;
@@ -33,7 +41,7 @@ class TeacherRequest extends FormRequest
             'organization' => ['sometimes', 'nullable', 'string', 'max:255'],
             'bmdc_number' => ['sometimes', 'nullable', 'string', 'max:255'],
             'address' => ['sometimes', 'nullable', 'string'],
-            'photo_path' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'photo' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'is_active' => ['sometimes', 'boolean'],
             'notes' => ['sometimes', 'nullable', 'string'],
             'subject_assignments' => ['sometimes', 'array'],

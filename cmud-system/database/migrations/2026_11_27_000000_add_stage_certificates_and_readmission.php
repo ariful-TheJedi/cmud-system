@@ -71,12 +71,12 @@ return new class extends Migration
         // Permit expired enrollment records while keeping the existing lifecycle values valid.
         if (DB::getDriverName() === 'pgsql') {
             DB::statement('ALTER TABLE enrollments DROP CONSTRAINT IF EXISTS chk_enrollments_status');
-            DB::statement("ALTER TABLE enrollments ADD CONSTRAINT chk_enrollments_status CHECK (status IN ('enrolled','ongoing','on_hold','completed','discontinued','cancelled','expired'))");
+            DB::statement("ALTER TABLE enrollments ADD CONSTRAINT chk_enrollments_status CHECK (status IN ('pending_payment','enrolled','ongoing','on_hold','completed','discontinued','cancelled','expired'))");
         } elseif (DB::getDriverName() === 'sqlite') {
             DB::statement('DROP TRIGGER IF EXISTS chk_enrollments_status_insert');
             DB::statement('DROP TRIGGER IF EXISTS chk_enrollments_status_update');
             foreach (['insert' => 'BEFORE INSERT', 'update' => 'BEFORE UPDATE'] as $suffix => $timing) {
-                DB::statement("CREATE TRIGGER chk_enrollments_status_{$suffix} {$timing} ON enrollments BEGIN SELECT CASE WHEN NEW.status IS NULL OR NEW.status NOT IN ('enrolled','ongoing','on_hold','completed','discontinued','cancelled','expired') THEN RAISE(ABORT, 'invalid enrollment status') END; END");
+                DB::statement("CREATE TRIGGER chk_enrollments_status_{$suffix} {$timing} ON enrollments BEGIN SELECT CASE WHEN NEW.status IS NULL OR NEW.status NOT IN ('pending_payment','enrolled','ongoing','on_hold','completed','discontinued','cancelled','expired') THEN RAISE(ABORT, 'invalid enrollment status') END; END");
             }
         }
     }

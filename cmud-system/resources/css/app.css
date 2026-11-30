@@ -141,3 +141,16 @@
         @apply bg-background text-foreground;
     }
 }
+
+/* Keep desktop form controls comfortably readable without stretching across wide layouts. */
+@media (min-width: 1024px) {
+    :where(form:not([data-fluid-fields]))
+        :is(
+            input:not([type='checkbox']):not([type='radio']):not([type='file']),
+            select,
+            textarea,
+            button[data-slot='select-trigger']
+        ) {
+        max-width: 28rem;
+    }
+}

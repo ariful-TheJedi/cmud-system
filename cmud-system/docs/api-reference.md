@@ -136,7 +136,7 @@ The `data` resource includes profile fields, institute and admission-branch summ
 
 ### `POST /api/v1/students/admissions`
 
-Creates a student and their initial enrollment. No route-level authentication middleware or request authorization check is currently applied. A same-origin web form is also available at `POST /academy/students/admissions`, which uses the web CSRF protection.
+Creates a student record only. Course assignment and its initial tuition payment use separate enrollment and finance workflows. No route-level authentication middleware or request authorization check is currently applied. A same-origin web form is also available at `POST /academy/students/admissions`, which uses the web CSRF protection.
 
 Required request fields:
 
@@ -144,19 +144,18 @@ Required request fields:
 | --- | --- | --- |
 | `student_code` | string | Required, max 255, unique in `students`. |
 | `admission_branch_id` | integer | Required, must exist in `branches`. |
-| `batch_id` | integer | Required, must exist in `batches`. |
 | `full_name` | string | Required, max 255. |
 | `phone_numbers` | array of strings | Required when `phone` is absent; at least one; each required, max 30, distinct. |
 
-Optional fields: `course_id` (nullable, existing course), `admission_date` (date), `father_name`, `mother_name` (strings up to 255), `date_of_birth` (date), `gender` (string up to 50), `phone` (string up to 30, required when `phone_numbers` absent), `alternative_phone` (string up to 30), `email` (valid email up to 255), `present_address`, `permanent_address`, `notes` (strings), `medical_college_id` (existing medical college), `qualification` (string up to 255), and `graduation_year` (integer from 1900 through 2100).
+Optional fields: `admission_date` (date), `father_name`, `mother_name` (strings up to 255), `date_of_birth` (date), `gender` (string up to 50), `phone` (string up to 30, required when `phone_numbers` absent), `alternative_phone` (string up to 30), `email` (valid email up to 255), `present_address`, `permanent_address`, `notes` (strings), `medical_college_id` (existing medical college), `qualification` (string up to 255), and `graduation_year` (integer from 1900 through 2100).
 
-Additional relationship validation checks that the batch is offered at the selected admission branch, the branch belongs to the course's institute, and, when `course_id` is supplied, the batch belongs to that course. Validation errors return `422`.
+The selected admission branch must be active. Validation errors return `422`.
 
-Success returns `201 Created` with `status`, `message`, and `data.student` (`id`, `student_code`, `full_name`) and `data.enrollment` (`id`, `enrollment_code`). An unexpected failure is logged and returns `500` with a generic failure message.
+Success returns `201 Created` with `data.student` (`student_code`, `full_name`). No enrollment is created by this endpoint.
 
 ### `POST /api/v1/student/admission`
 
-Alternate URL to the same `StudentAdmissionController@store` as `POST /api/v1/students/admissions`. It has the same validation, side effects, and response described above. Both URLs are currently registered and have no route-level authentication middleware.
+Alternate URL to the same `StudentAdmissionController@store` as `POST /api/v1/students/admissions`. It has the same validation and response described above. Both URLs are currently registered and have no route-level authentication middleware.
 
 ### `POST /api/v1/students/{studentCode}/enrollments`
 
@@ -169,8 +168,12 @@ Request body:
 | `course_id` | integer | Required; must exist in `courses`. |
 | `batch_id` | integer | Required; must exist in `batches`. |
 | `enrollment_date` | date | Required. |
+| `tuition_waiver_amount` | decimal | Optional; non-negative, up to two decimal places, and cannot exceed the applicable approved course price. |
+| `tuition_waiver_reason` | string | Optional; required when a positive fee adjustment is entered, max 2,000 characters. |
 
-Additional validation requires the course to belong to the student's institute, the batch to belong to the selected course, and the batch branch to belong to the course's institute. Success returns `201 Created` with `data.student_code` and an `enrollment` object containing `enrollment_code`, `course_id`, `batch_id`, `branch_id`, `enrollment_date`, and `status`. Invalid request data returns `422`; an unknown student returns `404`.
+Additional validation requires the course to belong to the student's institute, the batch to belong to the selected course, and the batch branch to belong to the course's institute. When an approved price is effective for the batch branch and enrollment date, the enrollment snapshots that price and creates its tuition balance. A positive `tuition_waiver_amount` is treated as an immediately approved discount and requires an authenticated approving user and a reason. The branch-specific approved price is preferred; otherwise the approved course default is used. Success returns `201 Created` with `data.student_code` and an `enrollment` object containing `enrollment_code`, `course_id`, `batch_id`, `branch_id`, `enrollment_date`, and `status`. Invalid request data returns `422`; an unknown student returns `404`.
+
+The authenticated web application also exposes `POST /academy/students/{studentCode}/enrollments` for same-origin enrollment forms that need the current user session to approve a fee adjustment.
 
 ### `GET /api/v1/student/{studentCode}/edit`
 

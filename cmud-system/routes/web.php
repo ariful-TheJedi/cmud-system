@@ -3,6 +3,7 @@
 use App\Modules\Academy\Controllers\Admissions\StudentAdmissionController;
 use App\Modules\Academy\Controllers\Admissions\StudentAdmissionPageController;
 use App\Modules\Academy\Controllers\Catalog\AcademyManagementPageController;
+use App\Modules\Academy\Controllers\Enrollments\StudentEnrollmentController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
@@ -58,11 +59,21 @@ Route::middleware(['auth'])->group(function (): void {
     Route::inertia('/settings/institute', 'settings/institute')
         ->name('settings.institute');
 
+    Route::get('/settings/academy', [AcademyManagementPageController::class, 'settings'])
+        ->name('settings.academy');
+
+
     Route::get('/academy/students/admission', [StudentAdmissionPageController::class, 'create'])
-        ->name('academy.students.admission.create');
+        ->name('academy.students.admission');
+
+    Route::get('/academy/students/enrollment', [StudentAdmissionPageController::class, 'enroll'])
+        ->name('academy.students.enrollment.create');
 
     Route::post('/academy/students/admissions', [StudentAdmissionController::class, 'store'])
         ->name('academy.students.admission.store');
+
+    Route::post('/academy/students/{studentCode}/enrollments', [StudentEnrollmentController::class, 'store'])
+        ->name('academy.students.enrollments.store');
 
     Route::fallback(fn () => Inertia::render('errors/404')
         ->toResponse(request())

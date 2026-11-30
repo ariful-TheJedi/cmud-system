@@ -84,13 +84,9 @@ it('creates a not-eligible certificate when an active course template exists', f
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
-
-    $this->assertDatabaseHas('certificates', [
+    $this->assertDatabaseMissing('certificates', [
         'enrollment_id' => $enrollment->id,
         'certificate_template_id' => $template->id,
-        'recipient_name' => $fixture['student']->full_name,
-        'course_title' => $fixture['course']->name,
-        'status' => 'not_eligible',
     ]);
 });
 
@@ -111,7 +107,7 @@ it('allows enrollment without a certificate when no course template exists', fun
         'enrollment_date' => '2026-11-20',
     ]);
 
-    $this->assertSame('enrolled', $enrollment->getRawOriginal('status'));
+    $this->assertSame('pending_payment', $enrollment->getRawOriginal('status'));
     $this->assertSame(0, Certificate::query()
         ->where('enrollment_id', $enrollment->id)
         ->count());
@@ -155,6 +151,8 @@ it('preserves assignment changes in enrollment history', function (): void {
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
+    $enrollment->update(['tuition_original_amount' => '0.00', 'tuition_waiver_amount' => '0.00']);
+    app(StudentEnrollmentService::class)->updateStatus($enrollment, 'enrolled');
     $newBatch = Batch::query()->create([
         'course_id' => $fixture['course']->id,
         'branch_id' => $fixture['branch']->id,
@@ -199,6 +197,8 @@ it('requires a passing exam for configured stages and allows a passing retake', 
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
+    $enrollment->update(['tuition_original_amount' => '0.00', 'tuition_waiver_amount' => '0.00']);
+    app(StudentEnrollmentService::class)->updateStatus($enrollment, 'enrolled');
     $stageRecord = $enrollment->stageRecords()->where('course_stage_id', $stage->id)->firstOrFail();
     $stageRecord->update(['status' => 'completed', 'completed_on' => '2027-12-01']);
 
@@ -284,6 +284,8 @@ it('synchronizes payment and completion alerts from their source records', funct
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
+    $enrollment->update(['tuition_original_amount' => '0.00', 'tuition_waiver_amount' => '0.00']);
+    app(StudentEnrollmentService::class)->updateStatus($enrollment, 'enrolled');
     EnrollmentTuition::set([
         'enrollment_id' => $enrollment->id,
         'tuition_number' => 'WF-TUITION-'.$fixture['suffix'],

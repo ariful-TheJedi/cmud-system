@@ -56,7 +56,7 @@ return new class extends Migration
             DB::statement("ALTER TABLE exam_records ALTER COLUMN attempt_status SET NOT NULL");
 
             $this->addPostgresCheck('students', 'chk_students_status', ['registered', 'active', 'deactivated', 'suspended']);
-            $this->addPostgresCheck('enrollments', 'chk_enrollments_status', ['enrolled', 'ongoing', 'on_hold', 'completed', 'discontinued', 'cancelled']);
+            $this->addPostgresCheck('enrollments', 'chk_enrollments_status', ['pending_payment', 'enrolled', 'ongoing', 'on_hold', 'completed', 'discontinued', 'cancelled']);
             $this->addPostgresCheck('student_stage_records', 'chk_student_stage_records_status', ['pending', 'ongoing', 'on_hold', 'completed', 'failed', 'incomplete']);
             $this->addPostgresCheck('exam_records', 'chk_exam_records_attempt_status', ['scheduled', 'appeared', 'absent', 'cancelled'], 'attempt_status');
             $this->addPostgresCheck('exam_records', 'chk_exam_records_result_status', ['pending', 'passed', 'failed', 'incomplete'], 'result_status');
@@ -146,7 +146,7 @@ return new class extends Migration
     ): void {
         $allowed = match ($table) {
             'students' => "registered','active','deactivated','suspended",
-            'enrollments' => "enrolled','ongoing','on_hold','completed','discontinued','cancelled",
+            'enrollments' => "pending_payment','enrolled','ongoing','on_hold','completed','discontinued','cancelled",
             'student_stage_records' => "pending','ongoing','on_hold','completed','failed','incomplete",
             'exam_records' => str_contains($name, 'result')
                 ? "pending','passed','failed','incomplete"

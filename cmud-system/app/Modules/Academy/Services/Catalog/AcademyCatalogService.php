@@ -22,7 +22,14 @@ class AcademyCatalogService
     public function courses(int $perPage = 15): LengthAwarePaginator
     {
         $courses = Course::query()
-            ->with(['institute:id,name', 'subjects:id,code,name', 'stages.subjects:id,code,name', 'batches:id,course_id,branch_id,code,name,status'])
+            ->with([
+                'institute:id,name',
+                'subjects:id,code,name',
+                'stages.subjects:id,code,name',
+                'batches:id,course_id,branch_id,code,name,status',
+                'batches.branch:id,name',
+                'priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status',
+            ])
             ->orderBy('name')
             ->paginate($perPage);
 
@@ -129,7 +136,6 @@ class AcademyCatalogService
             if ($subjectIds !== null) {
                 $course->subjects()->sync($subjectIds);
             }
-
             return $course->load(['institute:id,name', 'subjects:id,code,name']);
         });
     }
@@ -162,7 +168,6 @@ class AcademyCatalogService
                 }
                 $course->subjects()->sync($subjectIds);
             }
-
             return $course->refresh()->load(['institute:id,name', 'subjects:id,code,name']);
         });
     }
@@ -272,9 +277,9 @@ class AcademyCatalogService
                 && $stage->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->sort()->values()->all()
                     !== collect($subjectIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
             $structureChanged = collect($structureFields)->contains(
-                    fn (string $field): bool => array_key_exists($field, $data)
-                        && $data[$field] !== $stage->getAttribute($field),
-                );
+                fn (string $field): bool => array_key_exists($field, $data)
+                    && $data[$field] !== $stage->getAttribute($field),
+            );
             if ($course->enrollments()->exists() && ($structureChanged || $subjectAssignmentsChanged)) {
                 throw ValidationException::withMessages([
                     'stage' => 'Academic stage structure cannot change after students are enrolled in the course.',
@@ -361,6 +366,7 @@ class AcademyCatalogService
                 'branch_id' => 'The selected branch must belong to the course institute.',
             ]);
         }
+
     }
 
     private function assertStageSequenceAvailable(Course $course, int $sequenceNumber, ?int $ignoreStageId = null): void

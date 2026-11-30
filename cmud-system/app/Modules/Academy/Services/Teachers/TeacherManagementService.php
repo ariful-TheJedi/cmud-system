@@ -4,7 +4,10 @@ namespace App\Modules\Academy\Services\Teachers;
 
 use App\Models\Academy\Teacher;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 /** Persistence and relationship management for Academy teacher records. */
 class TeacherManagementService
@@ -26,39 +29,76 @@ class TeacherManagementService
     }
 
     /** @param array<string, mixed> $data */
-    public function create(array $data): Teacher
+    public function create(array $data, ?UploadedFile $photo = null): Teacher
     {
-        return DB::transaction(function () use ($data): Teacher {
-            $subjectAssignments = $data['subject_assignments'] ?? [];
-            $branchIds = $data['branch_ids'] ?? [];
-            unset($data['subject_assignments'], $data['branch_ids']);
+        unset($data['photo']);
+        $photoPath = $this->storePhoto($photo);
 
-            $teacher = Teacher::query()->create($data);
-            $this->syncSubjectAssignments($teacher, $subjectAssignments);
-            $teacher->branches()->sync($branchIds);
+        try {
+            $teacherId = DB::transaction(function () use ($data, $photoPath): int {
+                $subjectAssignments = $data['subject_assignments'] ?? [];
+                $branchIds = $data['branch_ids'] ?? [];
+                unset($data['subject_assignments'], $data['branch_ids']);
 
-            return $this->find($teacher);
-        });
+                $teacher = Teacher::query()->create([...$data, ...($photoPath ? ['photo_path' => $photoPath] : [])]);
+                $this->syncSubjectAssignments($teacher, $subjectAssignments);
+                $teacher->branches()->sync($branchIds);
+
+                return $teacher->id;
+            });
+        } catch (\Throwable $exception) {
+            if ($photoPath) {
+                Storage::disk('public')->delete($photoPath);
+            }
+
+            throw $exception;
+        }
+
+        return $this->find(Teacher::query()->findOrFail($teacherId));
     }
 
     /** @param array<string, mixed> $data */
-    public function update(Teacher $teacher, array $data): Teacher
+    public function update(Teacher $teacher, array $data, ?UploadedFile $photo = null): Teacher
     {
-        return DB::transaction(function () use ($teacher, $data): Teacher {
-            $subjectAssignments = $data['subject_assignments'] ?? null;
-            $branchIds = $data['branch_ids'] ?? null;
-            unset($data['subject_assignments'], $data['branch_ids']);
+        unset($data['photo']);
+        $newPhotoPath = $this->storePhoto($photo);
+        $oldPhotoPath = null;
 
-            $teacher->update($data);
-            if ($subjectAssignments !== null) {
-                $this->syncSubjectAssignments($teacher, $subjectAssignments);
-            }
-            if ($branchIds !== null) {
-                $teacher->branches()->sync($branchIds);
+        try {
+            $teacherId = DB::transaction(function () use ($teacher, $data, $newPhotoPath, &$oldPhotoPath): int {
+                $subjectAssignments = $data['subject_assignments'] ?? null;
+                $branchIds = $data['branch_ids'] ?? null;
+                unset($data['subject_assignments'], $data['branch_ids']);
+
+                $teacher = Teacher::query()->lockForUpdate()->findOrFail($teacher->id);
+                $oldPhotoPath = $teacher->photo_path;
+                if ($newPhotoPath) {
+                    $data['photo_path'] = $newPhotoPath;
+                }
+                $teacher->update($data);
+                if ($subjectAssignments !== null) {
+                    $this->syncSubjectAssignments($teacher, $subjectAssignments);
+                }
+                if ($branchIds !== null) {
+                    $teacher->branches()->sync($branchIds);
+                }
+
+                return $teacher->id;
+            });
+        } catch (\Throwable $exception) {
+            if ($newPhotoPath) {
+                Storage::disk('public')->delete($newPhotoPath);
             }
 
-            return $this->find($teacher->refresh());
-        });
+            throw $exception;
+        }
+
+        // Remove the previous image only after the replacement has committed.
+        if ($newPhotoPath && filled($oldPhotoPath) && $oldPhotoPath !== $newPhotoPath) {
+            Storage::disk('public')->delete($oldPhotoPath);
+        }
+
+        return $this->find(Teacher::query()->findOrFail($teacherId));
     }
 
     /** Delete a teacher only when no teaching assignments or expenses reference it. */
@@ -94,5 +134,20 @@ class TeacherManagementService
         }
 
         $teacher->subjects()->sync($syncData);
+    }
+
+    /** Store optional teacher portraits on the configured public media disk. */
+    private function storePhoto(?UploadedFile $photo): ?string
+    {
+        if (! $photo) {
+            return null;
+        }
+
+        $path = $photo->store('academy/teacher-photos', 'public');
+        if (! is_string($path)) {
+            throw ValidationException::withMessages(['photo' => 'The uploaded teacher photo could not be stored.']);
+        }
+
+        return $path;
     }
 }

@@ -13,4 +13,10 @@ class StudentAdmissionPageController extends Controller
     {
         return Inertia::render('academy/student-admission', $pages->admissionPageData());
     }
+
+    public function enroll(AcademyPageDataService $pages): Response
+    {
+        return Inertia::render('academy/student-enrollment', $pages->enrollmentPageData());
+    }
+
 }

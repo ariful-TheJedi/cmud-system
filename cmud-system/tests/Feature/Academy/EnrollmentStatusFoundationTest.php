@@ -26,7 +26,7 @@ class EnrollmentStatusFoundationTest extends TestCase
             array_map(fn (StudentStatus $status): string => $status->value, StudentStatus::cases()),
         );
         $this->assertSame(
-            ['enrolled', 'ongoing', 'on_hold', 'completed', 'discontinued', 'cancelled'],
+            ['pending_payment', 'enrolled', 'ongoing', 'on_hold', 'completed', 'discontinued', 'cancelled', 'expired'],
             array_map(fn (EnrollmentStatus $status): string => $status->value, EnrollmentStatus::cases()),
         );
     }

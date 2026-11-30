@@ -4,10 +4,16 @@ namespace Tests\Feature\Academy;
 
 use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
+use App\Models\Academy\CoursePriceVersion;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
+use App\Models\Finance\PaymentMethod;
+use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
+use App\Models\Security\User;
+use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
+use App\Modules\Finance\Services\StudentFinance\StudentPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -67,7 +73,33 @@ class StudentEnrollmentRulesTest extends TestCase
             'status' => 'open',
         ]);
 
+        $this->createCoursePrice('1000.00');
+
         $this->student = $this->createStudent('STU-ENROLLMENT-RULES-001');
+    }
+
+    public function test_it_looks_up_an_exact_student_id_and_returns_enrollment_branch_details(): void
+    {
+        $this->getJson('/api/v1/students/'.$this->student->student_code.'/enrollment-lookup')
+            ->assertOk()
+            ->assertJsonPath('data.student_code', $this->student->student_code)
+            ->assertJsonPath('data.full_name', $this->student->full_name)
+            ->assertJsonPath('data.eligible_for_enrollment', true)
+            ->assertJsonPath('data.admission_branch.id', $this->branch->id);
+    }
+
+    public function test_it_rejects_an_unknown_student_id_for_lookup_and_enrollment(): void
+    {
+        $this->getJson('/api/v1/students/UNKNOWN-STUDENT-ID/enrollment-lookup')
+            ->assertNotFound();
+
+        $this->postJson('/api/v1/students/UNKNOWN-STUDENT-ID/enrollments', [
+            'course_id' => $this->course->id,
+            'batch_id' => $this->batch->id,
+            'enrollment_date' => '2026-11-20',
+        ])->assertNotFound();
+
+        $this->assertDatabaseCount('enrollments', 0);
     }
 
     public function test_it_enrolls_an_eligible_student_in_an_available_course_batch(): void
@@ -76,18 +108,19 @@ class StudentEnrollmentRulesTest extends TestCase
 
         $response
             ->assertCreated()
-            ->assertJsonPath('data.enrollment.status', 'enrolled')
+            ->assertJsonPath('data.enrollment.status', 'pending_payment')
             ->assertJsonPath('data.enrollment.branch_id', $this->branch->id);
 
         $this->assertDatabaseHas('enrollments', [
             'student_id' => $this->student->id,
             'course_id' => $this->course->id,
             'batch_id' => $this->batch->id,
-            'status' => 'enrolled',
+            'status' => 'pending_payment',
         ]);
         $enrollment = Enrollment::query()->where('student_id', $this->student->id)->firstOrFail();
         $this->assertSame('2027-12-01', $enrollment->expected_completion_on->toDateString());
         $this->assertSame('2028-03-01', $enrollment->completion_deadline_on->toDateString());
+        $this->assertSame(0, $enrollment->stageRecords()->count());
     }
 
     public function test_it_allows_a_student_to_enroll_in_multiple_courses(): void
@@ -99,6 +132,14 @@ class StudentEnrollmentRulesTest extends TestCase
             'duration_months' => 12,
             'completion_period_months' => 15,
             'is_active' => true,
+        ]);
+        CoursePriceVersion::query()->create([
+            'course_id' => $otherCourse->id,
+            'branch_id' => $this->branch->id,
+            'version_number' => 1,
+            'amount' => '1500.00',
+            'effective_from' => '2025-01-01',
+            'status' => 'approved',
         ]);
         $otherBatch = Batch::query()->create([
             'course_id' => $otherCourse->id,
@@ -264,23 +305,23 @@ class StudentEnrollmentRulesTest extends TestCase
             ->assertJsonValidationErrors('batch_id');
     }
 
-    public function test_initial_admission_uses_the_same_course_availability_rules(): void
+    public function test_student_admission_does_not_require_a_course_to_be_selected(): void
     {
         $this->course->update(['is_active' => false]);
 
         $this->postJson('/api/v1/student/admission', [
             'student_code' => 'STU-ENROLLMENT-RULES-NEW',
             'admission_branch_id' => $this->branch->id,
-            'batch_id' => $this->batch->id,
             'full_name' => 'New Enrollment Rules Student',
             'phone_numbers' => ['01712345678'],
         ])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('course_id');
+            ->assertCreated()
+            ->assertJsonPath('data.student.full_name', 'New Enrollment Rules Student');
 
-        $this->assertDatabaseMissing('students', [
+        $this->assertDatabaseHas('students', [
             'student_code' => 'STU-ENROLLMENT-RULES-NEW',
         ]);
+        $this->assertDatabaseCount('enrollments', 0);
     }
 
     public function test_batch_catalog_displays_enrolled_student_count_and_course_assignment(): void
@@ -311,6 +352,109 @@ class StudentEnrollmentRulesTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.course.id', $this->course->id)
             ->assertJsonPath('data.enrolled_students_count', 0);
+    }
+
+    public function test_a_batch_links_its_course_to_its_branch_without_a_separate_assignment(): void
+    {
+        $unassignedBranch = Branch::query()->create([
+            'institute_id' => $this->institute->id,
+            'code' => 'ENROLLMENT-RULES-UNASSIGNED',
+            'name' => 'Unassigned Branch',
+            'phone' => '01700000099',
+            'address' => 'Unassigned branch address',
+            'is_active' => true,
+        ]);
+
+        $this->postJson('/api/v1/academy-catalog/batches', [
+            'course_id' => $this->course->id,
+            'branch_id' => $unassignedBranch->id,
+            'code' => 'UNASSIGNED-COURSE-BATCH',
+            'name' => 'Invalid branch batch',
+            'starts_on' => '2026-12-01',
+            'expected_ends_on' => '2027-12-01',
+            'status' => 'open',
+        ])->assertCreated()->assertJsonPath('data.branch_id', $unassignedBranch->id);
+    }
+
+    public function test_enrollment_cannot_be_activated_without_a_confirmed_initial_payment(): void
+    {
+        $enrollment = app(StudentEnrollmentService::class)->enroll($this->student, [
+            'course_id' => $this->course->id,
+            'batch_id' => $this->batch->id,
+            'enrollment_date' => '2026-11-20',
+        ]);
+
+        $this->patchJson('/api/v1/enrollments/'.$enrollment->id.'/status', [
+            'status' => 'enrolled',
+        ])->assertUnprocessable()->assertJsonValidationErrors('status');
+
+        $this->assertDatabaseHas('enrollments', [
+            'id' => $enrollment->id,
+            'status' => 'pending_payment',
+            'is_active' => false,
+        ]);
+        $this->assertDatabaseCount('student_tuition_payments', 0);
+    }
+
+    public function test_a_partial_confirmed_initial_tuition_payment_allows_enrollment_activation(): void
+    {
+        $enrollment = app(StudentEnrollmentService::class)->enroll($this->student, [
+            'course_id' => $this->course->id,
+            'batch_id' => $this->batch->id,
+            'enrollment_date' => '2026-11-20',
+        ]);
+        StudentTuitionPayment::query()->create([
+            'enrollment_id' => $enrollment->id,
+            'payment_number' => 'PENDING-INITIAL-'.$enrollment->id,
+            'payment_method_id' => PaymentMethod::query()->create([
+                'institute_id' => $this->institute->id,
+                'code' => 'INITIAL-CASH-'.$enrollment->id,
+                'name' => 'Cash',
+                'is_active' => true,
+            ])->id,
+            'amount' => '100.00',
+            'paid_at' => now(),
+            'status' => 'pending',
+            'recorded_by' => User::query()->create([
+                'name' => 'Initial Payment Recorder',
+                'email' => 'initial-payment-'.$enrollment->id.'@example.test',
+                'password' => 'password',
+                'is_active' => true,
+            ])->id,
+        ]);
+
+        $this->patchJson('/api/v1/enrollments/'.$enrollment->id.'/status', [
+            'status' => 'enrolled',
+        ])->assertUnprocessable()->assertJsonValidationErrors('status');
+
+        $cashier = User::query()->create([
+            'name' => 'Enrollment Cashier',
+            'email' => 'enrollment-cashier-'.$enrollment->id.'@example.test',
+            'password' => 'password',
+            'is_active' => true,
+            'branch_id' => $this->branch->id,
+        ]);
+        $cashMethod = PaymentMethod::query()->create([
+            'institute_id' => $this->institute->id,
+            'code' => 'CASH-INITIAL-'.$enrollment->id,
+            'name' => 'Cash',
+            'is_active' => true,
+        ]);
+
+        app(StudentPaymentService::class)->createTuitionPayment([
+            'student_id' => $this->student->student_code,
+            'enrollment_id' => $enrollment->id,
+            'amount' => '100.00',
+            'paid_at' => now()->toDateTimeString(),
+            'payment_method_id' => $cashMethod->id,
+            'idempotency_key' => 'confirmed-initial-'.$enrollment->id,
+        ], $cashier);
+
+        $this->assertDatabaseHas('enrollments', [
+            'id' => $enrollment->id,
+            'status' => 'enrolled',
+            'is_active' => true,
+        ]);
     }
 
     public function test_an_unused_batch_can_be_deleted_but_an_enrolled_batch_is_protected(): void
@@ -350,6 +494,14 @@ class StudentEnrollmentRulesTest extends TestCase
                 'batch_id' => ($batch ?? $this->batch)->id,
                 'enrollment_date' => '2026-11-20',
             ],
+        );
+    }
+
+    private function createCoursePrice(string $amount): CoursePriceVersion
+    {
+        return CoursePriceVersion::query()->firstOrCreate(
+            ['course_id' => $this->course->id, 'branch_id' => $this->branch->id, 'version_number' => 1],
+            ['amount' => $amount, 'effective_from' => '2025-01-01', 'status' => 'approved'],
         );
     }
 

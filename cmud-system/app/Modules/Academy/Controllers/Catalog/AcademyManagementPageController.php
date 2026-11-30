@@ -9,6 +9,11 @@ use Inertia\Response;
 
 class AcademyManagementPageController extends Controller
 {
+    public function settings(AcademyPageDataService $pages): Response
+    {
+        return Inertia::render('settings/academy', $pages->academySettingsPageData());
+    }
+
     public function courses(AcademyPageDataService $pages): Response
     {
         return Inertia::render('academy/management/courses', $pages->managementPageData());
