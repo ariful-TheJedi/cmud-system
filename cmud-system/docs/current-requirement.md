@@ -72,7 +72,124 @@ Examcontroll page
  4. a student enrolled a curse bt finished curse the exceed the palnned duration
  5. a student enrolled a curse finishe in the vilidation period
  6. a studet exceed the validation period
- 7. 
+ 
+
+
+
+ page need to be updated
+ =======================
+ /academy/students/admission
+
+1. make sure all inputfiled should follow proper data structure,(string,number etc...), also make there the backend request should prevent sql injection vulnarable
+
+
+
+
+/academy/students/enrollment
+
+1. enrollment page should not have a branch bcz while user entered the student id the ui should auto detect the student branch use it for enrollment no need to add student branch manually
+
+2. make sure the backend service properly appllied withut any anomali as well as with frontend
+
+
+3. check after enrolled with initail payment the record is added to student payment
+
+4. the curse should apear for student based on the student branch, i mean if a student belongs to a particular branch then 
+the the apear curse would be available fo that particular branch
+anlso available batch for that particular branch
+
+5. test the curse,branch work proprly on the enrollment
+
+
+
+
+/academy/manage/batches
+1. a curse batch shpoul belongs to a single branch so after assign a curat batch to a particular branch, the branch can't be chnage. 
+
+2. remember is user assign to a particular branch(except super user) can only assign a batch for the branch the user assigned on 
+
+
+
+
+/academy/manage/courses
+
+1. a curse should assign on multiple branches, added the branch or remove the branch the curse is assigned.
+
+2. curse has multiple semister or one semister user add module or remove the module on the curse
+
+3. while i adding curse user should also able to add branches the curse will be available
+
+
+/academy/manage/subjects
+
+1. description input filed should bigger(text area)
+
+
+/academy/manage/teachers
+
+- all ok
+
+
+/academy/students/exam-control
+
+1. on that page the user assign a particular student 
+exam status manually is teh student passed, or failed, not eleigible etc.. considering the student information
+  - like pay the tution
+  - complete the period (semister period etc...)
+
+2. on that page the folow is simple the user find the list of 
+students or single student based on the id, name, batch and update the exam status of the student thats all.
+
+
+- need analyze the database structure that related with exam
+
+- need a ui (planing which things will place where)
+
+- make backend services based on database and ui
+
+- implenment the api with frontent
+
+
+academy/certificates
+
+1. after passing the exam student is eligible for the certiicate
+
+2. user make the certificate within 15 days after passed the examination
+
+3. and the certificate delivery record should be recorder on entry
+
+4. if user reissue a cerficate a the student should pay a bill then a reissue certificate option will be available the resiisued and delivery status will be recorder
+
+- need analyze the database structure that related with certificate
+
+- need a ui (planing which things will place where)
+
+- make backend services based on database and ui
+
+- implenment the api with front ent
+
+
+aafter finish those  poages then we should look forward  for 
+development of setting portion.
+
+
+then the finance, then the inventory etc...
+
+
+## think abt the user and branch policy, 
+ - which user can acess which branch information(student,batch,
+ student payment bill etc...)
+
+
+
+
+
+
+
+
+
+
+
 
 
 
