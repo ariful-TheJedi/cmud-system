@@ -15,13 +15,21 @@ class CertificateOverviewService
     public function forEnrollment(Enrollment $enrollment): array
     {
         return $this->formatCertificates(
-            $enrollment->certificates()
+            Certificate::query()
+                ->where(fn ($query) => $query
+                    ->where('enrollment_id', $enrollment->id)
+                    ->orWhereHas('studentStageRecord', fn ($stageRecords) => $stageRecords->where('enrollment_id', $enrollment->id)))
                 ->with([
                     'certificateTemplate:id,name',
+                    'enrollment:id,enrollment_code,student_id,course_id',
+                    'studentStageRecord:id,enrollment_id,course_stage_id',
+                    'studentStageRecord.enrollment:id,enrollment_code,student_id,course_id',
+                    'studentStageRecord.courseStage:id,name,sequence_number',
                     'reissueRequests.replacementCertificate:id,certificate_number,status',
                 ])
                 ->orderBy('id')
                 ->get(),
+            true,
         );
     }
 
@@ -29,10 +37,15 @@ class CertificateOverviewService
     public function forStudent(Student $student): array
     {
         $certificates = Certificate::query()
-            ->whereHas('enrollment', fn ($query) => $query->where('student_id', $student->id))
+            ->where(fn ($query) => $query
+                ->whereHas('enrollment', fn ($enrollments) => $enrollments->where('student_id', $student->id))
+                ->orWhereHas('studentStageRecord.enrollment', fn ($enrollments) => $enrollments->where('student_id', $student->id)))
             ->with([
                 'certificateTemplate:id,name',
                 'enrollment:id,enrollment_code,course_id',
+                'studentStageRecord:id,enrollment_id,course_stage_id',
+                'studentStageRecord.enrollment:id,enrollment_code,student_id,course_id',
+                'studentStageRecord.courseStage:id,name,sequence_number',
                 'reissueRequests.replacementCertificate:id,certificate_number,status',
             ])
             ->orderByDesc('id')
@@ -47,6 +60,9 @@ class CertificateOverviewService
         $certificate->load([
             'certificateTemplate:id,name',
             'enrollment:id,enrollment_code,student_id,course_id',
+            'studentStageRecord:id,enrollment_id,course_stage_id',
+            'studentStageRecord.enrollment:id,enrollment_code,student_id,course_id',
+            'studentStageRecord.courseStage:id,name,sequence_number',
             'reissueRequests.replacementCertificate:id,certificate_number,status',
         ]);
 
@@ -105,10 +121,17 @@ class CertificateOverviewService
         ];
 
         if ($includeEnrollment) {
-            $data['enrollment'] = $certificate->enrollment ? [
-                'id' => $certificate->enrollment->id,
-                'enrollment_code' => $certificate->enrollment->enrollment_code,
-                'course_id' => $certificate->enrollment->course_id,
+            $enrollment = $certificate->enrollment ?? $certificate->studentStageRecord?->enrollment;
+            $data['enrollment'] = $enrollment ? [
+                'id' => $enrollment->id,
+                'enrollment_code' => $enrollment->enrollment_code,
+                'course_id' => $enrollment->course_id,
+            ] : null;
+            $data['semester'] = $certificate->studentStageRecord ? [
+                'stage_record_id' => $certificate->studentStageRecord->id,
+                'course_stage_id' => $certificate->studentStageRecord->course_stage_id,
+                'name' => $certificate->studentStageRecord->courseStage?->name,
+                'sequence_number' => $certificate->studentStageRecord->courseStage?->sequence_number,
             ] : null;
         }
 

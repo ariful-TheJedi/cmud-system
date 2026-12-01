@@ -4,8 +4,8 @@ namespace App\Modules\Finance\Services\InstituteOtherBill;
 
 use App\Models\Finance\InstituteIncomeBill;
 use App\Models\Institute\Branch;
-use App\Models\Institute\Institute;
 use App\Models\Security\User;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +18,10 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 /** Manage custom Institute Other Bills and their JSON item totals. */
 class InstituteOtherBillService
 {
+    public function __construct(private readonly InstituteProfile $instituteProfile)
+    {
+    }
+
     /** Resolve the primary office used on every Institute Other Bill invoice. */
     public function invoiceHeader(): array
     {
@@ -202,7 +206,7 @@ class InstituteOtherBillService
     /** Resolve the explicitly marked main branch consistently for invoice details and issuer access. */
     private function mainOffice(): array
     {
-        $institute = Institute::query()->orderBy('id')->first();
+        $institute = $this->instituteProfile->current();
         $branches = $institute?->branches()->where('is_active', true);
         $branch = Schema::hasColumn('branches', 'is_main_branch')
             ? $branches?->where('is_main_branch', true)->first()

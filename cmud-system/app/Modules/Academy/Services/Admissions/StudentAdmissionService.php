@@ -4,21 +4,27 @@ namespace App\Modules\Academy\Services\Admissions;
 
 use App\Models\Academy\Student;
 use App\Models\Institute\Branch;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class StudentAdmissionService
 {
+    public function __construct(private readonly InstituteProfile $instituteProfile)
+    {
+    }
+
     /** Create only the student identity; course enrollment is a separate workflow. */
     public function admit(array $data): Student
     {
         return DB::transaction(function () use ($data): Student {
             $branch = Branch::query()->findOrFail((int) $data['admission_branch_id']);
+            $instituteId = $this->instituteProfile->requireCurrent()->id;
 
-            if (! $branch->is_active) {
+            if (! $branch->is_active || (int) $branch->institute_id !== (int) $instituteId) {
                 throw ValidationException::withMessages([
-                    'admission_branch_id' => 'The admission branch must be active.',
+                    'admission_branch_id' => 'Choose an active branch of the configured institute.',
                 ]);
             }
 
@@ -37,7 +43,7 @@ class StudentAdmissionService
 
             $student = Student::query()->create([
                 ...$studentFields,
-                'institute_id' => $branch->institute_id,
+                'institute_id' => $instituteId,
                 'student_code' => $data['student_code'],
                 'admission_date' => $admissionDate,
                 'phone' => $phoneNumbers[0],

@@ -6,6 +6,8 @@ use App\Models\Institute\Branch;
 use App\Models\Institute\Department;
 use App\Models\Institute\Institute;
 use App\Models\Institute\Stuff;
+use App\Modules\Institute\Policies\SingleInstitutePolicy;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -16,17 +18,27 @@ use Illuminate\Validation\ValidationException;
 /** Reads and updates stuff profiles and their related branch assignments. */
 class StuffManagementService
 {
+    public function __construct(
+        private readonly SingleInstitutePolicy $singleInstitute,
+        private readonly InstituteProfile $instituteProfile,
+    )
+    {
+    }
+
     /** Return institute, branch, and department choices used by stuff create forms. */
     public function stuffFormOptions(): array
     {
-        return Institute::query()
-            ->with([
-                'branches:id,institute_id,name,code',
-                'departments:id,institute_id,name,code',
-            ])
-            ->orderBy('name')
-            ->get(['id', 'name'])
-            ->toArray();
+        $institute = $this->singleInstitute->current();
+
+        return $institute
+            ? Institute::query()->whereKey($institute->getKey())
+                ->with([
+                    'branches:id,institute_id,name,code',
+                    'departments:id,institute_id,name,code',
+                ])
+                ->get(['id', 'name'])
+                ->toArray()
+            : [];
     }
 
     /**
@@ -37,6 +49,7 @@ class StuffManagementService
      */
     public function createStuff(array $data, array $uploads = []): Stuff
     {
+        $data['institute_id'] = $this->instituteProfile->requireCurrent()->id;
         $assignments = $data['assignments'] ?? [];
         unset($data['assignments'], $data['nid_file'], $data['photo']);
 

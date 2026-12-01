@@ -50,6 +50,16 @@ type AcademicOverview = {
         eligible: boolean;
         status: string;
         outstanding_requirements: string[];
+        semester_certificates: Array<{
+            course_stage_id: number;
+            stage_record_id: number | null;
+            name: string;
+            sequence_number: number;
+            certificate_required: boolean;
+            eligible: boolean;
+            status: string;
+            outstanding_requirements: string[];
+        }>;
     };
 };
 
@@ -77,6 +87,7 @@ type EnrollmentCertificate = {
     received_by: string | null;
     delivery_method: string | null;
     delivery_reference: string | null;
+    semester: { name: string | null; sequence_number: number | null } | null;
     reissue_history: CertificateReissue[];
 };
 
@@ -402,6 +413,28 @@ export function EnrollmentStatusDetails({
                 {!loading && certificates.error && (
                     <SectionError message={certificates.error} />
                 )}
+                {academic.data?.certificate_eligibility.semester_certificates.some(
+                    (semester) => semester.certificate_required,
+                ) && (
+                    <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 p-3">
+                        <p className="text-xs font-semibold text-slate-700">Semester certificate eligibility</p>
+                        <div className="mt-2 divide-y divide-slate-200">
+                            {academic.data.certificate_eligibility.semester_certificates
+                                .filter((semester) => semester.certificate_required)
+                                .map((semester) => (
+                                    <div key={semester.course_stage_id} className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                                        <div>
+                                            <p className="text-xs font-medium text-slate-700">Semester {semester.sequence_number}: {semester.name}</p>
+                                            {!semester.eligible && semester.outstanding_requirements.length > 0 && (
+                                                <p className="mt-1 text-[11px] text-slate-500">{semester.outstanding_requirements.join(' ')}</p>
+                                            )}
+                                        </div>
+                                        <StatusBadge status={semester.status} />
+                                    </div>
+                                ))}
+                        </div>
+                    </div>
+                )}
                 {!loading && certificates.data?.length === 0 && (
                     <EmptyMessage message="No certificate records exist for this enrollment." />
                 )}
@@ -422,6 +455,11 @@ export function EnrollmentStatusDetails({
                                         {certificate.certificate_number && (
                                             <p className="mt-1 font-mono text-[11px] text-slate-400">
                                                 {certificate.certificate_number}
+                                            </p>
+                                        )}
+                                        {certificate.semester && (
+                                            <p className="mt-1 text-xs text-slate-500">
+                                                Semester {certificate.semester.sequence_number}: {certificate.semester.name ?? 'Semester'}
                                             </p>
                                         )}
                                     </div>

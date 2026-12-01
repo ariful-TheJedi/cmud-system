@@ -1,0 +1,213 @@
+<?php
+
+namespace App\Modules\Academy\Services\Certificates;
+
+use App\Enums\Academy\CertificateStatus;
+use App\Models\Academy\Certificate;
+use App\Models\Academy\CertificateTemplate;
+use App\Models\Academy\Enrollment;
+use App\Models\Academy\StudentStageRecord;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+/** Calculates semester certificate eligibility and issues certificates in enrollment context. */
+class CertificateManagementService
+{
+    /** @return array<string, mixed> */
+    public function stageEligibility(Enrollment $enrollment): array
+    {
+        $enrollment->loadMissing(['student:id,full_name', 'course:id,institute_id,name']);
+        $stages = $enrollment->course->stages()
+            ->where('is_active', true)
+            ->orderBy('sequence_number')
+            ->get();
+        $stageRecords = $enrollment->stageRecords()
+            ->with([
+                'courseStage',
+                'examRecords' => fn ($query) => $query->orderByDesc('attempt_number'),
+                'certificates.certificateTemplate:id,is_active',
+            ])
+            ->get()
+            ->keyBy('course_stage_id');
+        $template = $this->activeTemplate($enrollment);
+
+        return [
+            'enrollment' => $this->enrollmentContext($enrollment),
+            'semesters' => $stages->map(function ($courseStage) use ($enrollment, $stageRecords, $template): array {
+                /** @var StudentStageRecord|null $record */
+                $record = $stageRecords->get($courseStage->id);
+                $existing = $record?->certificates->sortByDesc('id')->first();
+                $templateAvailable = $existing?->certificateTemplate?->is_active
+                    ?? ($template !== null);
+                $requirements = [];
+
+                if (! $courseStage->certificate_enabled) {
+                    return [
+                        'course_stage_id' => (int) $courseStage->id,
+                        'stage_record_id' => $record?->id,
+                        'name' => $courseStage->name,
+                        'sequence_number' => (int) $courseStage->sequence_number,
+                        'certificate_required' => false,
+                        'eligible' => false,
+                        'status' => 'not_required',
+                        'outstanding_requirements' => [],
+                        'certificate' => null,
+                    ];
+                }
+                if ($record === null) {
+                    $requirements[] = 'Semester progress has not been recorded for this enrollment.';
+                } elseif ($record->getRawOriginal('status') !== 'completed') {
+                    $requirements[] = 'The semester must be completed first.';
+                }
+
+                if ($courseStage->requires_exam) {
+                    $latestExam = $record?->examRecords->sortByDesc('attempt_number')->first();
+                    if ($latestExam?->getRawOriginal('result_status') !== 'passed') {
+                        $requirements[] = 'A passing exam result is required for this semester.';
+                    }
+                }
+                if (! $templateAvailable) {
+                    $requirements[] = 'No active certificate template is configured for this course.';
+                }
+                $alreadyIssued = $existing !== null
+                    && in_array($existing->getRawOriginal('status'), [CertificateStatus::Issued->value, CertificateStatus::Delivered->value], true);
+                if ($alreadyIssued) {
+                    $requirements[] = 'A certificate has already been created for this semester.';
+                }
+
+                $required = (bool) $courseStage->certificate_enabled;
+                $eligible = $required && ! $alreadyIssued && $requirements === [];
+
+                return [
+                    'course_stage_id' => (int) $courseStage->id,
+                    'stage_record_id' => $record?->id,
+                    'name' => $courseStage->name,
+                    'sequence_number' => (int) $courseStage->sequence_number,
+                    'certificate_required' => $required,
+                    'eligible' => $eligible,
+                    'status' => ! $required ? 'not_required' : ($alreadyIssued
+                        ? $existing->getRawOriginal('status')
+                        : ($eligible ? 'eligible' : ($existing?->getRawOriginal('status') ?? 'not_eligible'))),
+                    'outstanding_requirements' => $requirements,
+                    'certificate' => $existing === null ? null : [
+                        'id' => $existing->id,
+                        'certificate_number' => $existing->certificate_number,
+                        'status' => $existing->getRawOriginal('status'),
+                    ],
+                ];
+            })->values()->all(),
+        ];
+    }
+
+    /** @param array{certificate_number?: string|null, issued_on?: string|null, notes?: string|null} $data
+     *  @return array<string, mixed>
+     */
+    public function issueForSemester(Enrollment $enrollment, StudentStageRecord $stageRecord, array $data): array
+    {
+        if ((int) $stageRecord->enrollment_id !== (int) $enrollment->id) {
+            abort(404);
+        }
+
+        return DB::transaction(function () use ($enrollment, $stageRecord, $data): array {
+            $lockedRecord = StudentStageRecord::query()
+                ->whereKey($stageRecord->id)
+                ->where('enrollment_id', $enrollment->id)
+                ->with(['courseStage', 'examRecords' => fn ($query) => $query->orderByDesc('attempt_number')])
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $courseStage = $lockedRecord->courseStage;
+            if ((int) $courseStage->course_id !== (int) $enrollment->course_id) {
+                abort(404);
+            }
+            $existing = $lockedRecord->certificates()->orderByDesc('id')->lockForUpdate()->first();
+            if ($existing !== null
+                && in_array($existing->getRawOriginal('status'), [CertificateStatus::Issued->value, CertificateStatus::Delivered->value], true)) {
+                throw ValidationException::withMessages(['certificate' => 'A certificate has already been issued for this semester.']);
+            }
+
+            $existingTemplate = $existing?->certificateTemplate()->where('is_active', true)->first();
+            $template = $existingTemplate ?? $this->activeTemplate($enrollment);
+            $requirements = [];
+            if (! $courseStage->certificate_enabled) {
+                $requirements[] = 'This semester is not configured to award a certificate.';
+            }
+            if ($lockedRecord->getRawOriginal('status') !== 'completed') {
+                $requirements[] = 'The semester must be completed first.';
+            }
+            if ($courseStage->requires_exam
+                && $lockedRecord->examRecords->sortByDesc('attempt_number')->first()?->getRawOriginal('result_status') !== 'passed') {
+                $requirements[] = 'A passing exam result is required for this semester.';
+            }
+            if ($template === null) {
+                $requirements[] = 'No active certificate template is configured for this course.';
+            }
+
+            if ($requirements !== []) {
+                throw ValidationException::withMessages(['certificate' => $requirements]);
+            }
+
+            $certificateFields = [
+                'certificate_template_id' => $template->id,
+                'certificate_number' => $data['certificate_number'] ?? $existing?->certificate_number ?? $this->newCertificateNumber($enrollment, $courseStage->sequence_number),
+                'recipient_name' => $enrollment->student->full_name,
+                'course_title' => $enrollment->course->name,
+                'issued_on' => $data['issued_on'] ?? now()->toDateString(),
+                'status' => CertificateStatus::Issued->value,
+                'notes' => $data['notes'] ?? $existing?->notes,
+            ];
+            if ($existing !== null) {
+                $existing->update($certificateFields);
+                $certificate = $existing->refresh();
+            } else {
+                $certificate = $lockedRecord->certificates()->create($certificateFields);
+            }
+
+            return [
+                'enrollment' => $this->enrollmentContext($enrollment),
+                'semester' => [
+                    'course_stage_id' => (int) $courseStage->id,
+                    'stage_record_id' => (int) $lockedRecord->id,
+                    'name' => $courseStage->name,
+                    'sequence_number' => (int) $courseStage->sequence_number,
+                ],
+                'certificate' => $certificate->fresh()->load('certificateTemplate:id,name'),
+            ];
+        });
+    }
+
+    private function activeTemplate(Enrollment $enrollment): ?CertificateTemplate
+    {
+        $enrollment->loadMissing('course:id,institute_id,name');
+
+        return $enrollment->course->certificateTemplates()
+            ->where('institute_id', $enrollment->course->institute_id)
+            ->where('is_active', true)
+            ->orderByDesc('version_number')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /** Include the enrollment identifiers with every semester certificate workflow response. */
+    private function enrollmentContext(Enrollment $enrollment): array
+    {
+        return [
+            'id' => (int) $enrollment->id,
+            'enrollment_code' => $enrollment->enrollment_code,
+            'student' => [
+                'id' => (int) $enrollment->student_id,
+                'name' => $enrollment->student->full_name,
+            ],
+            'course' => [
+                'id' => (int) $enrollment->course_id,
+                'name' => $enrollment->course->name,
+            ],
+        ];
+    }
+
+    private function newCertificateNumber(Enrollment $enrollment, int $sequence): string
+    {
+        return sprintf('CERT-%s-S%02d-%s', $enrollment->id, $sequence, Str::upper(Str::random(8)));
+    }
+}

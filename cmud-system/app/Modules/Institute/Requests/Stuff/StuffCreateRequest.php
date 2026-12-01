@@ -4,10 +4,19 @@ namespace App\Modules\Institute\Requests\Stuff;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 
 /** Validates stuff profile fields, optional media, and institute assignments for creation. */
 class StuffCreateRequest extends FormRequest
 {
+    /** Fill in the one configured institute when an API client omits it. */
+    protected function prepareForValidation(): void
+    {
+        if ($this->input('institute_id') === null) {
+            $this->merge(['institute_id' => app(InstituteProfile::class)->id()]);
+        }
+    }
+
     public function authorize(): bool
     {
         return true;
@@ -16,8 +25,10 @@ class StuffCreateRequest extends FormRequest
     /** @return array<string, array<int, mixed>> */
     public function rules(): array
     {
+        $singleInstituteId = app(InstituteProfile::class)->id();
+
         return [
-            'institute_id' => ['required', 'integer', 'exists:institutes,id'],
+            'institute_id' => ['required', 'integer', 'exists:institutes,id', Rule::in($singleInstituteId === null ? [] : [$singleInstituteId])],
             'stuff_code' => [
                 'required', 'string', 'max:255',
                 Rule::unique('stuff', 'stuff_code')->where('institute_id', $this->input('institute_id')),

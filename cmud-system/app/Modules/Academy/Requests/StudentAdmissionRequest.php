@@ -2,7 +2,9 @@
 
 namespace App\Modules\Academy\Requests;
 
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StudentAdmissionRequest extends FormRequest
 {
@@ -14,9 +16,17 @@ class StudentAdmissionRequest extends FormRequest
     /** @return array<string, array<int, mixed>> */
     public function rules(): array
     {
+        $instituteId = app(InstituteProfile::class)->id();
+
         return [
             'student_code' => ['required', 'string', 'max:255', 'unique:students,student_code'],
-            'admission_branch_id' => ['required', 'integer', 'exists:branches,id'],
+            'admission_branch_id' => [
+                'required',
+                'integer',
+                Rule::exists('branches', 'id')
+                    ->where('institute_id', $instituteId ?? 0)
+                    ->where('is_active', true),
+            ],
             'admission_date' => ['nullable', 'date'],
             'full_name' => ['required', 'string', 'max:255'],
             'father_name' => ['nullable', 'string', 'max:255'],

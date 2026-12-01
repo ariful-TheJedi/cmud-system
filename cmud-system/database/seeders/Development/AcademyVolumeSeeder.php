@@ -44,7 +44,198 @@ class AcademyVolumeSeeder extends Seeder
         $stageRecordIds = $this->seedStageRecords($enrollmentRows, $stageIds);
         $this->seedExams($stageRecordIds);
         $this->seedCertificates($enrollmentRows, $instituteId);
+        $this->seedExamControlScenarios($instituteId, $branchIds, $collegeIds, $courseIds, $batchIds);
         $this->seedGroupsAndMemberships($instituteId, $courseIds, $batchIds, $studentIds);
+    }
+
+    /**
+     * Add focused records for reviewing the exam roster, course-duration rule, and certificates.
+     * The enrollment start dates move with the current date so these scenarios stay useful later.
+     *
+     * @param array<string, int> $branches
+     * @param array<int, int> $colleges
+     * @param array<string, int> $courses
+     * @param array<string, object> $batches
+     */
+    private function seedExamControlScenarios(
+        int $instituteId,
+        array $branches,
+        array $colleges,
+        array $courses,
+        array $batches,
+    ): void {
+        $scenarioStageCode = 'DEV-ACA-EXAM-STAGE';
+        $stage = $this->saveRow('course_stages', [
+            'course_id' => $courses['DEV-ACA-COURSE-PATIENT-01'],
+            'code' => $scenarioStageCode,
+        ], [
+            'name' => 'Exam Control Final Assessment',
+            'sequence_number' => 2,
+            'duration_months' => 5,
+            'description' => 'Fictional final assessment stage for exam-control and certificate practice.',
+            'is_active' => true,
+            'is_mandatory' => true,
+            'requires_exam' => true,
+        ]);
+        // Resolve by the actual course_stage foreign key; seedStages indexes its cache
+        // by numeric course ID, while scenario data uses human-readable course codes.
+        $foundationStageId = $this->findId('course_stages', [
+            'course_id' => $courses['DEV-ACA-COURSE-PATIENT-01'],
+            'code' => 'DEV-ACA-STAGE-03',
+        ]);
+
+        $profiles = [
+            ['number' => 1, 'name' => 'Exam Demo Eligible Student', 'status' => 'ongoing', 'start_offset' => -8, 'exam' => null, 'certificate' => null],
+            ['number' => 2, 'name' => 'Exam Demo Passed Student', 'status' => 'completed', 'start_offset' => -8, 'exam' => ['passed', '86.00', 'A'], 'certificate' => 'issued'],
+            ['number' => 3, 'name' => 'Exam Demo Duration Pending Student', 'status' => 'ongoing', 'start_offset' => -2, 'exam' => null, 'certificate' => null],
+            ['number' => 4, 'name' => 'Exam Demo Failed Student', 'status' => 'ongoing', 'start_offset' => -8, 'exam' => ['failed', '48.00', 'F'], 'certificate' => null],
+            ['number' => 5, 'name' => 'Exam Demo Supplementary Retake Student', 'status' => 'ongoing', 'start_offset' => -8, 'exam' => ['failed', '46.00', 'F'], 'retake' => true, 'certificate' => null],
+        ];
+        $today = now()->startOfDay();
+        $branchId = $branches['DEV-BR-DHAKA'];
+        $batch = $batches['DEV-ACA-BATCH-03'];
+        $templateId = (int) $this->saveRow('certificate_templates', [
+            'institute_id' => $instituteId,
+            'name' => 'CMUD Exam Control Practice Certificate Template',
+            'version_number' => 1,
+        ], [
+            'course_id' => $courses['DEV-ACA-COURSE-PATIENT-01'],
+            'template_file_path' => 'development/templates/exam-control-practice-certificate.pdf',
+            'description' => 'Fictional template for exam-control practice data.',
+            'is_active' => true,
+        ])->id;
+
+        foreach ($profiles as $profile) {
+            $number = $profile['number'];
+            $studentCode = 'DEV-EXAM-STU-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT);
+            $student = $this->saveRow('students', ['student_code' => $studentCode], [
+                'institute_id' => $instituteId,
+                'admission_branch_id' => $branchId,
+                'admission_date' => $today->copy()->subMonths(9)->toDateString(),
+                'full_name' => $profile['name'],
+                'father_name' => 'Exam Practice Guardian '.$number,
+                'mother_name' => 'Exam Practice Parent '.$number,
+                'date_of_birth' => sprintf('199%d-04-15', $number + 1),
+                'gender' => $number % 2 === 0 ? 'male' : 'female',
+                'phone' => '+880000008'.str_pad((string) $number, 4, '0', STR_PAD_LEFT),
+                'alternative_phone' => null,
+                'email' => strtolower($studentCode).'@example.invalid',
+                'present_address' => 'Fictional Dhaka area, Bangladesh 0000',
+                'permanent_address' => 'Fictional district address, Bangladesh 0000',
+                'medical_college_id' => $colleges[0],
+                'qualification' => 'Fictional medical qualification',
+                'graduation_year' => 2020,
+                'bmdc_number' => null,
+                'photo_path' => null,
+                'documents' => json_encode([], JSON_THROW_ON_ERROR),
+                'status' => 'active',
+                'notes' => $this->scenarioNote('EXAM-CONTROL-STUDENT-'.$number, 'Fictional student for exam-control and certificate workflow review.'),
+            ]);
+
+            $startsOn = $today->copy()->addMonths($profile['start_offset'])->toDateString();
+            $expectedEnd = $today->copy()->addMonths($profile['start_offset'] + 5)->toDateString();
+            $enrollmentCode = 'DEV-EXAM-ENR-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT);
+            $enrollment = $this->saveRow('enrollments', ['enrollment_code' => $enrollmentCode], [
+                'student_id' => $student->id,
+                'course_id' => $courses['DEV-ACA-COURSE-PATIENT-01'],
+                'branch_id' => $branchId,
+                'batch_id' => $batch->id,
+                'enrollment_date' => $startsOn,
+                'starts_on' => $startsOn,
+                'expected_completion_on' => $expectedEnd,
+                'completion_deadline_on' => $today->copy()->addMonths($profile['start_offset'] + 8)->toDateString(),
+                'completed_on' => $profile['status'] === 'completed' ? $expectedEnd : null,
+                'status' => $profile['status'],
+                'is_active' => $profile['status'] !== 'completed',
+                'notes' => $this->scenarioNote('EXAM-CONTROL-ENROLLMENT-'.$number, 'Fictional exam-control scenario: '.$profile['name'].'.'),
+            ]);
+
+            $this->saveRow('student_stage_records', [
+                'enrollment_id' => $enrollment->id,
+                'course_stage_id' => $foundationStageId,
+            ], [
+                'batch_id' => $batch->id,
+                'started_on' => $startsOn,
+                'expected_completion_on' => $expectedEnd,
+                'completed_on' => $expectedEnd,
+                'status' => 'completed',
+                'notes' => $this->scenarioNote('EXAM-CONTROL-FOUNDATION-'.$number, 'Completed prerequisite stage for final assessment practice.'),
+            ]);
+            $examRecord = $this->saveRow('student_stage_records', [
+                'enrollment_id' => $enrollment->id,
+                'course_stage_id' => $stage->id,
+            ], [
+                'batch_id' => $batch->id,
+                'started_on' => $startsOn,
+                'expected_completion_on' => $expectedEnd,
+                'completed_on' => $profile['status'] === 'completed' ? $expectedEnd : null,
+                'status' => $profile['status'] === 'completed' ? 'completed' : 'ongoing',
+                'notes' => $this->scenarioNote('EXAM-CONTROL-FINAL-STAGE-'.$number, 'Final stage used to review exam eligibility and results.'),
+            ]);
+
+            if ($profile['exam'] !== null) {
+                [$result, $marks, $grade] = $profile['exam'];
+                $this->saveRow('exam_records', [
+                    'student_stage_record_id' => $examRecord->id,
+                    'exam_name' => 'Exam Control Practice Final',
+                    'attempt_number' => 1,
+                ], [
+                    'exam_date' => $today->copy()->subDays(14)->toDateString(),
+                    'attempt_status' => 'appeared',
+                    'roll_number' => 'DEV-EXAM-ROLL-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT),
+                    'total_marks' => '100.00',
+                    'obtained_marks' => $marks,
+                    'grade' => $grade,
+                    'result_status' => $result,
+                    'result_published_on' => $today->copy()->subDays(7)->toDateString(),
+                    'result_file_path' => null,
+                    'remarks' => 'Fictional published exam result for exam-control practice.',
+                ]);
+            }
+
+            if ($profile['retake'] ?? false) {
+                // Keep the failed first attempt for history and add the scheduled
+                // supplementary as attempt two so the roster displays a real retake.
+                $this->saveRow('exam_records', [
+                    'student_stage_record_id' => $examRecord->id,
+                    'exam_name' => 'Exam Control Practice Final',
+                    'attempt_number' => 2,
+                ], [
+                    'exam_date' => $today->copy()->addDays(7)->toDateString(),
+                    'attempt_status' => 'scheduled',
+                    'roll_number' => 'DEV-EXAM-ROLL-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT).'-R1',
+                    'total_marks' => '100.00',
+                    'obtained_marks' => null,
+                    'grade' => null,
+                    'result_status' => 'pending',
+                    'result_published_on' => null,
+                    'result_file_path' => null,
+                    'remarks' => 'Fictional supplementary retake scheduled after a failed first attempt.',
+                ]);
+            }
+
+            if ($profile['certificate'] === 'issued') {
+                $this->saveRow('certificates', ['certificate_number' => 'DEV-EXAM-CERT-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT)], [
+                    'enrollment_id' => $enrollment->id,
+                    // This is a course certificate, so it is enrollment-owned. Stage
+                    // certificates leave enrollment_id null and set the stage owner.
+                    'student_stage_record_id' => null,
+                    'certificate_template_id' => $templateId,
+                    'recipient_name' => $profile['name'],
+                    'course_title' => 'Fictional Patient Care Certificate',
+                    'issued_on' => $today->copy()->subDays(3)->toDateString(),
+                    'certificate_file_path' => null,
+                    'printed_at' => null,
+                    'delivered_at' => null,
+                    'received_by' => null,
+                    'delivery_method' => null,
+                    'delivery_reference' => null,
+                    'status' => 'issued',
+                    'void_reason' => null,
+                    'notes' => $this->scenarioNote('EXAM-CONTROL-CERTIFICATE-'.$number, 'Fictional issued certificate for a completed enrollment with a passing exam.'),
+                ]);
+            }
+        }
     }
 
     /** @return array<string, int> */

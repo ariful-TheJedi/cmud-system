@@ -3,6 +3,7 @@
 namespace Database\Seeders\Development;
 
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class CoreAcademySeeder extends Seeder
 {
@@ -45,13 +46,22 @@ class CoreAcademySeeder extends Seeder
             $courses[$course['code']] = (int) $saved->id;
         }
 
+        // Make the fictional offerings match the branch-scoped batches seeded below.
+        $timestamp = now();
+        DB::table('course_branch')->insertOrIgnore([
+            ['course_id' => $courses['DEV-COURSE-DMU'], 'branch_id' => $dhakaBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
+            ['course_id' => $courses['DEV-COURSE-EMT'], 'branch_id' => $dhakaBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
+            ['course_id' => $courses['DEV-COURSE-BLS'], 'branch_id' => $chattogramBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
+            ['course_id' => $courses['DEV-COURSE-REFRESH'], 'branch_id' => $dhakaBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
+        ]);
+
         $stages = [];
         foreach ([
-            ['course' => 'DEV-COURSE-DMU', 'code' => 'DEV-DMU-STAGE-1', 'name' => 'Foundation Stage', 'sequence' => 1, 'months' => 6],
+            ['course' => 'DEV-COURSE-DMU', 'code' => 'DEV-DMU-STAGE-1', 'name' => 'Foundation Stage', 'sequence' => 1, 'months' => 6, 'certificate' => true],
             ['course' => 'DEV-COURSE-DMU', 'code' => 'DEV-DMU-STAGE-2', 'name' => 'Intermediate Stage', 'sequence' => 2, 'months' => 6],
-            ['course' => 'DEV-COURSE-DMU', 'code' => 'DEV-DMU-STAGE-3', 'name' => 'Advanced Stage', 'sequence' => 3, 'months' => 6],
+            ['course' => 'DEV-COURSE-DMU', 'code' => 'DEV-DMU-STAGE-3', 'name' => 'Advanced Stage', 'sequence' => 3, 'months' => 6, 'certificate' => true],
             ['course' => 'DEV-COURSE-EMT', 'code' => 'DEV-EMT-STAGE-1', 'name' => 'Emergency Care Stage', 'sequence' => 1, 'months' => 9],
-            ['course' => 'DEV-COURSE-BLS', 'code' => 'DEV-BLS-STAGE-1', 'name' => 'Life Support Stage', 'sequence' => 1, 'months' => 6],
+            ['course' => 'DEV-COURSE-BLS', 'code' => 'DEV-BLS-STAGE-1', 'name' => 'Life Support Stage', 'sequence' => 1, 'months' => 6, 'certificate' => true],
             ['course' => 'DEV-COURSE-REFRESH', 'code' => 'DEV-REFRESH-STAGE-1', 'name' => 'Refresher Stage', 'sequence' => 1, 'months' => 4],
         ] as $stage) {
             $saved = $this->saveRow('course_stages', [
@@ -62,6 +72,7 @@ class CoreAcademySeeder extends Seeder
                 'sequence_number' => $stage['sequence'],
                 'duration_months' => $stage['months'],
                 'description' => 'Fictional course stage; progression policy is pending.',
+                'certificate_enabled' => $stage['certificate'] ?? false,
                 'is_active' => true,
             ]);
             $stages[$stage['code']] = (int) $saved->id;

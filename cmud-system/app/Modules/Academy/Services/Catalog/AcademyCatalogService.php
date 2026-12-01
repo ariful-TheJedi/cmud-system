@@ -7,8 +7,10 @@ use App\Models\Academy\Course;
 use App\Models\Academy\CourseStage;
 use App\Models\Academy\Subject;
 use App\Models\Institute\Branch;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -17,19 +19,24 @@ use Illuminate\Validation\ValidationException;
  */
 class AcademyCatalogService
 {
+    public function __construct(private readonly InstituteProfile $instituteProfile)
+    {
+    }
+
     /** Return courses with their reusable direct modules and stage assignments. */
     /** @return LengthAwarePaginator<int, Course> */
     public function courses(int $perPage = 15): LengthAwarePaginator
     {
         $courses = Course::query()
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
             ->with([
-                'institute:id,name',
                 'subjects:id,code,name',
                 'stages.subjects:id,code,name',
                 'batches:id,course_id,branch_id,code,name,status',
                 'batches.branch:id,name',
                 'priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status',
             ])
+            ->when(Schema::hasTable('course_branch'), fn ($query) => $query->with('branches:id,institute_id,name'))
             ->orderBy('name')
             ->paginate($perPage);
 
@@ -37,6 +44,9 @@ class AcademyCatalogService
         $courses->getCollection()->each(function (Course $course): void {
             $stageSubjects = $course->stages->flatMap(fn (CourseStage $stage) => $stage->subjects);
             $course->setRelation('subjects', $course->subjects->merge($stageSubjects)->unique('id')->values());
+            if (! Schema::hasTable('course_branch')) {
+                $course->setAttribute('branches', $course->batches->pluck('branch')->filter()->unique('id')->values());
+            }
         });
 
         return $courses;
@@ -44,8 +54,7 @@ class AcademyCatalogService
 
     public function courseDetails(Course $course): Course
     {
-        return $course->load([
-            'institute:id,name',
+        $relations = [
             'subjects:id,code,name',
             'stages:id,course_id,code,name,sequence_number,duration_months,is_mandatory,requires_exam,certificate_enabled,is_active',
             'stages.subjects:id,code,name',
@@ -53,7 +62,17 @@ class AcademyCatalogService
                 ->select('id', 'course_id', 'branch_id', 'code', 'name', 'status', 'starts_on', 'capacity')
                 ->withCount(['currentlyEnrolledStudents as enrolled_students_count']),
             'batches.branch:id,name',
-        ]);
+            'priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status',
+        ];
+        if (Schema::hasTable('course_branch')) {
+            $relations[] = 'branches:id,institute_id,name';
+        }
+        $course->load($relations);
+        if (! Schema::hasTable('course_branch')) {
+            $course->setAttribute('branches', $course->batches->pluck('branch')->filter()->unique('id')->values());
+        }
+
+        return $course;
     }
 
     /** Return a paginated batch list with its course and branch labels. */
@@ -61,6 +80,7 @@ class AcademyCatalogService
     public function batches(int $perPage = 15): LengthAwarePaginator
     {
         return Batch::query()
+            ->whereHas('course', fn ($query) => $query->where('institute_id', $this->instituteProfile->id() ?? 0))
             ->with(['course:id,code,name', 'branch:id,name'])
             ->withCount(['currentlyEnrolledStudents as enrolled_students_count'])
             ->orderByDesc('starts_on')
@@ -125,18 +145,27 @@ class AcademyCatalogService
         return DB::transaction(function () use ($data): Course {
             // Keep reusable module links in the course pivot, never on subject rows.
             $subjectIds = $data['subject_ids'] ?? null;
-            unset($data['subject_ids']);
+            $branchIds = $data['branch_ids'] ?? null;
+            unset($data['subject_ids'], $data['branch_ids']);
 
             $status = $data['status'] ?? (($data['is_active'] ?? true) ? 'active' : 'inactive');
             $data['status'] = $status;
             $data['is_active'] = $status === 'active';
             $data['is_available_for_enrollment'] = (bool) ($data['is_available_for_enrollment'] ?? $status === 'active');
 
+            $data['institute_id'] = $this->instituteProfile->requireCurrent()->id;
             $course = Course::query()->create($data);
             if ($subjectIds !== null) {
                 $course->subjects()->sync($subjectIds);
             }
-            return $course->load(['institute:id,name', 'subjects:id,code,name']);
+            if ($branchIds !== null) {
+                $this->syncCourseBranches($course, $branchIds);
+            }
+            $relations = ['subjects:id,code,name'];
+            if (Schema::hasTable('course_branch')) $relations[] = 'branches:id,institute_id,name';
+            $course->load($relations);
+            if (! Schema::hasTable('course_branch')) $course->setAttribute('branches', collect());
+            return $course;
         });
     }
 
@@ -145,7 +174,8 @@ class AcademyCatalogService
     {
         return DB::transaction(function () use ($course, $data): Course {
             $subjectIds = $data['subject_ids'] ?? null;
-            unset($data['subject_ids']);
+            $branchIds = $data['branch_ids'] ?? null;
+            unset($data['subject_ids'], $data['branch_ids'], $data['institute_id']);
 
             if (isset($data['status'])) {
                 $data['is_active'] = $data['status'] === 'active';
@@ -168,7 +198,16 @@ class AcademyCatalogService
                 }
                 $course->subjects()->sync($subjectIds);
             }
-            return $course->refresh()->load(['institute:id,name', 'subjects:id,code,name']);
+            if ($branchIds !== null) {
+                $this->syncCourseBranches($course, $branchIds);
+            }
+            $relations = ['subjects:id,code,name'];
+            if (Schema::hasTable('course_branch')) $relations[] = 'branches:id,institute_id,name';
+            $course->refresh()->load($relations);
+            if (! Schema::hasTable('course_branch')) {
+                $course->setAttribute('branches', $course->batches()->with('branch:id,institute_id,name')->get()->pluck('branch')->filter()->unique('id')->values());
+            }
+            return $course;
         });
     }
 
@@ -197,6 +236,7 @@ class AcademyCatalogService
     public function createBatch(array $data): Batch
     {
         $this->assertBatchBranchBelongsToCourse((int) $data['course_id'], (int) $data['branch_id']);
+        $this->assertBranchAssignedToCourse((int) $data['course_id'], (int) $data['branch_id']);
 
         return Batch::query()->create($data)->load(['course:id,code,name', 'branch:id,name']);
     }
@@ -207,7 +247,9 @@ class AcademyCatalogService
         $courseId = (int) ($data['course_id'] ?? $batch->course_id);
         $branchId = (int) ($data['branch_id'] ?? $batch->branch_id);
         $this->assertBatchBranchBelongsToCourse($courseId, $branchId);
-
+        if ($courseId !== (int) $batch->course_id || $branchId !== (int) $batch->branch_id) {
+            $this->assertBranchAssignedToCourse($courseId, $branchId);
+        }
         if ($batch->enrollments()->exists()
             && ($courseId !== (int) $batch->course_id || $branchId !== (int) $batch->branch_id)) {
             throw ValidationException::withMessages([
@@ -361,12 +403,51 @@ class AcademyCatalogService
         $branchInstituteId = Branch::query()->whereKey($branchId)->value('institute_id');
 
         if ($courseInstituteId === null || $branchInstituteId === null
+            || (int) $courseInstituteId !== (int) ($this->instituteProfile->id() ?? 0)
             || (int) $courseInstituteId !== (int) $branchInstituteId) {
             throw ValidationException::withMessages([
-                'branch_id' => 'The selected branch must belong to the course institute.',
+                'branch_id' => 'The selected branch and course must belong to the configured institute.',
             ]);
         }
 
+    }
+
+    /** Sync explicit course availability after checking the institute relationship. */
+    /** @param array<int, int|string> $branchIds */
+    private function syncCourseBranches(Course $course, array $branchIds): void
+    {
+        if (! Schema::hasTable('course_branch')) {
+            if ($branchIds !== []) {
+                throw ValidationException::withMessages([
+                    'branch_ids' => 'Course branch assignments require the course availability migration.',
+                ]);
+            }
+
+            return;
+        }
+
+        $validBranchCount = Branch::query()
+            ->whereIn('id', $branchIds)
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
+            ->count();
+        if ($validBranchCount !== count($branchIds)) {
+            throw ValidationException::withMessages([
+                'branch_ids' => 'Every selected branch must belong to the course institute.',
+            ]);
+        }
+
+        $course->branches()->sync($branchIds);
+    }
+
+    /** A new batch can only be scheduled at a branch where its course is offered. */
+    private function assertBranchAssignedToCourse(int $courseId, int $branchId): void
+    {
+        if (Schema::hasTable('course_branch')
+            && ! Course::query()->whereKey($courseId)->whereHas('branches', fn ($query) => $query->whereKey($branchId))->exists()) {
+            throw ValidationException::withMessages([
+                'branch_id' => 'Assign the branch to the course before creating a batch for it.',
+            ]);
+        }
     }
 
     private function assertStageSequenceAvailable(Course $course, int $sequenceNumber, ?int $ignoreStageId = null): void

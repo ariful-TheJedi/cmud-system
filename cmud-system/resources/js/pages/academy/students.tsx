@@ -78,6 +78,16 @@ const emptyFilterOptions: StudentFilterOptions = {
     stages: [],
 };
 
+/** Keep optional API filter collections safe to render when a backend response omits them. */
+function normalizeFilterOptions(filters?: Partial<StudentFilterOptions> | null): StudentFilterOptions {
+    return {
+        courses: Array.isArray(filters?.courses) ? filters.courses : [],
+        batches: Array.isArray(filters?.batches) ? filters.batches : [],
+        branches: Array.isArray(filters?.branches) ? filters.branches : [],
+        stages: Array.isArray(filters?.stages) ? filters.stages : [],
+    };
+}
+
 /** Match the snake_case relationship objects returned by the student detail API. */
 type PaymentRecord = {
     payment_number: string;
@@ -146,7 +156,6 @@ type StudentDetails = {
     graduation_year: number | null;
     bmdc_number: string | null;
     status: string;
-    institute: { id: number; name: string } | null;
     admission_branch: { id?: number; name: string } | null;
     medical_college: { name: string } | null;
     enrollments: EnrollmentRecord[];
@@ -376,7 +385,7 @@ export default function Students() {
                 const result = await response.json() as StudentApiResponse;
                 setStudents(result.data.map(toStudent));
                 setPagination(result.meta);
-                setFilterOptions(result.filters ?? emptyFilterOptions);
+                setFilterOptions(normalizeFilterOptions(result.filters));
             } catch (error) {
                 if (error instanceof DOMException && error.name === 'AbortError') return;
                 setStudents([]);
@@ -710,7 +719,7 @@ function StudentDetailModal({ student, loading, error, onClose }: { student: Stu
             {!loading && student && <div className="space-y-5 p-5 sm:p-6">
                 <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div><p className="font-mono text-xs text-slate-400">{student.student_code}</p><h3 className="mt-1 text-xl font-semibold text-[#1B365D]">{student.full_name}</h3><p className="mt-1 text-sm text-slate-500">{student.institute?.name ?? 'Institute not recorded'}</p></div>
+                        <div><p className="font-mono text-xs text-slate-400">{student.student_code}</p><h3 className="mt-1 text-xl font-semibold text-[#1B365D]">{student.full_name}</h3></div>
                         <StatusPill status={statusLabel(student.status)} />
                     </div>
                     <div className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-2">
@@ -882,7 +891,7 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
                     <button type="submit" disabled={saving || form.phone_numbers.some((phone) => !phone.trim()) || !form.admission_branch_id} className="rounded-lg bg-[#1B365D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#254878] disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : 'Save changes'}</button>
                 </footer>
             </form>}
-            {student && <span className="sr-only">Editing {student.student_code}</span>}
+            <span className="sr-only">Editing {studentCode}</span>
         </section>
     </div>;
 }

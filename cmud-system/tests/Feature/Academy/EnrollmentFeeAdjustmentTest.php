@@ -91,13 +91,13 @@ it('snapshots the approved course fee and immediately approved enrollment adjust
         'batch_id' => $batch->id,
         'enrollment_date' => '2026-11-28',
         'tuition_waiver_amount' => '1250.00',
-        'tuition_waiver_reason' => 'Approved enrollment discount',
     ])->assertCreated();
 
     $enrollment = Enrollment::query()->where('student_id', $student->id)->firstOrFail();
     expect($enrollment->course_price_version_id)->not->toBe($defaultPrice->id)
         ->and($enrollment->tuition_original_amount)->toBe('10000.00')
         ->and($enrollment->tuition_waiver_amount)->toBe('1250.00')
+        ->and($enrollment->tuition_waiver_reason)->toBeNull()
         ->and($enrollment->tuition_waiver_approved_by)->toBe($user->id)
         ->and($enrollment->tuition_waiver_approved_at)->not->toBeNull();
 

@@ -4,6 +4,7 @@ namespace App\Modules\Academy\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use App\Modules\Institute\Policies\SingleInstitutePolicy;
 
 class StudentSearchRequest extends FormRequest
 {
@@ -15,6 +16,8 @@ class StudentSearchRequest extends FormRequest
     /** @return array<string, array<int, mixed>> */
     public function rules(): array
     {
+        $singleInstituteId = app(SingleInstitutePolicy::class)->currentId();
+
         return [
             'search' => ['sometimes', 'string', 'max:255'],
             'student_code' => ['sometimes', 'string', 'max:255'],
@@ -29,7 +32,7 @@ class StudentSearchRequest extends FormRequest
             'enrollment_status' => ['sometimes', Rule::in([
                 'enrolled', 'ongoing', 'on_hold', 'completed', 'discontinued', 'cancelled', 'none',
             ])],
-            'institute_id' => ['sometimes', 'integer', 'exists:institutes,id'],
+            'institute_id' => ['sometimes', 'integer', 'exists:institutes,id', Rule::in($singleInstituteId === null ? [] : [$singleInstituteId])],
             'branch_id' => ['sometimes', 'integer', 'exists:branches,id'],
             'stage_id' => ['sometimes', 'integer', 'exists:course_stages,id'],
             'date_from' => ['sometimes', 'date'],

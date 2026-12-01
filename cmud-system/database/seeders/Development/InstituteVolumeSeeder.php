@@ -38,6 +38,11 @@ class InstituteVolumeSeeder extends Seeder
     private function seedRooms(array $branches): void
     {
         $rooms = [
+            // These three rooms are referenced by the volume assets below. Seed them
+            // here as well as in the core institute fixture so this seeder can repair
+            // an incomplete earlier seed without relying on insert-only history.
+            ['code' => 'DEV-RM-DHAKA-01', 'branch' => 'DEV-BR-DHAKA', 'name' => 'Demo Lecture Room', 'type' => 'classroom', 'floor' => '1', 'capacity' => 30],
+            ['code' => 'DEV-RM-CTG-01', 'branch' => 'DEV-BR-CHITTAGONG', 'name' => 'Chattogram Demo Room', 'type' => 'classroom', 'floor' => '1', 'capacity' => 24],
             ['code' => 'DEV-RM-DHAKA-03', 'branch' => 'DEV-BR-DHAKA', 'name' => 'Demo Seminar Room', 'type' => 'seminar_room', 'floor' => '3', 'capacity' => 24],
             ['code' => 'DEV-RM-CTG-02', 'branch' => 'DEV-BR-CHITTAGONG', 'name' => 'Demo Skills Room', 'type' => 'laboratory', 'floor' => '2', 'capacity' => 20],
             ['code' => 'DEV-RM-SYLHET-01', 'branch' => 'DEV-BR-SYLHET', 'name' => 'Demo Tutorial Room', 'type' => 'classroom', 'floor' => '1', 'capacity' => 26],

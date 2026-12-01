@@ -5,6 +5,7 @@ namespace App\Modules\Institute\Controllers\Institute;
 use App\Http\Controllers\Controller;
 use App\Models\Institute\Institute;
 use App\Modules\Institute\Requests\Institute\InstituteUpdateRequest;
+use App\Modules\Institute\Policies\SingleInstitutePolicy;
 use App\Modules\Institute\Services\Institute\InstituteSettingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Storage;
@@ -13,9 +14,11 @@ use Illuminate\Support\Facades\Storage;
 class InstituteController extends Controller
 {
     /** List available institutes so the settings page can select a target record. */
-    public function index(): JsonResponse
+    public function index(SingleInstitutePolicy $policy): JsonResponse
     {
-        return response()->json(['data' => Institute::query()->orderBy('name')->get(['id', 'code', 'name'])]);
+        $institute = $policy->current();
+
+        return response()->json(['data' => $institute ? collect([$institute->only(['id', 'code', 'name'])]) : collect()]);
     }
 
     /** Return institute settings and branch records for the selected institute. */

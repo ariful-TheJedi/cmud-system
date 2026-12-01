@@ -2,8 +2,11 @@
 
 use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
+use App\Models\Academy\CoursePriceVersion;
 use App\Models\Academy\CourseStage;
+use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
+use App\Models\Academy\StudentStageRecord;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
@@ -42,6 +45,16 @@ function examControlWorkflowFixture(): array
         'completion_period_months' => 15,
         'is_active' => true,
     ]);
+    // Enrollment validation requires the course to be offered at its selected branch.
+    $course->branches()->attach($branch->id);
+    CoursePriceVersion::query()->create([
+        'course_id' => $course->id,
+        'branch_id' => $branch->id,
+        'version_number' => 1,
+        'amount' => '10000.00',
+        'effective_from' => '2025-01-01',
+        'status' => 'approved',
+    ]);
     $batch = Batch::query()->create([
         'course_id' => $course->id,
         'branch_id' => $branch->id,
@@ -76,6 +89,21 @@ function examControlBranchUser(int $branchId): User
     ]);
 }
 
+/** Prepare an active academic fixture without coupling exam tests to billing behavior. */
+function examControlStageRecord(Enrollment $enrollment, CourseStage $stage, Batch $batch): StudentStageRecord
+{
+    $enrollment->update(['status' => 'ongoing', 'is_active' => true]);
+
+    return StudentStageRecord::query()->create([
+        'enrollment_id' => $enrollment->id,
+        'course_stage_id' => $stage->id,
+        'batch_id' => $batch->id,
+        'started_on' => $batch->getRawOriginal('starts_on'),
+        'expected_completion_on' => $batch->getRawOriginal('expected_ends_on'),
+        'status' => 'ongoing',
+    ]);
+}
+
 it('searches the selected batch roster by student code or student name', function (): void {
     $fixture = examControlWorkflowFixture();
     $stage = CourseStage::query()->create([
@@ -93,6 +121,7 @@ it('searches the selected batch roster by student code or student name', functio
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
+    examControlStageRecord($enrollment, $stage, $fixture['batch']);
     $user = examControlBranchUser($fixture['branch']->id);
     $emptyCourse = Course::query()->create([
         'institute_id' => $fixture['institute']->id,
@@ -124,6 +153,9 @@ it('searches the selected batch roster by student code or student name', functio
         ->assertJsonPath('data.0.student.student_code', $fixture['student']->student_code)
         ->assertJsonPath('summary.students', 1)
         ->assertJsonPath('summary.exam_stages', 1)
+        ->assertJsonPath('summary.eligible_students', 0)
+        ->assertJsonPath('summary.retake_students', 0)
+        ->assertJsonPath('summary.passed_students', 0)
         ->assertJsonPath('data.0.stages.0.stage.name', $stage->name);
 
     $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id.'&search='.$fixture['student']->student_code)
@@ -145,6 +177,12 @@ it('searches the selected batch roster by student code or student name', functio
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.course.id', $fixture['course']->id);
+
+    // The roster loads by default with no search text or course/batch filter.
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('summary.students', 1);
 
     $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id.'&search='.$enrollment->enrollment_code)
         ->assertOk()
@@ -168,14 +206,31 @@ it('allows staff to manually update exam status before the automatic eligibility
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
-    $stageRecord = $enrollment->stageRecords()->where('course_stage_id', $stage->id)->firstOrFail();
+    $stageRecord = examControlStageRecord($enrollment, $stage, $fixture['batch']);
     $user = examControlBranchUser($fixture['branch']->id);
+    $statusUrl = '/api/v1/exam-control/enrollments/'.$enrollment->id.'/stages/'.$stage->id.'/status';
 
     $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
         ->assertOk()
-        ->assertJsonPath('data.0.stages.0.exam_eligibility.eligible', false);
+        ->assertJsonPath('data.0.stages.0.exam_eligibility.eligible', false)
+        ->assertJsonPath('data.0.stages.0.exam_status', 'not_assessed');
 
-    $this->actingAs($user)->patchJson('/api/v1/exam-control/stages/'.$stageRecord->id.'/status', [
+    // Staff can record eligibility after reviewing the student's record even when automatic checks disagree.
+    $this->actingAs($user)->patchJson($statusUrl, [
+        'status' => 'eligible',
+        'exam_name' => 'Manual Review Exam',
+        'exam_date' => now()->toDateString(),
+    ])->assertOk()->assertJsonPath('data.status', 'eligible')
+        ->assertJsonPath('data.enrollment.id', $enrollment->id)
+        ->assertJsonPath('data.semester.name', $stage->name);
+
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
+        ->assertOk()
+        ->assertJsonPath('data.0.stages.0.exam_eligibility.eligible', false)
+        ->assertJsonPath('data.0.stages.0.exam_status', 'eligible')
+        ->assertJsonPath('summary.eligible_students', 1);
+
+    $this->actingAs($user)->patchJson($statusUrl, [
         'status' => 'passed',
         'remarks' => 'Manually recorded by the institute.',
     ])->assertOk()
@@ -186,14 +241,50 @@ it('allows staff to manually update exam status before the automatic eligibility
         ->assertOk()
         ->assertJsonPath('summary.students', 1)
         ->assertJsonPath('summary.exam_stages', 1)
-        ->assertJsonPath('summary.passed_exams', 1);
+        ->assertJsonPath('summary.passed_exams', 1)
+        ->assertJsonPath('summary.passed_students', 1);
 
     expect($stageRecord->examRecords()->count())->toBe(1);
     $this->assertDatabaseHas('student_stage_histories', [
         'student_stage_record_id' => $stageRecord->id,
+        'actor_user_id' => $user->id,
         'event_type' => 'exam_control_status_changed',
         'reason' => 'Manually recorded by the institute.',
     ]);
+});
+
+it('lists an enrollment before semester progress exists and creates progress when staff records exam eligibility', function (): void {
+    $fixture = examControlWorkflowFixture();
+    $stage = CourseStage::query()->create([
+        'course_id' => $fixture['course']->id,
+        'code' => 'NO-PROGRESS-'.$fixture['suffix'],
+        'name' => 'Semester Without Progress',
+        'sequence_number' => 1,
+        'duration_months' => 12,
+        'is_active' => true,
+        'is_mandatory' => true,
+        'requires_exam' => true,
+    ]);
+    $enrollment = app(StudentEnrollmentService::class)->enroll($fixture['student'], [
+        'course_id' => $fixture['course']->id,
+        'batch_id' => $fixture['batch']->id,
+        'enrollment_date' => '2026-11-20',
+    ]);
+    $user = examControlBranchUser($fixture['branch']->id);
+    $statusUrl = '/api/v1/exam-control/enrollments/'.$enrollment->id.'/stages/'.$stage->id.'/status';
+
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.stages.0.stage_status', 'not_recorded')
+        ->assertJsonPath('data.0.stages.0.stage_record_id', null);
+
+    $this->actingAs($user)->patchJson($statusUrl, ['status' => 'eligible'])
+        ->assertOk()
+        ->assertJsonPath('data.status', 'eligible')
+        ->assertJsonPath('data.semester.name', $stage->name);
+
+    expect($enrollment->stageRecords()->where('course_stage_id', $stage->id)->exists())->toBeTrue();
 });
 
 it('schedules eligible exams and records submitted papers and published outcomes', function (): void {
@@ -215,26 +306,68 @@ it('schedules eligible exams and records submitted papers and published outcomes
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-01-01',
     ]);
-    $stageRecord = $enrollment->stageRecords()->where('course_stage_id', $stage->id)->firstOrFail();
+    $stageRecord = examControlStageRecord($enrollment, $stage, $fixture['batch']);
     $user = examControlBranchUser($fixture['branch']->id);
+    $statusUrl = '/api/v1/exam-control/enrollments/'.$enrollment->id.'/stages/'.$stage->id.'/status';
 
-    $this->actingAs($user)->patchJson('/api/v1/exam-control/stages/'.$stageRecord->id.'/status', [
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
+        ->assertOk()
+        ->assertJsonPath('summary.eligible_students', 0)
+        ->assertJsonPath('data.0.stages.0.exam_status', 'not_assessed');
+
+    $this->actingAs($user)->patchJson($statusUrl, [
         'status' => 'eligible',
         'exam_name' => 'Final Exam',
         'exam_date' => now()->toDateString(),
         'total_marks' => 100,
     ])->assertOk()->assertJsonPath('data.exam.attempt_status', 'scheduled');
 
-    $this->actingAs($user)->patchJson('/api/v1/exam-control/stages/'.$stageRecord->id.'/status', ['status' => 'paper_submitted'])
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
+        ->assertOk()
+        ->assertJsonPath('summary.eligible_students', 1);
+
+    $this->actingAs($user)->patchJson($statusUrl, ['status' => 'paper_submitted'])
         ->assertOk()->assertJsonPath('data.exam.attempt_status', 'appeared');
-    $this->actingAs($user)->patchJson('/api/v1/exam-control/stages/'.$stageRecord->id.'/status', [
+    $this->actingAs($user)->patchJson($statusUrl, [
+        'status' => 'failed',
+        'obtained_marks' => 45,
+    ])->assertOk()->assertJsonPath('data.exam.result_status', 'failed');
+
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
+        ->assertOk()
+        ->assertJsonPath('summary.retake_students', 1);
+
+    // A failed result is immutable; staff must create an explicit retake attempt.
+    $this->actingAs($user)->patchJson($statusUrl, [
+        'status' => 'eligible',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('status');
+    expect($stageRecord->examRecords()->count())->toBe(1);
+
+    $this->actingAs($user)->patchJson($statusUrl, [
+        'status' => 'retake',
+        'exam_name' => 'Final Exam Supplementary',
+        'exam_date' => now()->addWeek()->toDateString(),
+        'total_marks' => 100,
+    ])->assertOk()
+        ->assertJsonPath('data.exam.attempt_number', 2)
+        ->assertJsonPath('data.exam.attempt_status', 'scheduled');
+
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
+        ->assertOk()
+        ->assertJsonPath('summary.retake_students', 1);
+
+    $this->actingAs($user)->patchJson($statusUrl, [
         'status' => 'passed',
         'obtained_marks' => 85,
         'grade' => 'A',
-    ])->assertOk()->assertJsonPath('data.exam.result_status', 'passed');
+    ])->assertOk()
+        ->assertJsonPath('data.exam.attempt_number', 2)
+        ->assertJsonPath('data.exam.result_status', 'passed');
 
     $this->assertDatabaseHas('student_stage_histories', [
         'student_stage_record_id' => $stageRecord->id,
+        'actor_user_id' => $user->id,
         'event_type' => 'exam_control_status_changed',
     ]);
 });

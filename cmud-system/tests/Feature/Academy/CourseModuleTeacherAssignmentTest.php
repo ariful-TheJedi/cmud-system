@@ -19,6 +19,20 @@ class CourseModuleTeacherAssignmentTest extends TestCase
         $firstCourse = $this->createCourse($institute, 'MODULE-COURSE-ONE');
         $secondCourse = $this->createCourse($institute, 'MODULE-COURSE-TWO');
 
+        $createdCourse = $this->postJson('/api/v1/academy-catalog/courses', [
+            'code' => 'AUTO-INSTITUTE-COURSE',
+            'name' => 'Automatically Assigned Course',
+            'duration_months' => 6,
+            'completion_period_months' => 9,
+            'course_mode' => 'offline',
+            'status' => 'active',
+        ])->assertCreated()->assertJsonPath('data.institute_id', $institute->id);
+
+        $this->assertDatabaseHas('courses', [
+            'id' => $createdCourse->json('data.id'),
+            'institute_id' => $institute->id,
+        ]);
+
         $created = $this->postJson('/api/v1/academy-catalog/subjects', [
             'code' => 'SHARED-MODULE',
             'name' => 'Shared Module',
@@ -53,7 +67,6 @@ class CourseModuleTeacherAssignmentTest extends TestCase
         ])->assertOk()->assertJsonPath('data.is_active', false);
 
         $this->postJson('/api/v1/academy-catalog/teachers', [
-            'institute_id' => $institute->id,
             'teacher_code' => 'SHARED-MODULE-TEACHER',
             'full_name' => 'Module Instructor',
             'phone' => '01700001002',
@@ -95,6 +108,35 @@ class CourseModuleTeacherAssignmentTest extends TestCase
         $this->assertDatabaseCount('course_stage_subject', 2);
         $this->assertSame(2, Subject::query()->findOrFail($subjectId)->courseStages()->count());
         $this->assertNotSame($stageIds[0], $stageIds[1]);
+    }
+
+    public function test_course_stage_certificate_setting_can_be_enabled_and_disabled(): void
+    {
+        $institute = $this->createInstitute();
+        $course = $this->createCourse($institute, 'STAGE-CERTIFICATE-COURSE');
+
+        $stage = $this->postJson('/api/v1/academy-catalog/courses/'.$course->id.'/stages', [
+            'code' => 'CERTIFICATE-SEMESTER-ONE',
+            'name' => 'Certificate Semester',
+            'sequence_number' => 1,
+            'duration_months' => 3,
+            'certificate_enabled' => true,
+        ])->assertCreated()->assertJsonPath('data.certificate_enabled', true);
+
+        $stageId = (int) $stage->json('data.id');
+        $this->assertDatabaseHas('course_stages', [
+            'id' => $stageId,
+            'certificate_enabled' => true,
+        ]);
+
+        $this->putJson('/api/v1/academy-catalog/courses/'.$course->id.'/stages/'.$stageId, [
+            'certificate_enabled' => false,
+        ])->assertOk()->assertJsonPath('data.certificate_enabled', false);
+
+        $this->assertDatabaseHas('course_stages', [
+            'id' => $stageId,
+            'certificate_enabled' => false,
+        ]);
     }
 
     private function createInstitute(): Institute

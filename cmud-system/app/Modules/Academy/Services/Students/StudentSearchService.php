@@ -8,14 +8,20 @@ use App\Models\Academy\CourseStage;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
 use App\Models\Institute\Branch;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class StudentSearchService
 {
+    public function __construct(private readonly InstituteProfile $instituteProfile)
+    {
+    }
+
     public function findByCode(string $studentCode): Student
     {
         return Student::query()
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
             ->where('student_code', $studentCode)
             ->firstOrFail();
     }
@@ -23,9 +29,9 @@ class StudentSearchService
     public function findWithDetailsByCode(string $studentCode): Student
     {
         return Student::query()
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
             ->where('student_code', $studentCode)
             ->with([
-                'institute:id,name',
                 'admissionBranch:id,name',
                 'medicalCollege:id,name',
                 'enrollments' => fn ($query) => $query->orderByDesc('id'),
@@ -53,7 +59,9 @@ class StudentSearchService
      */
     public function query(array $filters): Builder
     {
-        $query = Student::query()->with([
+        $query = Student::query()
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
+            ->with([
             'admissionBranch:id,name',
             'latestEnrollment' => fn (HasOne $enrollmentQuery) => $this->applyEnrollmentFilters($enrollmentQuery->getQuery(), $filters),
             'latestEnrollment.course:id,name',

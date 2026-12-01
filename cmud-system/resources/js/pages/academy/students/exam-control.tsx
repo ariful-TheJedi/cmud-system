@@ -1,7 +1,10 @@
 import AppLayout from '@/layouts/app-layout';
+import FormSelect from '@/components/academy/form-select';
+import SearchableFormSelect from '@/components/academy/searchable-form-select';
 import { ApiRequestError, useApi } from '@/hooks/use-api';
 import type { BreadcrumbItem } from '@/types';
 import { Head } from '@inertiajs/react';
+import StatusMessage from '@/components/academy/status-message';
 import {
     Dialog,
     DialogContent,
@@ -11,13 +14,14 @@ import {
 } from '@/components/ui/dialog';
 import {
     AlertCircle,
-    ChevronDown,
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
-    ClipboardList,
     FileCheck2,
     LoaderCircle,
+    Eye,
+    Pencil,
+    RotateCcw,
     Search,
     Users,
 } from 'lucide-react';
@@ -40,7 +44,7 @@ type Exam = {
     remarks: string | null;
 };
 type Stage = {
-    stage_record_id: number;
+    stage_record_id: number | null;
     stage: { id: number; code: string; name: string; requires_exam: boolean };
     stage_status: string;
     exam_eligibility: { eligible: boolean; reasons: string[] };
@@ -53,13 +57,19 @@ type RosterStudent = {
     enrollment_id: number;
     enrollment_code: string;
     status: string;
+    enrollment_date: string | null;
+    starts_on: string | null;
+    expected_completion_on: string | null;
+    completed_on: string | null;
     student: {
         id: number;
         student_code: string;
         full_name: string;
         phone: string | null;
     };
-    course: { id: number; name: string };
+    course: { id: number; code: string; name: string };
+    branch: { id: number; name: string };
+    batch: { id: number; code: string; name: string; starts_on: string; expected_ends_on: string } | null;
     duration: {
         months: number;
         starts_on: string | null;
@@ -74,13 +84,38 @@ type Course = { id: number; code: string; name: string; duration_months: number 
 type CourseCatalogPage = { data: Course[]; current_page: number; last_page: number };
 type RosterResponse = {
     data: RosterStudent[];
-    summary: { students: number; exam_stages: number; passed_exams: number };
+    summary: {
+        students: number;
+        exam_stages: number;
+        passed_exams: number;
+        eligible_students: number;
+        retake_students: number;
+        passed_students: number;
+    };
     meta: {
         current_page: number;
         last_page: number;
         per_page: number;
         total: number;
     };
+};
+type EnrollmentFinance = {
+    enrollment_id: number;
+    enrollment_code: string;
+    total_course_fee: string;
+    approved_waiver: string;
+    payable_fee: string;
+    total_paid: string;
+    outstanding_due: string;
+    financial_status: string | null;
+    bill: {
+        status: string;
+        original_amount: string;
+        approved_waiver: string;
+        payable_amount: string;
+        payments: Array<{ amount: string; status: string }>;
+    } | null;
+    unbilled_tuition_payments: Array<{ amount: string; status: string }>;
 };
 type StatusAction =
     | 'eligible'
@@ -138,6 +173,9 @@ const primary =
 const statusLabels: Record<string, string> = {
     eligible: 'Eligible for exam',
     not_eligible: 'Not eligible',
+    not_assessed: 'Status not recorded',
+    scheduled: 'Scheduled',
+    appeared: 'Paper submitted',
     paper_submitted: 'Paper submitted',
     pending_result: 'Pending result',
     passed: 'Passed',
@@ -145,6 +183,17 @@ const statusLabels: Record<string, string> = {
     retake: 'Retake scheduled',
     absent: 'Absent',
     incomplete: 'Incomplete',
+};
+const stageExamLabel = (stage: Stage) =>
+    stage.latest_exam?.attempt_number && stage.latest_exam.attempt_number > 1 && stage.latest_exam.attempt_status === 'scheduled'
+        ? statusLabels.retake
+        : statusLabels[stage.exam_status] ?? stage.exam_status;
+const stageActionLabel = (stage: Stage) => {
+    const result = stage.latest_exam?.result_status;
+    if (result === 'failed' || result === 'incomplete') return 'Schedule retake';
+    if (result === 'passed') return 'Result final';
+    if ((stage.latest_exam?.attempt_number ?? 0) > 1) return 'Update retake';
+    return stage.latest_exam ? 'Update exam status' : 'Record exam status';
 };
 const newStatusForm = (): StatusForm => ({
     status: 'eligible',
@@ -165,6 +214,11 @@ const errorMessage = (error: unknown, fallback: string) =>
         : error instanceof Error
           ? error.message
           : fallback;
+const money = (value: number | string) => new Intl.NumberFormat('en-BD', {
+    style: 'currency',
+    currency: 'BDT',
+    maximumFractionDigits: 2,
+}).format(Number(value) || 0);
 
 /** Live exam roster and status workspace backed by Academy ExamControl endpoints. */
 export default function ExamControl() {
@@ -177,7 +231,14 @@ export default function ExamControl() {
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [students, setStudents] = useState<RosterStudent[]>([]);
-    const [summary, setSummary] = useState({ students: 0, exam_stages: 0, passed_exams: 0 });
+    const [summary, setSummary] = useState({
+        students: 0,
+        exam_stages: 0,
+        passed_exams: 0,
+        eligible_students: 0,
+        retake_students: 0,
+        passed_students: 0,
+    });
     const [meta, setMeta] = useState({
         current_page: 1,
         last_page: 1,
@@ -194,10 +255,52 @@ export default function ExamControl() {
         student: RosterStudent;
         stage: Stage;
     } | null>(null);
+    const [viewing, setViewing] = useState<{
+        student: RosterStudent;
+        stage: Stage;
+    } | null>(null);
+    const [finance, setFinance] = useState<EnrollmentFinance | null>(null);
+    const [financeLoading, setFinanceLoading] = useState(false);
+    const [financeError, setFinanceError] = useState('');
     const [form, setForm] = useState<StatusForm>(newStatusForm());
 
     const availableBatches = batches.filter((batch) => String(batch.course_id) === selectedCourseId);
-    const hasActiveFilter = Boolean(search.trim() || selectedCourseId || selectedBatchId);
+    const tuitionPayments = finance?.bill?.payments ?? finance?.unbilled_tuition_payments ?? [];
+    const tuitionPaid = tuitionPayments.reduce(
+        (total, payment) => total + (payment.status === 'confirmed' ? Number(payment.amount) : 0),
+        0,
+    );
+    const originalTuition = Number(finance?.bill?.original_amount ?? finance?.total_course_fee ?? 0);
+    const tuitionAdjustment = Number(finance?.bill?.approved_waiver ?? 0);
+    const adjustedTuition = Number(finance?.bill?.payable_amount ?? Math.max(0, originalTuition - tuitionAdjustment));
+
+    // Finance is requested for the selected enrollment so a student's other enrollments cannot affect these totals.
+    useEffect(() => {
+        if (!viewing) {
+            setFinance(null);
+            setFinanceError('');
+            return;
+        }
+
+        const controller = new AbortController();
+        setFinance(null);
+        setFinanceError('');
+        setFinanceLoading(true);
+        void request<{ data: EnrollmentFinance }>(
+            `/enrollments/${viewing.student.enrollment_id}/financial-summary`,
+            { signal: controller.signal },
+        ).then((response) => {
+            setFinance(response.data.data);
+        }).catch((error: unknown) => {
+            if (!controller.signal.aborted) {
+                setFinanceError(errorMessage(error, 'Unable to load this enrollment’s financial summary.'));
+            }
+        }).finally(() => {
+            if (!controller.signal.aborted) setFinanceLoading(false);
+        });
+
+        return () => controller.abort();
+    }, [request, viewing]);
 
     // Load available filters once; selecting them is optional for student search.
     useEffect(() => {
@@ -227,17 +330,6 @@ export default function ExamControl() {
 
     const loadRoster = useCallback(
         async (signal?: AbortSignal) => {
-            if (!search.trim() && !selectedCourseId && !selectedBatchId) {
-                setStudents([]);
-                setSummary({ students: 0, exam_stages: 0, passed_exams: 0 });
-                setMeta({
-                    current_page: 1,
-                    last_page: 1,
-                    per_page: 15,
-                    total: 0,
-                });
-                return;
-            }
             setLoadingRoster(true);
             try {
                 const params = new URLSearchParams({ page: String(page), per_page: '15' });
@@ -255,7 +347,14 @@ export default function ExamControl() {
             } catch (error) {
                 if (signal?.aborted) return;
                 setStudents([]);
-                setSummary({ students: 0, exam_stages: 0, passed_exams: 0 });
+                setSummary({
+                    students: 0,
+                    exam_stages: 0,
+                    passed_exams: 0,
+                    eligible_students: 0,
+                    retake_students: 0,
+                    passed_students: 0,
+                });
                 setLoadError(
                     errorMessage(
                         error,
@@ -308,16 +407,21 @@ export default function ExamControl() {
         const latest = stage.latest_exam;
         const form = newStatusForm();
         if (latest) {
-            form.status = stage.exam_status in statusLabels && stage.exam_status !== 'not_eligible'
+            const availableStatuses = stageActions(stage);
+            form.status = availableStatuses.includes(stage.exam_status as StatusAction)
                 ? stage.exam_status as StatusAction
-                : 'eligible';
+                : availableStatuses[0] ?? 'eligible';
             form.exam_name = latest.exam_name;
             form.exam_date = latest.exam_date?.slice(0, 10) ?? localDate();
             form.total_marks = latest.total_marks ?? '';
             form.obtained_marks = latest.obtained_marks ?? '';
             form.grade = latest.grade ?? '';
             form.remarks = latest.remarks ?? '';
+        } else {
+            // Staff makes the decision manually; automatic eligibility checks are advisory only.
+            form.status = 'eligible';
         }
+        setViewing(null);
         setSelected({ student, stage });
         setForm(form);
         setFormError('');
@@ -344,7 +448,7 @@ export default function ExamControl() {
                 payload.grade = form.grade || null;
             }
             const response = await request<ApiEnvelope<{ status: string }>>(
-                `/exam-control/stages/${selected.stage.stage_record_id}/status`,
+                `/exam-control/enrollments/${selected.student.enrollment_id}/stages/${selected.stage.stage.id}/status`,
                 {
                     method: 'PATCH',
                     data: payload,
@@ -362,16 +466,35 @@ export default function ExamControl() {
         }
     }
 
-    const stageActions = (_stage: Stage): StatusAction[] => [
-        'eligible', 'paper_submitted', 'pending_result', 'passed', 'failed', 'retake', 'absent', 'incomplete',
-    ];
+    const stageActions = (stage: Stage): StatusAction[] => {
+        const actions: StatusAction[] = [];
+        const result = stage.latest_exam?.result_status;
 
-    const canEditStage = (_stage: Stage): boolean => true;
+        // Failed or incomplete attempts only move forward through the explicit retake action.
+        if (result === 'failed' || result === 'incomplete') {
+            return ['retake'];
+        }
+        if (result === 'passed') {
+            return [];
+        }
+
+        if (!stage.latest_exam) actions.push('eligible');
+        if (stage.latest_exam?.attempt_status === 'scheduled' && (stage.latest_exam.attempt_number ?? 1) === 1) actions.push('eligible');
+        if (stage.latest_exam) actions.push('paper_submitted', 'pending_result');
+        actions.push('passed', 'failed');
+        if (stage.latest_exam) actions.push('absent', 'incomplete');
+
+        return [...new Set(actions)];
+    };
+
+    // Only attempts with a legal forward status transition can be edited.
+    const canEditStage = (stage: Stage): boolean =>
+        stage.stage.requires_exam && stageActions(stage).length > 0;
 
     const statCards = [
-        { label: 'Matching students', value: summary.students, icon: Users },
-        { label: 'Course stages tracked', value: summary.exam_stages, icon: ClipboardList },
-        { label: 'Stages passed', value: summary.passed_exams, icon: CheckCircle2 },
+        { label: 'Eligible for exam', value: summary.eligible_students, icon: Users },
+        { label: 'Retake students', value: summary.retake_students, icon: RotateCcw },
+        { label: 'Passed students', value: summary.passed_students, icon: CheckCircle2 },
     ];
 
     return (
@@ -387,31 +510,25 @@ export default function ExamControl() {
                             Exam Control
                         </h1>
                         <p className="mt-2 max-w-2xl text-sm text-cyan-50/85">
-                            Find students by course and batch, then update their
-                            exam status manually for institute tracking.
+                            Review exam eligibility, retakes, and results across student enrollments. Filter the roster and record exam outcomes.
                         </p>
-                    </header>
-
-                    <div className="grid gap-4 sm:grid-cols-3">
-                        {statCards.map(({ label, value, icon: Icon }) => (
-                            <div
-                                key={label}
-                                className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5"
-                            >
-                                <span className="rounded-xl bg-teal-50 p-3 text-teal-700">
-                                    <Icon size={21} />
-                                </span>
-                                <div>
-                                    <p className="text-xs text-slate-500">
-                                        {label}
-                                    </p>
-                                    <p className="mt-1 text-2xl font-semibold text-[#17375C]">
-                                        {value}
-                                    </p>
+                        <div className="mt-6 grid gap-3 sm:grid-cols-3">
+                            {statCards.map(({ label, value, icon: Icon }) => (
+                                <div
+                                    key={label}
+                                    className="flex items-center gap-4 rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-sm"
+                                >
+                                    <span className="rounded-xl bg-white/15 p-3 text-cyan-100">
+                                        <Icon size={21} />
+                                    </span>
+                                    <div>
+                                        <p className="text-xs text-cyan-50/85">{label}</p>
+                                        <p className="mt-1 text-2xl font-semibold text-white">{value}</p>
+                                    </div>
                                 </div>
-                            </div>
-                        ))}
-                    </div>
+                            ))}
+                        </div>
+                    </header>
 
                     <section
                         aria-labelledby="student-search-title"
@@ -432,33 +549,37 @@ export default function ExamControl() {
                         >
                             <label className="text-xs font-medium text-slate-600">
                                 Course
-                                <span className="relative mt-1.5 block">
-                                    <select
+                                <div className="mt-1.5">
+                                    <SearchableFormSelect
                                         value={selectedCourseId}
-                                        onChange={(event) => { setSelectedCourseId(event.target.value); setSelectedBatchId(''); }}
+                                        onChange={(value) => { setSelectedCourseId(value === '__all_courses__' ? '' : value); setSelectedBatchId(''); }}
+                                        options={[
+                                            { value: '__all_courses__', label: 'All courses' },
+                                            ...courses.map((course) => ({ value: String(course.id), label: `${course.name} (${course.code})` })),
+                                        ]}
+                                        placeholder="All courses"
+                                        searchPlaceholder="Search courses..."
+                                        emptyMessage="No courses found."
                                         disabled={loadingFilters}
-                                        className={`${field} appearance-none pr-10`}
-                                    >
-                                        <option value="">All courses</option>
-                                        {courses.map((course) => <option key={course.id} value={course.id}>{course.name} ({course.code})</option>)}
-                                    </select>
-                                    <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                                </span>
+                                    />
+                                </div>
                             </label>
                             <label className="text-xs font-medium text-slate-600">
                                 Batch
-                                <span className="relative mt-1.5 block">
-                                    <select
+                                <div className="mt-1.5">
+                                    <SearchableFormSelect
                                         value={selectedBatchId}
-                                        onChange={(event) => setSelectedBatchId(event.target.value)}
+                                        onChange={(value) => setSelectedBatchId(value === '__all_batches__' ? '' : value)}
+                                        options={[
+                                            { value: '__all_batches__', label: 'All batches' },
+                                            ...availableBatches.map((batch) => ({ value: String(batch.id), label: batch.name })),
+                                        ]}
+                                        placeholder={selectedCourseId ? 'All batches' : 'Choose a course first'}
+                                        searchPlaceholder="Search batches..."
+                                        emptyMessage="No batches found for this course."
                                         disabled={loadingFilters || !selectedCourseId}
-                                        className={`${field} appearance-none pr-10`}
-                                    >
-                                        <option value="">{selectedCourseId ? 'All batches' : 'Choose a course first'}</option>
-                                        {availableBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}
-                                    </select>
-                                    <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                                </span>
+                                    />
+                                </div>
                             </label>
                             <label className="min-w-0 flex-1 text-xs font-medium text-slate-600 sm:max-w-xl">
                                 Student name or ID
@@ -472,7 +593,7 @@ export default function ExamControl() {
                             <button
                                 type="submit"
                                 className={primary}
-                                disabled={!searchInput.trim() || loadingRoster}
+                                disabled={(!searchInput.trim() && !selectedCourseId && !selectedBatchId) || loadingRoster}
                             >
                                 <Search size={16} /> Search
                             </button>
@@ -534,10 +655,9 @@ export default function ExamControl() {
                                     <tr>
                                         {[
                                             'Student',
-                                            'Course duration',
+                                            'Course / batch',
                                             'Course stage',
-                                            'Exam status',
-                                            'Latest attempt',
+                                            'Exam result',
                                             'Action',
                                         ].map((label) => (
                                             <th
@@ -552,11 +672,10 @@ export default function ExamControl() {
                                 <tbody className="divide-y divide-slate-100">
                                     {students.flatMap((student) =>
                                         student.stages.map((stage) => {
-                                            const actions = stageActions(stage);
                                             const canEdit = canEditStage(stage);
                                             return (
                                                 <tr
-                                                    key={`${student.enrollment_id}-${stage.stage_record_id}`}
+                                                    key={`${student.enrollment_id}-${stage.stage.id}`}
                                                 >
                                                     <td className="px-5 py-4">
                                                         <p className="font-semibold whitespace-nowrap text-[#17375C]">
@@ -577,24 +696,8 @@ export default function ExamControl() {
                                                         </p>
                                                     </td>
                                                     <td className="px-5 py-4">
-                                                        <StatusBadge
-                                                            status={
-                                                                student.duration
-                                                                    .completed
-                                                                    ? 'Complete'
-                                                                    : 'In progress'
-                                                            }
-                                                            good={
-                                                                student.duration
-                                                                    .completed
-                                                            }
-                                                        />
-                                                        <p className="mt-1 text-xs whitespace-nowrap text-slate-500">
-                                                            {student.duration
-                                                                .completed
-                                                                ? `Completed ${dateLabel(student.duration.eligible_on)}`
-                                                                : `Eligible ${dateLabel(student.duration.eligible_on)}`}
-                                                        </p>
+                                                        <p className="font-medium text-slate-700">{student.course.name}</p>
+                                                        <p className="mt-1 text-xs text-slate-500">{student.batch?.name ?? 'No batch assigned'}</p>
                                                     </td>
                                                     <td className="px-5 py-4">
                                                         <p className="font-medium text-slate-700">
@@ -617,89 +720,44 @@ export default function ExamControl() {
                                                         )}
                                                     </td>
                                                     <td className="px-5 py-4">
-                                                        <StatusBadge
-                                                            status={
-                                                                statusLabels[
-                                                                    stage
-                                                                        .exam_status
-                                                                ] ??
-                                                                stage.exam_status
-                                                            }
-                                                            good={
-                                                                stage.exam_status ===
-                                                                'passed'
-                                                            }
-                                                        />
-                                                    </td>
-                                                    <td className="px-5 py-4 text-xs text-slate-600">
                                                         {stage.latest_exam ? (
                                                             <>
-                                                                <p className="font-medium">
-                                                                    {
-                                                                        stage
-                                                                            .latest_exam
-                                                                            .exam_name
-                                                                    }{' '}
-                                                                    / Attempt{' '}
-                                                                    {
-                                                                        stage
-                                                                            .latest_exam
-                                                                            .attempt_number
-                                                                    }
-                                                                </p>
-                                                                <p className="mt-1">
-                                                                    {dateLabel(
-                                                                        stage
-                                                                            .latest_exam
-                                                                            .exam_date,
-                                                                    )}
-                                                                    {stage
-                                                                        .latest_exam
-                                                                        .obtained_marks !==
-                                                                        null &&
-                                                                        ` / ${stage.latest_exam.obtained_marks}/${stage.latest_exam.total_marks ?? '—'}`}
+                                                                <StatusBadge
+                                                                    status={stageExamLabel(stage)}
+                                                                    good={stage.exam_status === 'passed'}
+                                                                />
+                                                                <p className="mt-1 text-xs text-slate-500">
+                                                                    {stage.latest_exam.exam_name} · Attempt {stage.latest_exam.attempt_number} · {dateLabel(stage.latest_exam.exam_date)}
                                                                 </p>
                                                             </>
                                                         ) : (
-                                                            'No exam recorded'
+                                                            <StatusBadge
+                                                                status={stageExamLabel(stage)}
+                                                                good={stage.exam_status === 'eligible'}
+                                                            />
                                                         )}
                                                     </td>
                                                     <td className="px-5 py-4">
-                                                        {canEdit ? (
+                                                        <div className="flex items-center gap-2">
                                                             <button
                                                                 type="button"
-                                                                onClick={() =>
-                                                                    openStatus(
-                                                                        student,
-                                                                        stage,
-                                                                    )
-                                                                }
-                                                                className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold whitespace-nowrap text-teal-800 hover:bg-teal-100"
+                                                                onClick={() => { setSelected(null); setViewing({ student, stage }); }}
+                                                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                                                             >
-                                                                Update status
-                                                                <span className="sr-only">
-                                                                    {' '}
-                                                                    for{' '}
-                                                                    {
-                                                                        student
-                                                                            .student
-                                                                            .full_name
-                                                                    }
-                                                                    ,{' '}
-                                                                    {
-                                                                        stage
-                                                                            .stage
-                                                                            .name
-                                                                    }
-                                                                </span>
+                                                                <Eye size={14} /> View
                                                             </button>
-                                                        ) : (
-                                                            <span className="text-xs text-slate-400">
-                                                                {stage.latest_exam
-                                                                    ? 'No action'
-                                                                    : 'Not eligible'}
-                                                            </span>
-                                                        )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => openStatus(student, stage)}
+                                                                disabled={!canEdit}
+                                                                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                                            >
+                                        {stage.latest_exam?.result_status === 'failed' || stage.latest_exam?.result_status === 'incomplete'
+                                            ? <RotateCcw size={14} />
+                                            : <Pencil size={14} />}
+                                        {stageActionLabel(stage)}
+                                                            </button>
+                                                        </div>
                                                     </td>
                                                 </tr>
                                             );
@@ -709,12 +767,10 @@ export default function ExamControl() {
                                         students.length === 0 && (
                                             <tr>
                                                 <td
-                                                    colSpan={6}
+                                                    colSpan={5}
                                                     className="px-6 py-12 text-center text-slate-500"
                                                 >
-                                                    {hasActiveFilter
-                                                        ? 'No exam records match the selected filters.'
-                                                        : 'Choose a course or search by student name or ID to view exam records.'}
+                                                    No exam records match the selected filters.
                                                 </td>
                                             </tr>
                                         )}
@@ -746,7 +802,7 @@ export default function ExamControl() {
                                     : <button
                                         key={item}
                                         type="button"
-                                        disabled={loadingRoster || !hasActiveFilter}
+                                        disabled={loadingRoster}
                                         aria-current={item === meta.current_page ? 'page' : undefined}
                                         onClick={() => setPage(item)}
                                         className={`grid h-8 min-w-8 place-items-center rounded-lg px-2 ${item === meta.current_page ? 'bg-[#1B365D] font-semibold text-white' : 'border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
@@ -777,10 +833,14 @@ export default function ExamControl() {
                                         Update exam status
                                     </DialogTitle>
                                     <DialogDescription>
-                                        Set a manual tracking status for this
-                                        student and course stage.
+                                        Review the student record and choose the status manually. Automatic eligibility checks are informational and do not block the update.
                                     </DialogDescription>
                                 </DialogHeader>
+                                {selected.stage.exam_eligibility.reasons.length > 0 && (
+                                    <StatusMessage variant="info" title="Automatic checks are for reference only.">
+                                        Review the student record and select the appropriate status manually. {selected.stage.exam_eligibility.reasons.join(' ')}
+                                    </StatusMessage>
+                                )}
                                 <form
                                     onSubmit={saveStatus}
                                     className="space-y-5"
@@ -788,26 +848,19 @@ export default function ExamControl() {
                                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                                         <label className="text-xs font-medium text-slate-600">
                                             Exam status
-                                            <select
+                                            <div className="mt-1.5">
+                                                <FormSelect
                                                 value={form.status}
-                                                onChange={(event) =>
+                                                onChange={(value) =>
                                                     setForm((current) => ({
                                                         ...current,
-                                                        status: event.target
-                                                            .value as StatusAction,
+                                                        status: value as StatusAction,
                                                     }))
                                                 }
-                                                className={field}
-                                            >
-                                                {stageActions(selected.stage).map((status) => (
-                                                    <option
-                                                        key={status}
-                                                        value={status}
-                                                    >
-                                                        {statusLabels[status]}
-                                                    </option>
-                                                ))}
-                                            </select>
+                                                options={stageActions(selected.stage).map((status) => ({ value: status, label: statusLabels[status] }))}
+                                                placeholder="Choose exam status"
+                                            />
+                                            </div>
                                         </label>
                                         {(form.status === 'eligible' ||
                                             form.status === 'retake') && (
@@ -981,6 +1034,113 @@ export default function ExamControl() {
                             </DialogContent>
                         )}
                     </Dialog>
+                    <Dialog
+                        open={viewing !== null}
+                        onOpenChange={(open) => {
+                            if (!open) setViewing(null);
+                        }}
+                    >
+                        {viewing && (
+                            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+                                <DialogHeader>
+                                    <DialogTitle className="text-[#17375C]">Student enrollment and exam details</DialogTitle>
+                                    <DialogDescription>
+                                        Review the student’s enrollment, course duration, stage eligibility, and exam attempt history.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                <div className="space-y-5">
+                                    <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                                        <div className="flex flex-wrap items-start justify-between gap-3">
+                                            <div>
+                                                <h3 className="font-semibold text-[#17375C]">{viewing.student.student.full_name}</h3>
+                                                <p className="mt-1 font-mono text-xs text-slate-500">
+                                                    Student ID {viewing.student.student.id} · {viewing.student.student.student_code}
+                                                </p>
+                                                {viewing.student.student.phone && <p className="mt-1 text-xs text-slate-500">{viewing.student.student.phone}</p>}
+                                            </div>
+                                            <StatusBadge status={viewing.student.status.replaceAll('_', ' ')} good={viewing.student.status === 'completed'} />
+                                        </div>
+                                        <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+                                            <DetailItem label="Enrollment code" value={viewing.student.enrollment_code} />
+                                            <DetailItem label="Enrollment status" value={viewing.student.status.replaceAll('_', ' ')} />
+                                            <DetailItem label="Course" value={`${viewing.student.course.name} (${viewing.student.course.code})`} />
+                                            <DetailItem label="Branch" value={viewing.student.branch.name} />
+                                            <DetailItem label="Batch" value={viewing.student.batch?.name ?? 'Not assigned'} />
+                                            <DetailItem label="Enrollment date" value={dateLabel(viewing.student.enrollment_date)} />
+                                            <DetailItem label="Course duration" value={`${viewing.student.duration.months} months`} />
+                                            <DetailItem label="Duration status" value={viewing.student.duration.completed ? `Complete · ${dateLabel(viewing.student.duration.eligible_on)}` : `In progress · eligible ${dateLabel(viewing.student.duration.eligible_on)}`} />
+                                            <DetailItem label="Expected completion" value={dateLabel(viewing.student.expected_completion_on)} />
+                                            <DetailItem label="Completed on" value={dateLabel(viewing.student.completed_on)} />
+                                        </dl>
+                                    </section>
+
+                                    <section className="rounded-2xl border border-slate-200 p-4">
+                                        <div className="flex flex-wrap items-start justify-between gap-3">
+                                            <div>
+                                                <h3 className="font-semibold text-[#17375C]">Enrollment tuition</h3>
+                                                <p className="mt-1 text-xs text-slate-500">Amounts are limited to this enrollment. Only confirmed tuition receipts count as paid.</p>
+                                            </div>
+                                            {finance?.financial_status && <StatusBadge status={finance.financial_status.replaceAll('_', ' ')} good={finance.outstanding_due === '0.00'} />}
+                                        </div>
+                                        {financeLoading ? (
+                                            <p className="mt-4 text-sm text-slate-500">Loading enrollment financial summary…</p>
+                                        ) : financeError ? (
+                                            <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{financeError}</p>
+                                        ) : finance ? (
+                                            <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                                <DetailItem label="Course price" value={money(originalTuition)} />
+                                                <DetailItem label="Approved adjustment" value={money(tuitionAdjustment)} />
+                                                <DetailItem label="Adjusted tuition" value={money(adjustedTuition)} />
+                                                <DetailItem label="Tuition paid" value={money(tuitionPaid)} />
+                                                <DetailItem label="Tuition balance" value={money(Math.max(0, adjustedTuition - tuitionPaid))} />
+                                                <DetailItem label="Tuition status" value={finance.bill?.status ?? finance.financial_status ?? 'No tuition bill'} />
+                                            </dl>
+                                        ) : null}
+                                    </section>
+
+                                    <section className="rounded-2xl border border-slate-200 p-4">
+                                        <div className="flex flex-wrap items-center justify-between gap-3">
+                                            <div>
+                                                <h3 className="font-semibold text-[#17375C]">{viewing.stage.stage.name}</h3>
+                                                <p className="mt-1 text-xs text-slate-500">Stage status: {viewing.stage.stage_status}</p>
+                                            </div>
+                                            <StatusBadge
+                                                status={stageExamLabel(viewing.stage)}
+                                                good={viewing.stage.exam_status === 'passed'}
+                                            />
+                                        </div>
+                                        <p className="mt-3 text-sm text-slate-600">
+                                            {viewing.stage.exam_eligibility.eligible
+                                                ? 'Automatic checks pass. Exam status is recorded manually by staff.'
+                                                : `Automatic checks are for reference only. Staff decides the status manually. ${viewing.stage.exam_eligibility.reasons.join(' ')}`}
+                                        </p>
+                                        <h4 className="mt-5 text-xs font-semibold tracking-wide text-slate-500 uppercase">Exam attempts</h4>
+                                        {viewing.stage.attempts.length > 0 ? (
+                                            <ol className="mt-2 divide-y divide-slate-100">
+                                                {viewing.stage.attempts.map((attempt) => (
+                                                    <li key={attempt.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                                                        <div>
+                                                            <p className="font-medium text-slate-700">Attempt {attempt.attempt_number} · {attempt.exam_name}</p>
+                                                            <p className="mt-1 text-xs text-slate-500">{dateLabel(attempt.exam_date)}{attempt.obtained_marks !== null ? ` · ${attempt.obtained_marks}/${attempt.total_marks ?? '—'} marks` : ''}{attempt.grade ? ` · Grade ${attempt.grade}` : ''}</p>
+                                                            {attempt.remarks && <p className="mt-1 text-xs text-slate-500">{attempt.remarks}</p>}
+                                                        </div>
+                                                        <StatusBadge
+                                                            status={attempt.result_status === 'pending'
+                                                                ? (attempt.attempt_status === 'scheduled' ? statusLabels.scheduled : statusLabels.pending_result)
+                                                                : statusLabels[attempt.result_status] ?? attempt.result_status}
+                                                            good={attempt.result_status === 'passed'}
+                                                        />
+                                                    </li>
+                                                ))}
+                                            </ol>
+                                        ) : (
+                                            <p className="mt-2 text-sm text-slate-500">No exam attempt has been recorded for this stage.</p>
+                                        )}
+                                    </section>
+                                </div>
+                            </DialogContent>
+                        )}
+                    </Dialog>
                 </div>
             </main>
         </AppLayout>
@@ -994,6 +1154,15 @@ function StatusBadge({ status, good }: { status: string; good: boolean }) {
         >
             {status}
         </span>
+    );
+}
+
+function DetailItem({ label, value }: { label: string; value: string }) {
+    return (
+        <div>
+            <dt className="text-xs text-slate-500">{label}</dt>
+            <dd className="mt-1 font-medium capitalize text-slate-700">{value}</dd>
+        </div>
     );
 }
 

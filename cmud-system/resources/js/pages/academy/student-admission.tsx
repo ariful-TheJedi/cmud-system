@@ -7,7 +7,7 @@ import { Head, Link } from '@inertiajs/react';
 import { LoaderCircle, Plus, Trash2, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
-type BranchOption = { id: number; institute_id: number; name: string };
+type BranchOption = { id: number; name: string };
 type MedicalCollegeOption = { id: number; name: string };
 
 type Props = {

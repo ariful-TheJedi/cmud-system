@@ -8,6 +8,7 @@ use App\Models\Academy\StudentAcademicException;
 use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
+use App\Modules\Academy\Services\Certificates\CertificateManagementService;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +33,11 @@ class AcademicProgressService
         'other',
     ];
 
-    public function __construct(private StudentFinancialOverviewService $finances) {}
+    public function __construct(
+        private StudentFinancialOverviewService $finances,
+        private CertificateManagementService $certificates,
+    ) {
+    }
 
     /**
      * @return array{
@@ -42,7 +47,7 @@ class AcademicProgressService
      *     stages: array<int, array<string, mixed>>,
      *     exceptions: array<int, array<string, mixed>>,
      *     completion: array{eligible: bool, outstanding_requirements: array<int, string>},
-     *     certificate_eligibility: array{eligible: bool, status: string, outstanding_requirements: array<int, string>}
+     *     certificate_eligibility: array{eligible: bool, status: string, outstanding_requirements: array<int, string>, semester_certificates: array<int, array<string, mixed>>}
      * }
      */
     public function overview(Enrollment $enrollment): array
@@ -517,6 +522,8 @@ class AcademicProgressService
             'eligible' => $eligible,
             'status' => $eligible ? 'eligible' : 'not_eligible',
             'outstanding_requirements' => $requirements,
+            // Each configured semester is assessed independently of full-course completion.
+            'semester_certificates' => $this->certificates->stageEligibility($enrollment)['semesters'],
         ];
     }
 

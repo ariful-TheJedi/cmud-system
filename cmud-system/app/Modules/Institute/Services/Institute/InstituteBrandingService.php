@@ -2,16 +2,19 @@
 
 namespace App\Modules\Institute\Services\Institute;
 
-use App\Models\Institute\Institute;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 /** Resolve one stable institute for app-wide branding rather than the settings selector. */
 class InstituteBrandingService
 {
+    public function __construct(private readonly InstituteProfile $instituteProfile)
+    {
+    }
+
     public function get(): array
     {
-        $institute = Schema::hasTable('institutes') ? Institute::query()->orderBy('id')->first() : null;
+        $institute = Schema::hasTable('institutes') ? $this->instituteProfile->current() : null;
 
         return [
             'institute_id' => $institute?->id,

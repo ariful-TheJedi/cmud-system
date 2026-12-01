@@ -26,7 +26,7 @@ it('seeds current enrollment progress and a second course with an automatic cert
         ->whereHas('course', fn ($query) => $query->where('code', 'DEV-COURSE-BLS'))
         ->whereHas('batch', fn ($query) => $query->where('code', 'DEV-BATCH-BLS-OVERVIEW-01'))
         ->firstOrFail();
-    $automaticCertificate = $automaticEnrollment->certificates()->firstOrFail();
+    $automaticCertificate = $automaticEnrollment->stageCertificates()->firstOrFail();
 
     expect($academic['stages'])->toHaveCount(3)
         ->and(array_column($academic['stages'], 'status'))->toBe(['completed', 'ongoing', 'pending'])
@@ -36,6 +36,7 @@ it('seeds current enrollment progress and a second course with an automatic cert
         ->toContain('The enrollment must be completed before a certificate can be issued.')
         ->and($certificates)->toHaveCount(1)
         ->and($certificates[0]['status'])->toBe('not_eligible')
+        ->and($certificates[0]['semester']['name'])->toBe('Foundation Stage')
         ->and($certificates[0]['certificate_number'])->toBeNull()
         ->and($automaticEnrollment->student_id)->toBe($enrollment->student_id)
         ->and($automaticEnrollment->course->code)->toBe('DEV-COURSE-BLS')
@@ -50,7 +51,7 @@ it('seeds current enrollment progress and a second course with an automatic cert
         ->and(DB::table('certificates')
             ->where('notes', 'like', '%CMUD-CORE:SD-ACA-012-CERTIFICATE%')
             ->count())->toBe(1)
-        ->and($automaticEnrollment->certificates()->count())->toBe(1)
+        ->and($automaticEnrollment->stageCertificates()->count())->toBe(1)
         ->and(Enrollment::query()
             ->where('student_id', $enrollment->student_id)
             ->whereHas('course', fn ($query) => $query->where('code', 'DEV-COURSE-BLS'))

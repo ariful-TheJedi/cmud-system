@@ -3,6 +3,7 @@
 namespace Database\Seeders\Development;
 
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class CoreInstituteSeeder extends Seeder
 {
@@ -81,8 +82,21 @@ class CoreInstituteSeeder extends Seeder
             $roomIds[$room['code']] = (int) $saved->id;
         }
 
+        // A user can be linked to only one staff profile. Keep an existing assignment
+        // intact and leave this demo staff profile unlinked when the operator is taken.
+        $demoStaffUserId = DB::table('stuff')
+            ->where('stuff_code', 'DEV-STUFF-001')
+            ->value('user_id');
+        $operatorAlreadyAssigned = DB::table('stuff')
+            ->where('user_id', $operatorId)
+            ->where('stuff_code', '!=', 'DEV-STUFF-001')
+            ->exists();
+        $operatorStaffId = $demoStaffUserId !== null
+            ? (int) $demoStaffUserId
+            : ($operatorAlreadyAssigned ? null : $operatorId);
+
         $stuffRows = [
-            ['code' => 'DEV-STUFF-001', 'name' => 'Ayesha Rahman', 'designation' => 'Development Coordinator', 'user' => $operatorId],
+            ['code' => 'DEV-STUFF-001', 'name' => 'Ayesha Rahman', 'designation' => 'Development Coordinator', 'user' => $operatorStaffId],
             ['code' => 'DEV-STUFF-002', 'name' => 'Farhan Ahmed', 'designation' => 'Office Assistant', 'user' => null],
         ];
         $stuffIds = [];

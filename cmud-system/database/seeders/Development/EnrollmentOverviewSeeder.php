@@ -76,7 +76,6 @@ class EnrollmentOverviewSeeder extends Seeder
             $this->seedAutomaticCertificateEnrollment(
                 $studentId,
                 $instituteId,
-                (int) $enrollment->branch_id,
             );
         });
     }
@@ -133,19 +132,36 @@ class EnrollmentOverviewSeeder extends Seeder
             'name' => 'CMUD Core Demo Certificate Template',
             'version_number' => 1,
         ]);
+        $courseStageId = $this->findId('course_stages', [
+            'course_id' => $courseId,
+            'code' => 'DEV-DMU-STAGE-1',
+        ]);
+        $stageRecordId = DB::table('student_stage_records')
+            ->where('enrollment_id', $enrollmentId)
+            ->where('course_stage_id', $courseStageId)
+            ->value('id');
+        if ($stageRecordId === null) {
+            throw new RuntimeException('The enrollment is missing its first semester progress record.');
+        }
+
         $certificateNotes = $this->scenarioNote(
             'SD-ACA-012-CERTIFICATE',
-            'Certificate is not eligible while the enrollment and mandatory stages are incomplete.',
+            'First-semester certificate remains pending while the enrollment semester is incomplete.',
         );
 
-        $this->saveRow('certificates', ['notes' => $certificateNotes], [
-            'enrollment_id' => $enrollmentId,
+        $this->saveRow('certificates', [
+            'student_stage_record_id' => (int) $stageRecordId,
             'certificate_template_id' => $templateId,
+        ], [
+            'enrollment_id' => null,
+            'certificate_template_id' => $templateId,
+            'student_stage_record_id' => (int) $stageRecordId,
             'certificate_number' => null,
             'recipient_name' => DB::table('students')->where('id', $studentId)->value('full_name'),
             'course_title' => DB::table('courses')->where('id', $courseId)->value('name'),
             'issued_on' => null,
             'certificate_file_path' => null,
+            'notes' => $certificateNotes,
             'printed_at' => null,
             'delivered_at' => null,
             'received_by' => null,
@@ -159,12 +175,26 @@ class EnrollmentOverviewSeeder extends Seeder
     private function seedAutomaticCertificateEnrollment(
         int $studentId,
         int $instituteId,
-        int $branchId,
     ): void {
         $courseId = $this->findId('courses', [
             'institute_id' => $instituteId,
             'code' => self::AUTO_CERTIFICATE_COURSE_CODE,
         ]);
+        $branchId = DB::table('course_branch')
+            ->where('course_id', $courseId)
+            ->orderBy('branch_id')
+            ->value('branch_id');
+        if ($branchId === null) {
+            throw new RuntimeException('The automatic certificate course must be assigned to a branch.');
+        }
+        $certificateStageId = DB::table('course_stages')
+            ->where('course_id', $courseId)
+            ->where('certificate_enabled', true)
+            ->orderBy('sequence_number')
+            ->value('id');
+        if ($certificateStageId === null) {
+            throw new RuntimeException('The automatic certificate course needs a certificate-enabled semester.');
+        }
         $batch = $this->saveRow('batches', [
             'course_id' => $courseId,
             'code' => self::AUTO_CERTIFICATE_BATCH_CODE,
@@ -203,31 +233,46 @@ class EnrollmentOverviewSeeder extends Seeder
             ->where('batch_id', $batch->id)
             ->first();
 
-        if ($existingEnrollment !== null) {
-            $certificateExists = DB::table('certificates')
-                ->where('enrollment_id', $existingEnrollment->id)
-                ->where('certificate_template_id', $template->id)
-                ->where('status', 'not_eligible')
-                ->exists();
-
-            if (! $certificateExists) {
-                throw new RuntimeException('The seeded automatic certificate enrollment is missing its not-eligible certificate.');
-            }
-
-            return;
+        $enrollmentId = $existingEnrollment?->id;
+        if ($enrollmentId === null) {
+            $enrollment = app(StudentEnrollmentService::class)->enroll(
+                Student::query()->findOrFail($studentId),
+                [
+                    'course_id' => $courseId,
+                    'batch_id' => (int) $batch->id,
+                    'enrollment_date' => '2026-11-20',
+                ],
+            );
+            $enrollmentId = $enrollment->id;
         }
 
-        $enrollment = app(StudentEnrollmentService::class)->enroll(
-            Student::query()->findOrFail($studentId),
-            [
-                'course_id' => $courseId,
-                'batch_id' => (int) $batch->id,
-                'enrollment_date' => '2026-11-20',
-            ],
-        );
+        // Seed a pending semester record so this future enrollment has an explicit certificate context.
+        $stageRecord = $this->saveRow('student_stage_records', [
+            'enrollment_id' => $enrollmentId,
+            'course_stage_id' => $certificateStageId,
+        ], [
+            'batch_id' => $batch->id,
+            'started_on' => null,
+            'expected_completion_on' => '2027-07-15',
+            'completed_on' => null,
+            'status' => 'pending',
+            'notes' => $this->scenarioNote('SD-ACA-013-STAGE', 'Fictional future semester awaiting the enrollment start date.'),
+        ]);
+        $this->saveRow('certificates', [
+            'student_stage_record_id' => $stageRecord->id,
+            'certificate_template_id' => $template->id,
+        ], [
+            'enrollment_id' => null,
+            'recipient_name' => DB::table('students')->where('id', $studentId)->value('full_name'),
+            'course_title' => DB::table('courses')->where('id', $courseId)->value('name'),
+            'issued_on' => null,
+            'certificate_file_path' => null,
+            'status' => 'not_eligible',
+            'notes' => $this->scenarioNote('SD-ACA-013-CERTIFICATE', 'Certificate placeholder for the configured future semester.'),
+        ]);
 
         $certificateExists = DB::table('certificates')
-            ->where('enrollment_id', $enrollment->id)
+            ->where('student_stage_record_id', $stageRecord->id)
             ->where('certificate_template_id', $template->id)
             ->where('status', 'not_eligible')
             ->exists();

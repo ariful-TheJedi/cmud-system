@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 class Enrollment extends Model
 {
@@ -122,6 +123,19 @@ class Enrollment extends Model
     public function certificates(): HasMany
     {
         return $this->hasMany(Certificate::class);
+    }
+
+    /** @return HasManyThrough<Certificate, StudentStageRecord, $this> */
+    public function stageCertificates(): HasManyThrough
+    {
+        return $this->hasManyThrough(
+            Certificate::class,
+            StudentStageRecord::class,
+            'enrollment_id',
+            'student_stage_record_id',
+            'id',
+            'id',
+        );
     }
 
     /** @return HasMany<StudentTuitionPayment, $this> */

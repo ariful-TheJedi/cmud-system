@@ -3,6 +3,7 @@
 namespace App\Modules\Institute\Services\Institute;
 
 use App\Models\Institute\Institute;
+use App\Modules\Institute\Policies\SingleInstitutePolicy;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -13,21 +14,29 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 /** Reads and updates an institute's settings and its associated branch records. */
 class InstituteSettingService
 {
+    public function __construct(private readonly SingleInstitutePolicy $singleInstitute)
+    {
+    }
+
     /** Return the requested institute with its branches for the settings screen. */
     public function get(int $instituteId): Institute
     {
-        return Institute::query()
+        $institute = Institute::query()
             ->with([
                 'branches' => fn ($query) => $query->orderBy('name'),
                 'branches.batches' => fn ($query) => $query->with('course:id,code,name')->orderBy('name'),
             ])
             ->findOrFail($instituteId);
+        $this->singleInstitute->assertCurrent($institute);
+
+        return $institute;
     }
 
     /** Update institute details, branch data, and optionally replace or remove its logo. */
     public function update(int $instituteId, array $data, ?UploadedFile $logo = null, bool $removeLogo = false): Institute
     {
         $institute = Institute::query()->findOrFail($instituteId);
+        $this->singleInstitute->assertCurrent($institute);
         $branches = $data['branches'] ?? null;
         $deletedBranchIds = $data['deleted_branch_ids'] ?? [];
 
@@ -118,6 +127,7 @@ class InstituteSettingService
     public function deleteBranch(int $instituteId, int $branchId): void
     {
         $institute = Institute::query()->findOrFail($instituteId);
+        $this->singleInstitute->assertCurrent($institute);
         $branch = $institute->branches()->whereKey($branchId)->firstOrFail();
         $branch->delete();
     }

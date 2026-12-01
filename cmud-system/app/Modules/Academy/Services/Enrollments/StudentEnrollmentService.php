@@ -14,14 +14,20 @@ use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class StudentEnrollmentService
 {
+    public function __construct(private readonly InstituteProfile $instituteProfile)
+    {
+    }
+
     private const ACTIVE_ENROLLMENT_STATUSES = [
         'enrolled',
         'ongoing',
@@ -56,6 +62,12 @@ class StudentEnrollmentService
                 ->whereKey($batch->branch_id)
                 ->first();
 
+            if ((int) $lockedStudent->institute_id !== (int) ($this->instituteProfile->id() ?? 0)) {
+                throw ValidationException::withMessages([
+                    'student' => 'The student does not belong to the configured institute.',
+                ]);
+            }
+
             if (! in_array($lockedStudent->getRawOriginal('status'), ['registered', 'active'], true)) {
                 throw ValidationException::withMessages([
                     'student' => 'The student is not eligible for enrollment.',
@@ -88,6 +100,13 @@ class StudentEnrollmentService
                     'batch_id' => 'The batch branch must belong to the selected course institute.',
                 ]);
             }
+
+            if (Schema::hasTable('course_branch') && ! $course->branches()->whereKey($branch->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'batch_id' => 'The selected course is not offered at this branch.',
+                ]);
+            }
+
 
             if (! in_array(strtolower(trim((string) $batch->status)), self::AVAILABLE_BATCH_STATUSES, true)) {
                 throw ValidationException::withMessages([
@@ -163,12 +182,6 @@ class StudentEnrollmentService
                     ]);
                 }
 
-                if (blank($data['tuition_waiver_reason'] ?? null)) {
-                    throw ValidationException::withMessages([
-                        'tuition_waiver_reason' => 'Enter a reason for the fee adjustment.',
-                    ]);
-                }
-
                 if (auth()->id() === null) {
                     throw ValidationException::withMessages([
                         'tuition_waiver_amount' => 'A signed-in user is required to approve a fee adjustment.',
@@ -196,7 +209,9 @@ class StudentEnrollmentService
                     'course_price_version_id' => $priceVersion->id,
                     'tuition_original_amount' => $priceVersion->amount,
                     'tuition_waiver_amount' => $waiverAmount,
-                    'tuition_waiver_reason' => $waiverCents > 0 ? trim((string) $data['tuition_waiver_reason']) : null,
+                    'tuition_waiver_reason' => $waiverCents > 0 && filled($data['tuition_waiver_reason'] ?? null)
+                        ? trim((string) $data['tuition_waiver_reason'])
+                        : null,
                     'tuition_waiver_approved_by' => $waiverCents > 0 ? auth()->id() : null,
                     'tuition_waiver_approved_at' => $waiverCents > 0 ? now() : null,
                     'tuition_issued_on' => $enrollmentDate->toDateString(),
@@ -242,6 +257,11 @@ class StudentEnrollmentService
                 || (int) $branch->institute_id !== (int) $course->institute_id) {
                 throw ValidationException::withMessages([
                     'batch_id' => 'The destination batch must belong to the same course and institute.',
+                ]);
+            }
+            if (Schema::hasTable('course_branch') && ! $course->branches()->whereKey($branch->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'batch_id' => 'The course is no longer offered at the destination branch.',
                 ]);
             }
 
@@ -340,6 +360,11 @@ class StudentEnrollmentService
                 || ! in_array(strtolower(trim((string) $batch->status)), self::AVAILABLE_BATCH_STATUSES, true)) {
                 throw ValidationException::withMessages([
                     'batch_id' => 'The selected batch is not eligible for this course assignment.',
+                ]);
+            }
+            if (Schema::hasTable('course_branch') && ! $course->branches()->whereKey($branch->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'batch_id' => 'The course is not offered at the selected branch.',
                 ]);
             }
 
@@ -571,6 +596,32 @@ class StudentEnrollmentService
 
         // A course without its own active template remains enrollable without a certificate record.
         if ($template === null) {
+            return;
+        }
+
+        $certificateStages = $course->stages()
+            ->where('is_active', true)
+            ->where('certificate_enabled', true)
+            ->orderBy('sequence_number')
+            ->get();
+
+        if ($course->stages()->where('is_active', true)->exists()) {
+            // Pre-create enrollment-linked placeholders only for semesters configured for certificates.
+            foreach ($certificateStages as $stage) {
+                $stageRecord = $enrollment->stageRecords()->where('course_stage_id', $stage->id)->first();
+                if ($stageRecord !== null) {
+                    $stageRecord->certificates()->firstOrCreate(
+                        ['certificate_template_id' => $template->id],
+                        [
+                            'recipient_name' => $student->full_name,
+                            'course_title' => $course->name,
+                            'status' => CertificateStatus::NotEligible->value,
+                            'notes' => 'Certificate tracked for the configured semester of this enrollment.',
+                        ],
+                    );
+                }
+            }
+
             return;
         }
 

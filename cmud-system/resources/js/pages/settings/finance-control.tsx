@@ -5,12 +5,12 @@ import { BookOpen, LoaderCircle, Search, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 type CourseFee = { id: number; amount: string; effective_from: string; effective_to: string | null; status: string; branch_id: number | null };
-type CourseRow = { id: number; code: string; name: string; institute?: { id: number; name: string } | null; price_versions: CourseFee[] };
+type CourseRow = { id: number; code: string; name: string; institute?: { id: number; name: string } | null; price_versions?: CourseFee[] | null };
 type CoursePage = { data: CourseRow[]; current_page: number; last_page: number; total: number };
 
 function currentDefaultFee(course: CourseRow): CourseFee | undefined {
     const today = new Date().toISOString().slice(0, 10);
-    return course.price_versions.find((fee) => fee.branch_id === null && fee.status === 'approved' && fee.effective_from <= today && (!fee.effective_to || fee.effective_to >= today));
+    return (Array.isArray(course.price_versions) ? course.price_versions : []).find((fee) => fee.branch_id === null && fee.status === 'approved' && fee.effective_from <= today && (!fee.effective_to || fee.effective_to >= today));
 }
 
 export default function FinanceControl() {
@@ -37,10 +37,11 @@ export default function FinanceControl() {
             setError('');
             void request<CoursePage>(`/academic-fees/courses?search=${encodeURIComponent(search)}&per_page=100`, { signal: controller.signal })
                 .then(({ data }) => {
-                    setCourses(data.data);
+                    const normalizedCourses = data.data.map((course) => ({ ...course, price_versions: Array.isArray(course.price_versions) ? course.price_versions : [] }));
+                    setCourses(normalizedCourses);
                     setAmounts((current) => {
                         const next = { ...current };
-                        data.data.forEach((course) => {
+                        normalizedCourses.forEach((course) => {
                             if (next[course.id] === undefined) next[course.id] = currentDefaultFee(course)?.amount ?? '';
                         });
                         return next;
@@ -69,7 +70,7 @@ export default function FinanceControl() {
             });
             const savedFee = data.data;
             setCourses((existing) => existing.map((row) => row.id === course.id
-                ? { ...row, price_versions: [...row.price_versions.filter((fee) => fee.id !== savedFee.id && (fee.effective_to || fee.effective_from > savedFee.effective_from)), savedFee] }
+                ? { ...row, price_versions: [...(row.price_versions ?? []).filter((fee) => fee.id !== savedFee.id && (fee.effective_to || fee.effective_from > savedFee.effective_from)), savedFee] }
                 : row));
             setAmounts((current) => ({ ...current, [course.id]: savedFee.amount }));
             setNotice(`${course.name} fee saved successfully.`);

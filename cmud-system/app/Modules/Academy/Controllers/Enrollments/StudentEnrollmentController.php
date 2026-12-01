@@ -14,7 +14,7 @@ class StudentEnrollmentController extends Controller
     public function lookup(string $studentCode, StudentSearchService $students): JsonResponse
     {
         $student = $students->findByCode($studentCode);
-        $branch = $student->admissionBranch()->first(['id', 'name', 'institute_id']);
+        $branch = $student->admissionBranch()->first(['id', 'name']);
         $status = (string) $student->getRawOriginal('status');
 
         return response()->json([
@@ -22,12 +22,10 @@ class StudentEnrollmentController extends Controller
                 'student_code' => $student->student_code,
                 'full_name' => $student->full_name,
                 'status' => $status,
-                'institute_id' => $student->institute_id,
                 'eligible_for_enrollment' => in_array($status, ['registered', 'active'], true),
                 'admission_branch' => $branch ? [
                     'id' => $branch->id,
                     'name' => $branch->name,
-                    'institute_id' => $branch->institute_id,
                 ] : null,
             ],
         ]);

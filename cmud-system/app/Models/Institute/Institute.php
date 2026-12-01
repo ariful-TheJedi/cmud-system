@@ -11,11 +11,20 @@ use App\Models\Finance\FinancialAccount;
 use App\Models\Finance\InstituteExpenseType;
 use App\Models\Finance\PaymentMethod;
 use App\Models\Finance\StudentExpenseType;
+use App\Modules\Institute\Policies\SingleInstitutePolicy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Institute extends Model
 {
+    /** Prevent a second institute from being created through Eloquent workflows. */
+    protected static function booted(): void
+    {
+        static::creating(static function (): void {
+            app(SingleInstitutePolicy::class)->assertCanCreate();
+        });
+    }
+
     protected $fillable = [
         'code',
         'name',

@@ -4,6 +4,7 @@ namespace App\Models\Academy;
 
 use App\Enums\Academy\CourseStatus;
 use App\Models\Finance\StudentExpensePriceVersion;
+use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -52,6 +53,12 @@ class Course extends Model
     public function batches(): HasMany
     {
         return $this->hasMany(Batch::class);
+    }
+
+    /** Branches where this course is offered, independent of its scheduled batches. */
+    public function branches(): BelongsToMany
+    {
+        return $this->belongsToMany(Branch::class, 'course_branch')->withTimestamps();
     }
 
     /** @return HasMany<Enrollment, $this> */

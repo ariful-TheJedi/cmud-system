@@ -5,6 +5,7 @@ use App\Modules\Academy\Controllers\AcademicProgress\StudentAcademicOverviewCont
 use App\Modules\Academy\Controllers\Admissions\StudentAdmissionController;
 use App\Modules\Academy\Controllers\Catalog\AcademyCatalogController;
 use App\Modules\Academy\Controllers\Certificates\CertificateOverviewController;
+use App\Modules\Academy\Controllers\Certificates\CertificateManagementController;
 use App\Modules\Academy\Controllers\Communications\StudentCommunicationController;
 use App\Modules\Academy\Controllers\Communications\StudentNotificationController;
 use App\Modules\Academy\Controllers\Enrollments\EnrollmentController;
@@ -102,6 +103,10 @@ Route::get('enrollments/{enrollment}/financial-summary', [StudentFinancialOvervi
     ->middleware(['web', 'auth'])->name('enrollments.financial-summary');
 Route::get('enrollments/{enrollment}/certificates', [CertificateOverviewController::class, 'enrollment'])
     ->name('enrollments.certificates');
+Route::get('enrollments/{enrollment}/stage-certificates/eligibility', [CertificateManagementController::class, 'stageEligibility'])
+    ->name('enrollments.stage-certificates.eligibility');
+Route::post('enrollments/{enrollment}/stages/{stageRecord}/certificates', [CertificateManagementController::class, 'issueForSemester'])
+    ->name('enrollments.stages.certificates.store');
 Route::get('certificates/{certificate}', [CertificateOverviewController::class, 'show'])
     ->name('certificates.show');
 // Payment keys use a source prefix, such as tuition-42 or expense-42, to identify the table.

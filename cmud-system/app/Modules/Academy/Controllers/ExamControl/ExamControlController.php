@@ -3,11 +3,14 @@
 namespace App\Modules\Academy\Controllers\ExamControl;
 
 use App\Http\Controllers\Controller;
+use App\Models\Academy\Enrollment;
 use App\Models\Academy\StudentStageRecord;
+use App\Models\Academy\CourseStage;
 use App\Modules\Academy\Requests\ExamControl\ExamControlBatchRequest;
 use App\Modules\Academy\Requests\ExamControl\ExamControlSearchRequest;
 use App\Modules\Academy\Requests\ExamControl\ExamControlStatusRequest;
 use App\Modules\Academy\Services\ExamControl\ExamControlService;
+use App\Modules\Academy\Services\ExamControl\ExamStatusWorkflowService;
 use Illuminate\Http\JsonResponse;
 
 class ExamControlController extends Controller
@@ -19,13 +22,12 @@ class ExamControlController extends Controller
 
     public function students(ExamControlSearchRequest $request, ExamControlService $examControl): JsonResponse
     {
-        $students = $examControl->students($request->validated(), $request->user());
+        $filters = $request->validated();
+        $students = $examControl->students($filters, $request->user());
 
         return response()->json([
             'data' => $students->items(),
-            'summary' => $request->filled('batch_id')
-                ? $examControl->summary((int) $request->validated('batch_id'), $request->user())
-                : ['students' => $students->total(), 'exam_stages' => $students->getCollection()->sum(fn (array $student): int => count($student['stages'])), 'passed_exams' => $students->getCollection()->sum(fn (array $student): int => collect($student['stages'])->where('exam_status', 'passed')->count())],
+            'summary' => $examControl->summary($filters, $request->user()),
             'meta' => [
                 'current_page' => $students->currentPage(),
                 'per_page' => $students->perPage(),
@@ -38,8 +40,17 @@ class ExamControlController extends Controller
     public function updateStatus(
         ExamControlStatusRequest $request,
         StudentStageRecord $stageRecord,
-        ExamControlService $examControl,
+        ExamStatusWorkflowService $workflow,
     ): JsonResponse {
-        return response()->json(['data' => $examControl->updateStatus($stageRecord, $request->validated())]);
+        return response()->json(['data' => $workflow->updateStatus($stageRecord->enrollment()->firstOrFail(), $stageRecord, $request->validated())]);
+    }
+
+    public function updateEnrollmentStatus(
+        ExamControlStatusRequest $request,
+        Enrollment $enrollment,
+        CourseStage $courseStage,
+        ExamStatusWorkflowService $workflow,
+    ): JsonResponse {
+        return response()->json(['data' => $workflow->updateEnrollmentStageStatus($enrollment, $courseStage, $request->validated())]);
     }
 }

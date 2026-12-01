@@ -3,6 +3,9 @@
 namespace App\Modules\Academy\Services\Teachers;
 
 use App\Models\Academy\Teacher;
+use App\Models\Institute\Branch;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -12,12 +15,17 @@ use Illuminate\Validation\ValidationException;
 /** Persistence and relationship management for Academy teacher records. */
 class TeacherManagementService
 {
+    public function __construct(private readonly InstituteProfile $instituteProfile)
+    {
+    }
+
     /** Return teachers with their institute, optional stuff profile, modules, and branches. */
     /** @return LengthAwarePaginator<int, Teacher> */
     public function paginate(int $perPage = 15): LengthAwarePaginator
     {
         return Teacher::query()
-            ->with(['institute:id,name', 'stuff:id,stuff_code,full_name', 'subjects:id,code,name', 'subjects.courses:id,code,name', 'subjects.courseStages:id,course_id,code,name', 'subjects.courseStages.course:id,code,name', 'branches:id,name'])
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
+            ->with(['stuff:id,stuff_code,full_name', 'subjects:id,code,name', 'subjects.courses:id,code,name', 'subjects.courseStages:id,course_id,code,name', 'subjects.courseStages.course:id,code,name', 'branches:id,name'])
             ->orderBy('full_name')
             ->paginate($perPage);
     }
@@ -25,7 +33,9 @@ class TeacherManagementService
     /** Return one teacher with the relationships used by the management API. */
     public function find(Teacher $teacher): Teacher
     {
-        return $teacher->load(['institute:id,name', 'stuff:id,stuff_code,full_name', 'subjects:id,code,name', 'subjects.courses:id,code,name', 'subjects.courseStages:id,course_id,code,name', 'subjects.courseStages.course:id,code,name', 'branches:id,name']);
+        $this->assertConfiguredInstitute($teacher);
+
+        return $teacher->load(['stuff:id,stuff_code,full_name', 'subjects:id,code,name', 'subjects.courses:id,code,name', 'subjects.courseStages:id,course_id,code,name', 'subjects.courseStages.course:id,code,name', 'branches:id,name']);
     }
 
     /** @param array<string, mixed> $data */
@@ -39,6 +49,8 @@ class TeacherManagementService
                 $subjectAssignments = $data['subject_assignments'] ?? [];
                 $branchIds = $data['branch_ids'] ?? [];
                 unset($data['subject_assignments'], $data['branch_ids']);
+                $data['institute_id'] = $this->instituteProfile->requireCurrent()->id;
+                $this->validateBranchAssignments($branchIds);
 
                 $teacher = Teacher::query()->create([...$data, ...($photoPath ? ['photo_path' => $photoPath] : [])]);
                 $this->syncSubjectAssignments($teacher, $subjectAssignments);
@@ -60,6 +72,7 @@ class TeacherManagementService
     /** @param array<string, mixed> $data */
     public function update(Teacher $teacher, array $data, ?UploadedFile $photo = null): Teacher
     {
+        $this->assertConfiguredInstitute($teacher);
         unset($data['photo']);
         $newPhotoPath = $this->storePhoto($photo);
         $oldPhotoPath = null;
@@ -68,7 +81,10 @@ class TeacherManagementService
             $teacherId = DB::transaction(function () use ($teacher, $data, $newPhotoPath, &$oldPhotoPath): int {
                 $subjectAssignments = $data['subject_assignments'] ?? null;
                 $branchIds = $data['branch_ids'] ?? null;
-                unset($data['subject_assignments'], $data['branch_ids']);
+                unset($data['subject_assignments'], $data['branch_ids'], $data['institute_id']);
+                if ($branchIds !== null) {
+                    $this->validateBranchAssignments($branchIds);
+                }
 
                 $teacher = Teacher::query()->lockForUpdate()->findOrFail($teacher->id);
                 $oldPhotoPath = $teacher->photo_path;
@@ -104,6 +120,8 @@ class TeacherManagementService
     /** Delete a teacher only when no teaching assignments or expenses reference it. */
     public function delete(Teacher $teacher): bool
     {
+        $this->assertConfiguredInstitute($teacher);
+
         if ($teacher->subjects()->exists() || $teacher->instituteExpenses()->exists()) {
             return false;
         }
@@ -149,5 +167,32 @@ class TeacherManagementService
         }
 
         return $path;
+    }
+
+    /** Keep route-bound teacher actions within the configured institute. */
+    private function assertConfiguredInstitute(Teacher $teacher): void
+    {
+        if ((int) $teacher->institute_id !== (int) ($this->instituteProfile->id() ?? 0)) {
+            throw (new ModelNotFoundException())->setModel(Teacher::class, [$teacher->getKey()]);
+        }
+    }
+
+    /** Ensure teacher branch links stay within the configured institute. */
+    private function validateBranchAssignments(array $branchIds): void
+    {
+        if ($branchIds === []) {
+            return;
+        }
+
+        $validCount = Branch::query()
+            ->whereIn('id', $branchIds)
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
+            ->count();
+
+        if ($validCount !== count($branchIds)) {
+            throw ValidationException::withMessages([
+                'branch_ids' => 'Every selected branch must belong to the configured institute.',
+            ]);
+        }
     }
 }

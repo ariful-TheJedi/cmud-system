@@ -78,6 +78,9 @@ Examcontroll page
 
  page need to be updated
  =======================
+
+
+
  /academy/students/admission
 
 1. make sure all inputfiled should follow proper data structure,(string,number etc...), also make there the backend request should prevent sql injection vulnarable
@@ -115,9 +118,12 @@ anlso available batch for that particular branch
 
 1. a curse should assign on multiple branches, added the branch or remove the branch the curse is assigned.
 
-2. curse has multiple semister or one semister user add module or remove the module on the curse
+2. curse has multiple semister or one semister user add module or remove the module on the curse semister
 
 3. while i adding curse user should also able to add branches the curse will be available
+(a curse can be taken on multiple branches)
+
+4. curse price not working, the curse update should also consider the price update 
 
 
 /academy/manage/subjects
@@ -141,6 +147,32 @@ exam status manually is teh student passed, or failed, not eleigible etc.. consi
 students or single student based on the id, name, batch and update the exam status of the student thats all.
 
 
+the flow of student exam record to system
+-------------------------------------------
+student admited -> completete the duration + full fill the payment -> eligible for exam -> user manually update the exam statuds of the student -> eligibile for certificate
+
+Exam controll 
+ - there are two type of cures 1. has single semister(a particular duration) and has validity 2. a curse has multiple semister
+ - the multiple semister curse some semister offer certificate
+ - single semister curse has a final certrificate with the samister
+ - the last semister has final offer certificate.
+
+
+workflow of exam status
+==========================
+exam and certifficate is all for a enrollment
+1. user namually change the exam status manually without any restriction (user check the student record manually) also update the student_stage_histories automatically for author(leter used for audit)
+
+2.  student exam status should be not reversable, if a student failed then the student status can't be eligible, for failed student the re take option will be added
+
+3. Exam and the cerficate shoul issued semister wise(is a semiter required certificate) then 
+   Exam controll and Certificater should be charges
+   
+
+
+
+
+
 - need analyze the database structure that related with exam
 
 - need a ui (planing which things will place where)
@@ -148,6 +180,13 @@ students or single student based on the id, name, batch and update the exam stat
 - make backend services based on database and ui
 
 - implenment the api with frontent
+
+=======================================
+
+seeder data
+- create some dummy student who enrolled some curese and complete the duration
+- elegible for exam, some passed the exam so i can test eh exam controll and certificate module
+
 
 
 academy/certificates
@@ -167,6 +206,10 @@ academy/certificates
 - make backend services based on database and ui
 
 - implenment the api with front ent
+
+
+
+
 
 
 aafter finish those  poages then we should look forward  for 

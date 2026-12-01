@@ -17,7 +17,6 @@ class AcademicManagementPageTest extends TestCase
     {
         $this->mock(AcademyPageDataService::class, function ($mock) {
             $mock->shouldReceive('managementPageData')->times(4)->andReturn([
-                'institutes' => [],
                 'branches' => [],
             ]);
         });
@@ -27,7 +26,7 @@ class AcademicManagementPageTest extends TestCase
                 ->assertOk()
                 ->assertInertia(fn (Assert $page) => $page
                     ->component("academy/management/{$section}")
-                    ->has('institutes')
+                    ->missing('institutes')
                     ->has('branches'));
         }
     }

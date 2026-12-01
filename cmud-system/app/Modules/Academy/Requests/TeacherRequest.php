@@ -3,6 +3,8 @@
 namespace App\Modules\Academy\Requests;
 
 use App\Models\Academy\Teacher;
+use App\Modules\Institute\Policies\SingleInstitutePolicy;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -11,9 +13,19 @@ class TeacherRequest extends FormRequest
     /** Read regular teacher fields from the multipart JSON payload. */
     public function validationData(): array
     {
-        $payload = json_decode((string) $this->input('data', '{}'), true);
+        $encodedPayload = $this->input('data');
+        $decodedPayload = is_string($encodedPayload) ? json_decode($encodedPayload, true) : null;
+        $payload = is_array($decodedPayload)
+            ? $decodedPayload
+            : (is_array($this->input('data')) ? $this->input('data') : $this->all());
+        unset($payload['data']);
+        $data = [...$payload, ...$this->allFiles()];
 
-        return [...(is_array($payload) ? $payload : []), ...$this->allFiles()];
+        if (! array_key_exists('institute_id', $data)) {
+            $data['institute_id'] = app(InstituteProfile::class)->id();
+        }
+
+        return $data;
     }
 
     public function authorize(): bool
@@ -27,9 +39,10 @@ class TeacherRequest extends FormRequest
         $routeTeacher = $this->route('teacher');
         $teacher = $routeTeacher instanceof Teacher ? $routeTeacher : null;
         $required = $this->isMethod('post') ? 'required' : 'sometimes';
+        $singleInstituteId = app(SingleInstitutePolicy::class)->currentId();
 
         return [
-            'institute_id' => [$required, 'integer', 'exists:institutes,id'],
+            'institute_id' => [$required, 'integer', 'exists:institutes,id', Rule::in($singleInstituteId === null ? [] : [$singleInstituteId])],
             'stuff_id' => ['sometimes', 'nullable', 'integer', 'exists:stuff,id'],
             'teacher_code' => [$required, 'string', 'max:255', Rule::unique('teachers', 'teacher_code')->ignore($teacher?->id)],
             'full_name' => [$required, 'string', 'max:255'],
