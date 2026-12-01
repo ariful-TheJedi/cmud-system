@@ -68,4 +68,14 @@ class Certificate extends Model
     {
         return $this->hasMany(CertificateReissueRequest::class, 'replacement_certificate_id');
     }
+
+    /**
+     * All original and reissue handovers for this certificate identity.
+     *
+     * @return HasMany<CertificateDelivery, $this>
+     */
+    public function deliveries(): HasMany
+    {
+        return $this->hasMany(CertificateDelivery::class);
+    }
 }

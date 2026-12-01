@@ -86,6 +86,7 @@ it('snapshots the approved course fee and immediately approved enrollment adjust
         'approved_at' => now(),
     ]);
 
+    $course->branches()->attach($branch);
     $this->actingAs($user)->postJson('/api/v1/students/'.$student->student_code.'/enrollments', [
         'course_id' => $course->id,
         'batch_id' => $batch->id,
@@ -106,6 +107,19 @@ it('snapshots the approved course fee and immediately approved enrollment adjust
         ->assertJsonPath('data.total_course_fee', '10000.00')
         ->assertJsonPath('data.approved_waiver', '1250.00')
         ->assertJsonPath('data.payable_fee', '8750.00');
+
+    $cash = \App\Models\Finance\PaymentMethod::query()->create([
+        'institute_id' => $institute->id, 'code' => 'ADJUSTMENT-CASH', 'name' => 'Cash', 'is_active' => true,
+    ]);
+    foreach (['8750.01', '10000.00'] as $amount) {
+        $this->postJson('/api/v1/student-payments/tuition', [
+            'student_id' => $student->student_code, 'enrollment_id' => $enrollment->id,
+            'amount' => $amount, 'payment_method_id' => $cash->id, 'paid_at' => now()->toDateString(),
+            'idempotency_key' => 'ADJUSTMENT-OVERPAY-'.$amount,
+        ])->assertUnprocessable()->assertJsonValidationErrors('amount');
+    }
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+    expect($enrollment->fresh()->getRawOriginal('status'))->toBe('pending_payment');
 
     $this->postJson('/academy/students/admissions', [
         'student_code' => 'STU-FEE-ADMISSION-001',

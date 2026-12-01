@@ -15,6 +15,7 @@ use App\Models\Academy\StudentStageRecord;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
+use App\Modules\Academy\Policies\EnrollmentIntegrityPolicy;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,7 @@ use Illuminate\Validation\ValidationException;
 
 class StudentEnrollmentService
 {
-    public function __construct(private readonly InstituteProfile $instituteProfile)
+    public function __construct(private readonly InstituteProfile $instituteProfile, private readonly EnrollmentIntegrityPolicy $integrity)
     {
     }
 
@@ -101,6 +102,11 @@ class StudentEnrollmentService
                 ]);
             }
 
+            $this->integrity->assertActorBranch((int) $branch->id);
+            if ((int) $lockedStudent->admission_branch_id !== (int) $branch->id) {
+                throw ValidationException::withMessages(['batch_id' => 'Enroll the student at their admission branch.']);
+            }
+
             if (Schema::hasTable('course_branch') && ! $course->branches()->whereKey($branch->id)->exists()) {
                 throw ValidationException::withMessages([
                     'batch_id' => 'The selected course is not offered at this branch.',
@@ -115,6 +121,9 @@ class StudentEnrollmentService
             }
 
             $enrollmentDate = Carbon::parse($data['enrollment_date']);
+            if ($lockedStudent->admission_date !== null && $enrollmentDate->lt(Carbon::parse($lockedStudent->getRawOriginal('admission_date'))->startOfDay())) {
+                throw ValidationException::withMessages(['enrollment_date' => 'Enrollment cannot precede the student admission date.']);
+            }
             $opensOn = $batch->getRawOriginal('admission_opens_on');
             $closesOn = $batch->getRawOriginal('admission_closes_on');
 
@@ -130,21 +139,12 @@ class StudentEnrollmentService
                 ]);
             }
 
-            $activeCourseEnrollmentExists = $lockedStudent->enrollments()
-                ->where('course_id', $course->id)
-                ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
-                ->exists();
-
-            if ($activeCourseEnrollmentExists) {
-                throw ValidationException::withMessages([
-                    'course_id' => 'The student already has an active enrollment in this course.',
-                ]);
-            }
+            $this->integrity->assertCourseAvailable($lockedStudent, (int) $course->id);
 
             if ($batch->capacity !== null) {
                 $activeEnrollmentCount = Enrollment::query()
                     ->where('batch_id', $batch->id)
-                    ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
+                    ->whereIn('status', EnrollmentIntegrityPolicy::SEAT_STATUSES)
                     ->count();
 
                 if ($activeEnrollmentCount >= $batch->capacity) {
@@ -169,19 +169,13 @@ class StudentEnrollmentService
             $waiverAmount = number_format((float) ($data['tuition_waiver_amount'] ?? 0), 2, '.', '');
             $waiverCents = $this->moneyToCents($waiverAmount);
 
+            if ($waiverCents < 0 || $this->moneyToCents((string) $priceVersion->amount) <= $waiverCents) {
+                throw ValidationException::withMessages([
+                    'tuition_waiver_amount' => 'The adjustment must be non-negative and leave a positive agreed course fee for the initial payment.',
+                ]);
+            }
+
             if ($waiverCents > 0) {
-                if ($priceVersion === null) {
-                    throw ValidationException::withMessages([
-                        'tuition_waiver_amount' => 'A fee adjustment requires an approved course price for the enrollment branch and date.',
-                    ]);
-                }
-
-                if ($waiverCents > $this->moneyToCents((string) $priceVersion->amount)) {
-                    throw ValidationException::withMessages([
-                        'tuition_waiver_amount' => 'The fee adjustment cannot exceed the course price.',
-                    ]);
-                }
-
                 if (auth()->id() === null) {
                     throw ValidationException::withMessages([
                         'tuition_waiver_amount' => 'A signed-in user is required to approve a fee adjustment.',
@@ -234,6 +228,7 @@ class StudentEnrollmentService
     public function transferBatch(Enrollment $enrollment, Batch $newBatch, ?string $reason = null): Enrollment
     {
         return DB::transaction(function () use ($enrollment, $newBatch, $reason): Enrollment {
+            $student = Student::query()->whereKey($enrollment->student_id)->lockForUpdate()->firstOrFail();
             $lockedEnrollment = Enrollment::query()
                 ->whereKey($enrollment->id)
                 ->lockForUpdate()
@@ -244,6 +239,9 @@ class StudentEnrollmentService
                 ->firstOrFail();
             $course = Course::query()->findOrFail($lockedEnrollment->course_id);
             $branch = Branch::query()->find($lockedBatch->branch_id);
+            $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
+            $this->integrity->assertActorBranch((int) $lockedBatch->branch_id);
+            $this->integrity->assertStudentEligible($student);
 
             if (! in_array($lockedEnrollment->getRawOriginal('status'), self::ACTIVE_ENROLLMENT_STATUSES, true)) {
                 throw ValidationException::withMessages([
@@ -274,7 +272,7 @@ class StudentEnrollmentService
             if ($lockedBatch->capacity !== null) {
                 $capacityUsed = Enrollment::query()
                     ->where('batch_id', $lockedBatch->id)
-                    ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
+                    ->whereIn('status', EnrollmentIntegrityPolicy::SEAT_STATUSES)
                     ->whereKeyNot($lockedEnrollment->id)
                     ->count();
 
@@ -326,17 +324,18 @@ class StudentEnrollmentService
         ?string $reason = null,
     ): Enrollment {
         return DB::transaction(function () use ($enrollment, $newCourse, $newBatch, $reason): Enrollment {
+            // All enrollment writers acquire the student lock before enrollment/batch locks.
+            $student = Student::query()->whereKey($enrollment->student_id)->lockForUpdate()->firstOrFail();
             $lockedEnrollment = Enrollment::query()
                 ->whereKey($enrollment->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-            $student = Student::query()
-                ->whereKey($lockedEnrollment->student_id)
                 ->lockForUpdate()
                 ->firstOrFail();
             $course = Course::query()->whereKey($newCourse->id)->lockForUpdate()->firstOrFail();
             $batch = Batch::query()->whereKey($newBatch->id)->lockForUpdate()->firstOrFail();
             $branch = Branch::query()->find($batch->branch_id);
+            $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
+            $this->integrity->assertActorBranch((int) $batch->branch_id);
+            $this->integrity->assertStudentEligible($student);
 
             if (! in_array($lockedEnrollment->getRawOriginal('status'), self::ACTIVE_ENROLLMENT_STATUSES, true)) {
                 throw ValidationException::withMessages([
@@ -368,21 +367,12 @@ class StudentEnrollmentService
                 ]);
             }
 
-            $duplicateExists = $student->enrollments()
-                ->where('course_id', $course->id)
-                ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
-                ->where('id', '!=', $lockedEnrollment->id)
-                ->exists();
-            if ($duplicateExists) {
-                throw ValidationException::withMessages([
-                    'course_id' => 'The student already has an active enrollment in this course.',
-                ]);
-            }
+            $this->integrity->assertCourseAvailable($student, (int) $course->id, (int) $lockedEnrollment->id);
 
             if ($batch->capacity !== null) {
                 $capacityUsed = Enrollment::query()
                     ->where('batch_id', $batch->id)
-                    ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
+                    ->whereIn('status', EnrollmentIntegrityPolicy::SEAT_STATUSES)
                     ->where('id', '!=', $lockedEnrollment->id)
                     ->count();
                 if ($capacityUsed >= $batch->capacity) {
@@ -397,6 +387,7 @@ class StudentEnrollmentService
                 $lockedEnrollment->stageRecords()->exists()
                 || $lockedEnrollment->certificates()->exists()
                 || $lockedEnrollment->hasTuition()
+                || $lockedEnrollment->tuitionPayments()->exists()
                 || $lockedEnrollment->expenses()->exists()
             )) {
                 throw ValidationException::withMessages([
@@ -463,11 +454,46 @@ class StudentEnrollmentService
         }
 
         return DB::transaction(function () use ($enrollment, $status, $reason): Enrollment {
+            $student = Student::query()->whereKey($enrollment->student_id)->lockForUpdate()->firstOrFail();
             $lockedEnrollment = Enrollment::query()
                 ->whereKey($enrollment->id)
                 ->lockForUpdate()
                 ->firstOrFail();
             $oldStatus = $lockedEnrollment->getRawOriginal('status');
+            $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
+
+            if ($oldStatus === $status) {
+                return $lockedEnrollment;
+            }
+            if ($oldStatus === 'completed' || $status === 'pending_payment') {
+                throw ValidationException::withMessages(['status' => 'Completed enrollments cannot be reopened, and existing enrollments cannot be reset to pending payment.']);
+            }
+            if ($oldStatus === 'pending_payment' && in_array($status, ['ongoing', 'on_hold', 'completed'], true)) {
+                throw ValidationException::withMessages(['status' => 'Confirm the initial payment and activate the enrollment before changing academic status.']);
+            }
+
+            if (in_array($status, self::ACTIVE_ENROLLMENT_STATUSES, true)) {
+                $this->integrity->assertStudentEligible($student);
+                $this->integrity->assertCourseAvailable($student, (int) $lockedEnrollment->course_id, (int) $lockedEnrollment->id);
+                $batch = Batch::query()->whereKey($lockedEnrollment->batch_id)->lockForUpdate()->first();
+                if ($batch === null || (int) $batch->course_id !== (int) $lockedEnrollment->course_id
+                    || (int) $batch->branch_id !== (int) $lockedEnrollment->branch_id
+                    || ! in_array($batch->status, self::AVAILABLE_BATCH_STATUSES, true)) {
+                    throw ValidationException::withMessages(['batch_id' => 'An available batch matching this enrollment course and branch is required.']);
+                }
+                if (! in_array($oldStatus, self::ACTIVE_ENROLLMENT_STATUSES, true)) {
+                    $course = Course::query()->findOrFail($lockedEnrollment->course_id);
+                    $branch = Branch::query()->find($lockedEnrollment->branch_id);
+                    if (! $branch?->is_active || (int) $branch->institute_id !== (int) $student->institute_id
+                        || (int) $course->institute_id !== (int) $student->institute_id
+                        || ! $course->is_active || ! $course->is_available_for_enrollment || $course->getRawOriginal('status') !== 'active') {
+                        throw ValidationException::withMessages(['course_id' => 'The course and branch must be available before activating this enrollment.']);
+                    }
+                }
+                if ($batch->capacity !== null && $batch->currentlyEnrolledStudents()->whereKeyNot($lockedEnrollment->id)->count() >= $batch->capacity) {
+                    throw ValidationException::withMessages(['batch_id' => 'The batch has reached its enrollment capacity.']);
+                }
+            }
 
             // Payment confirmation is the gate between a reserved enrollment and active study.
             if (in_array($status, self::ACTIVE_ENROLLMENT_STATUSES, true)
@@ -475,10 +501,6 @@ class StudentEnrollmentService
                 throw ValidationException::withMessages([
                     'status' => 'A confirmed initial tuition payment is required before enrollment can become active.',
                 ]);
-            }
-
-            if ($oldStatus === $status) {
-                return $lockedEnrollment;
             }
 
             $updates = [
@@ -494,8 +516,6 @@ class StudentEnrollmentService
                 }
 
                 $updates['completed_on'] = now()->toDateString();
-            } elseif ($oldStatus === 'completed') {
-                $updates['completed_on'] = null;
             }
 
             if ($status === 'enrolled' && $oldStatus === 'pending_payment') {
@@ -723,8 +743,10 @@ class StudentEnrollmentService
     /** Convert a validated decimal amount into cents for exact comparisons. */
     private function moneyToCents(string $amount): int
     {
-        [$whole, $fraction] = array_pad(explode('.', number_format((float) $amount, 2, '.', '')), 2, '00');
+        $negative = str_starts_with($amount, '-');
+        [$whole, $fraction] = array_pad(explode('.', ltrim($amount, '-'), 2), 2, '');
+        $cents = ((int) $whole * 100) + (int) str_pad($fraction, 2, '0');
 
-        return ((int) $whole * 100) + (int) str_pad($fraction, 2, '0');
+        return $negative ? -$cents : $cents;
     }
 }

@@ -99,6 +99,28 @@ class StudentPaymentService
 
             $amount = $this->money($data['amount']);
 
+            // resolveEnrollment holds the enrollment row lock until this transaction
+            // commits, serializing the balance check with other tuition receipts.
+            $originalCents = $this->tuitionCents((string) $enrollment->tuition_original_amount);
+            $waiverCents = $this->tuitionCents((string) ($enrollment->tuition_waiver_amount ?? '0'));
+            if ($enrollment->tuition_cancelled_at !== null || $enrollment->tuition_status === 'cancelled'
+                || $originalCents <= 0 || $waiverCents < 0 || $waiverCents > $originalCents) {
+                throw ValidationException::withMessages(['amount' => 'A valid course fee is required before collecting tuition.']);
+            }
+            if ($waiverCents > 0 && ($enrollment->tuition_waiver_approved_by === null || $enrollment->tuition_waiver_approved_at === null)) {
+                throw ValidationException::withMessages(['amount' => 'Approve the course fee adjustment before collecting tuition.']);
+            }
+
+            // Pending mobile receipts reserve their amount without becoming verified.
+            $committedCents = $this->tuitionCents((string) $enrollment->tuitionPayments()
+                ->whereIn('status', ['confirmed', 'pending'])->sum('amount'));
+            $remainingCents = max(0, $originalCents - $waiverCents - $committedCents);
+            $amountCents = $this->tuitionCents((string) $data['amount']);
+            if ($amountCents <= 0 || $amountCents > $remainingCents) {
+                $remaining = number_format($remainingCents / 100, 2, '.', '');
+                throw ValidationException::withMessages(['amount' => "Payment cannot exceed the remaining agreed course fee of BDT {$remaining}."]);
+            }
+
             [$method, $account, $status, $verification] = $this->paymentMethodStatus($enrollment, $data, $user);
             $payment = StudentTuitionPayment::query()->create([
                 'enrollment_id' => $enrollment->id,
@@ -264,6 +286,8 @@ class StudentPaymentService
         $student = Student::query()
             ->where('student_code', $data['student_id'])
             ->when(! $user->is_super_admin, fn (Builder $query) => $query->whereHas('enrollments', fn (Builder $scope) => $scope->where('branch_id', $user->branch_id)))
+            // Use the same lock order as enrollment creation and status changes.
+            ->lockForUpdate()
             ->first();
 
         if ($student === null) {
@@ -400,6 +424,16 @@ class StudentPaymentService
     private function money(mixed $amount): float
     {
         return round((float) $amount, 2);
+    }
+
+    /** Compare database decimal amounts in cents, without float rounding. */
+    private function tuitionCents(string $amount): int
+    {
+        $negative = str_starts_with($amount, '-');
+        [$whole, $fraction] = array_pad(explode('.', ltrim($amount, '-'), 2), 2, '');
+        $cents = ((int) $whole * 100) + (int) str_pad($fraction, 2, '0');
+
+        return $negative ? -$cents : $cents;
     }
 
     private function formatStudent(Student $student): array

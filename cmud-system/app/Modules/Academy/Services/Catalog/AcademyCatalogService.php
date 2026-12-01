@@ -77,10 +77,22 @@ class AcademyCatalogService
 
     /** Return a paginated batch list with its course and branch labels. */
     /** @return LengthAwarePaginator<int, Batch> */
-    public function batches(int $perPage = 15): LengthAwarePaginator
+    public function batches(int $perPage = 15, ?string $search = null): LengthAwarePaginator
     {
         return Batch::query()
             ->whereHas('course', fn ($query) => $query->where('institute_id', $this->instituteProfile->id() ?? 0))
+            // Search before pagination so matches on other pages remain discoverable.
+            ->when(trim($search ?? '') !== '', function ($query) use ($search): void {
+                $term = '%'.mb_strtolower(trim($search)).'%';
+                $query->where(function ($query) use ($term): void {
+                    $query->whereRaw('LOWER(name) LIKE ?', [$term])
+                        ->orWhereRaw('LOWER(code) LIKE ?', [$term])
+                        ->orWhereHas('course', fn ($course) => $course->where(fn ($course) => $course
+                            ->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(code) LIKE ?', [$term])))
+                        ->orWhereHas('branch', fn ($branch) => $branch->where(fn ($branch) => $branch
+                            ->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(code) LIKE ?', [$term])));
+                });
+            })
             ->with(['course:id,code,name', 'branch:id,name'])
             ->withCount(['currentlyEnrolledStudents as enrolled_students_count'])
             ->orderByDesc('starts_on')
@@ -258,9 +270,7 @@ class AcademyCatalogService
         }
 
         if (isset($data['capacity']) && (int) $data['capacity'] > 0) {
-            $activeCount = $batch->enrollments()
-                ->whereIn('status', ['enrolled', 'ongoing', 'on_hold'])
-                ->count();
+            $activeCount = $batch->currentlyEnrolledStudents()->count();
 
             if ((int) $data['capacity'] < $activeCount) {
                 throw ValidationException::withMessages([

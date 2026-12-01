@@ -29,6 +29,8 @@ function studentPaymentApiFixture(): array
     $enrollment = Enrollment::query()->create(['enrollment_code' => 'SPE-'.fake()->unique()->numerify('####'), 'student_id' => $student->id, 'course_id' => $course->id, 'branch_id' => $branch->id, 'enrollment_date' => now()->toDateString(), 'expected_completion_on' => now()->addYear()->toDateString(), 'completion_deadline_on' => now()->addMonths(15)->toDateString(), 'status' => 'ongoing', 'is_active' => true]);
     EnrollmentTuition::set(['enrollment_id' => $enrollment->id, 'tuition_number' => 'SPT-'.fake()->unique()->numerify('####'), 'original_amount' => '1000.00', 'waiver_amount' => '100.00', 'issued_on' => now()->toDateString(), 'status' => 'issued']);
     $user = User::query()->create(['name' => 'Student Billing Operator', 'email' => fake()->unique()->safeEmail(), 'password' => 'password', 'is_active' => true, 'branch_id' => $branch->id]);
+    $enrollment->update(['tuition_waiver_approved_by' => $user->id, 'tuition_waiver_approved_at' => now()]);
+    $enrollment->refresh();
     $cash = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'sp_cash', 'name' => 'Cash', 'is_active' => true]);
     $mobile = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'sp_mobile_banking', 'name' => 'Mobile Banking', 'requires_transaction_reference' => true, 'requires_sender_phone' => true, 'is_active' => true]);
     $item = StudentExpenseType::query()->create(['institute_id' => $institute->id, 'code' => 'SPX-'.fake()->unique()->numerify('####'), 'name' => 'Examination Fee', 'is_active' => true]);
@@ -65,7 +67,7 @@ function studentPaymentReceivingAccount(array $fixture): FinancialAccount
     ]);
 }
 
-it('returns running enrollments and records tuition payments without an issued tuition bill', function (): void {
+it('rejects tuition collection when the enrollment has no fixed course fee', function (): void {
     $fixture = studentPaymentApiFixture();
     $fixture['enrollment']->update([
         'tuition_number' => null,
@@ -76,7 +78,7 @@ it('returns running enrollments and records tuition payments without an issued t
         ->getJson('/api/v1/students/search?student_code='.$fixture['student']->student_code)
         ->assertOk()
         ->assertJsonPath('data.student.student_code', $fixture['student']->student_code)
-        ->assertJsonPath('data.enrollments.0.id', $fixture['enrollment']->id);
+        ->assertJsonCount(0, 'data.enrollments');
 
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', [
         ...studentPaymentPayload($fixture),
@@ -84,22 +86,94 @@ it('returns running enrollments and records tuition payments without an issued t
     ])->assertUnprocessable()->assertJsonValidationErrors('enrollment_id');
 
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '1500.00']))
-        ->assertCreated()->assertJsonPath('data.status', 'confirmed');
-    expect(StudentTuitionPayment::query()->firstOrFail()->enrollment_id)->toBe($fixture['enrollment']->id)
-        ->and(StudentTuitionPayment::query()->firstOrFail()->financial_account_id)->toBeNull();
-
-    $this->actingAs($fixture['user'])->getJson('/api/v1/students/'.$fixture['student']->student_code)
-        ->assertOk()
-        ->assertJsonPath('data.enrollments.0.tuition.payments.0.payment_number', StudentTuitionPayment::query()->firstOrFail()->payment_number);
-    $this->actingAs($fixture['user'])->getJson('/api/v1/enrollments/'.$fixture['enrollment']->id.'/financial-summary')
-        ->assertOk()
-        ->assertJsonPath('data.unbilled_tuition_payments.0.payment_number', StudentTuitionPayment::query()->firstOrFail()->payment_number);
-
-    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/other-expenses', studentPaymentPayload($fixture, [
-        'student_expense_type_id' => $fixture['item']->id,
-        'amount' => '200.00',
-    ]))->assertCreated();
+        ->assertUnprocessable();
+    $this->assertDatabaseCount('student_tuition_payments', 0);
 });
+
+it('rejects an initial payment above the agreed course fee without creating a receipt or activating enrollment', function (string $amount): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['enrollment']->update(['status' => 'pending_payment', 'is_active' => false]);
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => $amount]))
+        ->assertUnprocessable()->assertJsonValidationErrors('amount');
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+    expect($fixture['enrollment']->fresh()->getRawOriginal('status'))->toBe('pending_payment')
+        ->and($fixture['enrollment']->fresh()->is_active)->toBeFalse();
+})->with(['one paisa above discounted fee' => '900.01', 'original fee before discount' => '1000.00', 'above original fee' => '1500.00']);
+
+it('caps cumulative payments at the discounted fee and preserves full-payment retries', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $this->actingAs($fixture['user']);
+    $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '600.00']))->assertCreated();
+    $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '300.01']))
+        ->assertUnprocessable()->assertJsonValidationErrors('amount');
+    $final = studentPaymentPayload($fixture, ['amount' => '300.00']);
+    $this->postJson('/api/v1/student-payments/tuition', $final)->assertCreated();
+    $this->postJson('/api/v1/student-payments/tuition', $final)->assertOk()->assertJsonPath('data.idempotent_replay', true);
+    $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '0.01']))
+        ->assertUnprocessable()->assertJsonValidationErrors('amount');
+    $this->assertDatabaseCount('student_tuition_payments', 2);
+    expect((float) StudentTuitionPayment::query()->sum('amount'))->toBe(900.0);
+});
+
+it('reserves pending mobile payments in the limit and releases rejected payments', function (): void {
+    $fixture = studentPaymentApiFixture();
+    studentPaymentReceivingAccount($fixture);
+    $this->actingAs($fixture['user']);
+    $mobile = studentPaymentPayload($fixture, [
+        'amount' => '600.00', 'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'LIMIT-BKASH-01', 'payer_phone' => '01700000000',
+    ]);
+    $this->postJson('/api/v1/student-payments/tuition', $mobile)->assertCreated()->assertJsonPath('data.status', 'pending');
+    foreach ([$fixture['cash']->id, $fixture['mobile']->id] as $methodId) {
+        $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, [
+            ...$mobile, 'amount' => '300.01', 'payment_method_id' => $methodId,
+            'idempotency_key' => (string) Illuminate\Support\Str::uuid(),
+        ]))->assertUnprocessable()->assertJsonValidationErrors('amount');
+    }
+    $pending = StudentTuitionPayment::query()->firstOrFail();
+    expect($pending->verified_at)->toBeNull();
+    $pending->update(['status' => 'rejected']);
+    $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '900.00']))->assertCreated();
+});
+
+it('keeps tuition payment limits independent between enrollments', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $other = $fixture['enrollment']->replicate();
+    $other->enrollment_code = 'INDEPENDENT-LIMIT';
+    $other->tuition_number = null;
+    $other->save();
+    $this->actingAs($fixture['user']);
+    $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '900.00']))->assertCreated();
+    $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, [
+        'enrollment_id' => $other->id, 'amount' => '900.00',
+    ]))->assertCreated();
+    expect((float) $other->tuitionPayments()->sum('amount'))->toBe(900.0);
+});
+
+it('accepts exact decimal installments without allowing an extra paisa', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['enrollment']->update(['tuition_original_amount' => '0.30', 'tuition_waiver_amount' => '0.00']);
+    $this->actingAs($fixture['user']);
+    foreach (['0.10', '0.20'] as $amount) {
+        $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => $amount]))->assertCreated();
+    }
+    $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '0.01']))
+        ->assertUnprocessable()->assertJsonValidationErrors('amount');
+    $this->assertDatabaseCount('student_tuition_payments', 2);
+});
+
+it('blocks collections for cancelled tuition or unapproved adjustments', function (array $changes): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['enrollment']->update($changes);
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture))
+        ->assertUnprocessable()->assertJsonValidationErrors('amount');
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+})->with([
+    'cancelled' => [['tuition_status' => 'cancelled']],
+    'unapproved discount' => [['tuition_waiver_approved_at' => null]],
+    'discount exceeds original fee' => [['tuition_waiver_amount' => '1000.01']],
+    'negative discount' => [['tuition_waiver_amount' => '-0.01']],
+]);
 
 it('lists selectable tuition enrollment and records cash against the explicitly selected enrollment', function (): void {
     $fixture = studentPaymentApiFixture();
@@ -114,6 +188,7 @@ it('lists selectable tuition enrollment and records cash against the explicitly 
         'status' => 'ongoing',
         'is_active' => true,
     ]);
+    EnrollmentTuition::set(['enrollment_id' => $otherEnrollment->id, 'original_amount' => '1000.00', 'waiver_amount' => '0.00']);
     $this->actingAs($fixture['user'])->getJson('/api/v1/students/search?student_code='.$fixture['student']->student_code)
         ->assertOk()->assertJsonCount(2, 'data.enrollments');
 

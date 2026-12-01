@@ -217,3 +217,94 @@ Web and settings routes (including page and account-management routes) are regis
 ## Planned work not yet represented by routes
 
 The draft `FTR-SAM-03-003` academic-timeline endpoint is not registered yet. The timeline is a separate feature from student search and will need its event-source and response decisions before implementation.
+
+## Certificate Control — manual staff workflow
+
+The Academy backend is organized under `Controllers/CertificateControl`, `Requests/CertificateControl`, and `Services/CertificateControl`. Routes are registered in `app/Modules/Academy/routes/CertificateControl.php`.
+
+Every endpoint below uses `/api/v1/certificate-control`, requires the authenticated web session, and follows the standard web CSRF protection. Branch staff can access only their assigned branch; super administrators can access all branches in the configured institute. Inaccessible records return `404`. Validation and invalid workflow transitions return `422`.
+
+The existing `/api/v1/enrollments/{enrollment}/stages/{stageRecord}/certificates` issuance endpoint retains its response format and now also requires authenticated branch ownership and records an issuance audit event. New certificate-page clients should use the Certificate Control endpoints below.
+
+| Method | Path after the prefix | Purpose |
+|---|---|---|
+| GET | `/passed-students` | Paginated certificate candidates: latest exam passed, semester active and configured to award a certificate |
+| GET | `/enrollments/{enrollment}` | Student/course/batch dates, semester exams, financial evidence, templates, certificates, and complete delivery/reissue history |
+| GET | `/certificates/{certificate}` | Certificate plus the same enrollment review context |
+| POST | `/enrollments/{enrollment}/stages/{stageRecord}/issue` | Staff records original certificate issuance |
+| POST | `/certificates/{certificate}/deliver` | Staff records original delivery |
+| POST | `/certificates/{certificate}/reissue-requests` | Staff records a reissue application after original delivery |
+| GET | `/reissue-requests/{reissueRequest}` | Application and its student/enrollment review context |
+| POST | `/reissue-requests/{reissueRequest}/review` | Staff explicitly marks the request under review |
+| POST | `/reissue-requests/{reissueRequest}/decision` | Staff approves or rejects the request |
+| POST | `/reissue-requests/{reissueRequest}/reissue` | Staff records production of the approved replacement copy |
+| POST | `/reissue-requests/{reissueRequest}/deliver` | Staff records replacement delivery and marks this request delivered |
+
+### Roster and review
+
+`GET /passed-students` accepts `search` (student name, public student code, or enrollment code), `course_id`, `batch_id`, `branch_id`, `page`, and `per_page` (1–100, default 15). The response contains `data` and `meta.current_page`, `meta.last_page`, `meta.per_page`, `meta.total`.
+
+Each roster row represents one enrollment semester, not a student's entire academic history. It includes student/course/branch/batch identifiers, the latest passing attempt, certificate IDs, and `already_issued`. A student can appear for multiple certificate-bearing semesters. Older passing attempts do not qualify when a later attempt is not passed.
+
+The review endpoint includes `financial_summary.total_course_fee`, `approved_waiver`, `payable_fee`, `total_paid`, `outstanding_due`, tuition payment history, and other bills. Confirmed payments count toward paid totals; pending payments remain visible as pending. Financial data is informational: no bill link or automatic payment gate is applied to certificate decisions.
+
+### Staff action payloads
+
+Original issuance:
+
+```json
+{"certificate_number":"CMUD-2026-001","issued_on":"2026-12-02","certificate_template_id":1,"notes":"Student records reviewed."}
+```
+
+The number and date are required; template ID and notes are optional. The backend selects an active course template when the ID is omitted. Issuance requires the semester's latest passing attempt; it does not require automatic financial clearance, full-course completion, or additional duration checks. Existing placeholders are reused. Duplicate issuance and certificate numbers are rejected. Issuance cannot precede the passing exam result.
+
+Original or replacement delivery:
+
+```json
+{"delivered_at":"2026-12-02T15:00:00+06:00","received_by":"Student or authorized recipient","delivery_method":"in_person","delivery_reference":"ACK-001","notes":"Collected at branch."}
+```
+
+The first three fields are required. Staff identity comes from the authenticated user. Each delivery is a separate history row, and duplicate original/reissue deliveries are rejected. Delivery cannot precede issuance/reissuance.
+
+Application:
+
+```json
+{"reason":"Original certificate lost","requested_at":"2026-12-02T15:10:00+06:00"}
+```
+
+`reason` is required; `requested_at` defaults to the time staff submit the application. An application cannot precede the previous delivery, and only one unfinished application is allowed per certificate. Rejected or previously delivered requests remain in history and permit a new application.
+
+Decision:
+
+```json
+{"decision":"approved","decision_note":"Student records and payment evidence reviewed manually."}
+```
+
+`decision` is `approved` or `rejected`. A decision is accepted only from `requested` or `under_review`; viewing records alone does not approve anything.
+
+Reissuance:
+
+```json
+{"reissued_at":"2026-12-02T15:20:00+06:00"}
+```
+
+An approved request is required. The timestamp is required and cannot precede approval. Reissuance retains the same certificate identity and number. The application stores `status: issued`, `display_status: reissued`, `reissued_at`, and the authenticated `reissued_by`.
+
+### History and status
+
+Only explicit staff POST actions change records. The normal sequence is passed → issued → delivered → requested → optionally under review → approved → reissued → delivered. Rejection is also supported. The backend validates the order without deciding payment eligibility or approving requests automatically.
+
+`certificate.status` continues to describe the original certificate. Use `workflow_status` for the latest application tag (`reissue_requested`, `under_review`, `approved`, `reissued`, `reissue_delivered`, or `reissue_rejected`). `deliveries` contains all handovers; `reissue_history` contains all applications and their staff/date details. Existing certificate-level delivery dates are exposed as `legacy_record: true` when a separate original delivery row does not exist. They are not silently backfilled or overwritten by a reissue.
+
+Staff actions are audited in `audit_logs`. Mutations use transactions and parent row locks; failed validation does not leave partial certificates, deliveries, applications, or audit events.
+
+### Required schema
+
+Apply the pending delivery-history and reissue-metadata migrations before using these endpoints:
+
+```powershell
+php artisan migrate --path=database/migrations/2026_12_02_000000_create_certificate_deliveries_table.php
+php artisan migrate --path=database/migrations/2026_12_02_000001_add_certificate_reissue_issue_details.php
+```
+
+The backend implementation does not run either migration on the application database. The existing certificate page still needs a separate frontend integration with these endpoints.

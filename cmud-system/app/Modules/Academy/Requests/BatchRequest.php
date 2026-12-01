@@ -20,18 +20,18 @@ class BatchRequest extends FormRequest
         $routeBatch = $this->route('batch');
         $batch = $routeBatch instanceof Batch ? $routeBatch : null;
         $courseId = $this->input('course_id', $batch?->course_id);
+        $codeRules = [$required, 'string', 'max:255'];
+
+        // Existing legacy batches may share a code. Do not block unrelated edits;
+        // require uniqueness when creating a batch or changing its code/course.
+        if ($batch === null || $this->input('code', $batch->code) !== $batch->code || (int) $courseId !== (int) $batch->course_id) {
+            $codeRules[] = Rule::unique('batches', 'code')->where('course_id', $courseId)->ignore($batch?->id);
+        }
 
         return [
             'course_id' => [$required, 'integer', 'exists:courses,id'],
             'branch_id' => [$required, 'integer', 'exists:branches,id'],
-            'code' => [
-                $required,
-                'string',
-                'max:255',
-                Rule::unique('batches', 'code')
-                    ->where('course_id', $courseId)
-                    ->ignore($batch?->id),
-            ],
+            'code' => $codeRules,
             'name' => [$required, 'string', 'max:255'],
             'admission_opens_on' => ['sometimes', 'nullable', 'date'],
             'admission_closes_on' => ['sometimes', 'nullable', 'date', 'after_or_equal:admission_opens_on'],

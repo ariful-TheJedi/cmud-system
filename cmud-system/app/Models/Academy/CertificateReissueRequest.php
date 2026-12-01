@@ -6,6 +6,7 @@ use App\Enums\Academy\CertificateReissueStatus;
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class CertificateReissueRequest extends Model
 {
@@ -19,6 +20,8 @@ class CertificateReissueRequest extends Model
         'decision_at',
         'status',
         'decision_note',
+        'reissued_at',
+        'reissued_by',
     ];
 
     protected function casts(): array
@@ -26,6 +29,7 @@ class CertificateReissueRequest extends Model
         return [
             'requested_at' => 'datetime',
             'decision_at' => 'datetime',
+            'reissued_at' => 'datetime',
             'status' => CertificateReissueStatus::class,
         ];
     }
@@ -52,5 +56,17 @@ class CertificateReissueRequest extends Model
     public function decisionMaker(): BelongsTo
     {
         return $this->belongsTo(User::class, 'decided_by');
+    }
+
+    /** @return HasOne<CertificateDelivery, $this> */
+    public function delivery(): HasOne
+    {
+        return $this->hasOne(CertificateDelivery::class, 'certificate_reissue_request_id');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function issuer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reissued_by');
     }
 }

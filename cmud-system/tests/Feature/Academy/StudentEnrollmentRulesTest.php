@@ -74,6 +74,11 @@ class StudentEnrollmentRulesTest extends TestCase
         ]);
 
         $this->createCoursePrice('1000.00');
+        $this->course->branches()->attach($this->branch);
+        $this->actingAs(User::query()->create([
+            'name' => 'Enrollment Test Administrator', 'email' => 'enrollment-admin@example.test',
+            'password' => 'password', 'is_active' => true, 'is_super_admin' => true,
+        ]));
 
         $this->student = $this->createStudent('STU-ENROLLMENT-RULES-001');
     }
@@ -150,6 +155,7 @@ class StudentEnrollmentRulesTest extends TestCase
             'expected_ends_on' => '2028-01-01',
             'status' => 'upcoming',
         ]);
+        $otherCourse->branches()->attach($this->branch);
 
         $this->postEnrollment()->assertCreated();
         $this->postEnrollment($otherCourse, $otherBatch)->assertCreated();
@@ -159,7 +165,7 @@ class StudentEnrollmentRulesTest extends TestCase
 
     public function test_it_rejects_each_active_enrollment_status_as_a_duplicate(): void
     {
-        foreach (['enrolled', 'ongoing', 'on_hold'] as $index => $status) {
+        foreach (['pending_payment', 'enrolled', 'ongoing', 'on_hold'] as $index => $status) {
             $student = $index === 0
                 ? $this->student
                 : $this->createStudent('STU-ENROLLMENT-RULES-ACTIVE-'.$index);
@@ -171,15 +177,20 @@ class StudentEnrollmentRulesTest extends TestCase
         }
     }
 
-    public function test_it_allows_a_new_enrollment_after_any_terminal_enrollment_status(): void
+    public function test_only_cancelled_or_completed_enrollments_allow_the_same_course_to_be_taken_again(): void
     {
-        foreach (['completed', 'discontinued', 'cancelled'] as $index => $status) {
+        foreach (['completed', 'discontinued', 'cancelled', 'expired'] as $index => $status) {
             $student = $index === 0
                 ? $this->student
                 : $this->createStudent('STU-ENROLLMENT-RULES-TERMINAL-'.$index);
             $this->createEnrollment('ENR-RULES-TERMINAL-'.$index, $status, $student);
 
-            $this->postEnrollment(null, null, $student)->assertCreated();
+            $response = $this->postEnrollment(null, null, $student);
+            if (in_array($status, ['cancelled', 'completed'], true)) {
+                $response->assertCreated();
+            } else {
+                $response->assertUnprocessable()->assertJsonValidationErrors('course_id');
+            }
         }
     }
 
@@ -257,14 +268,7 @@ class StudentEnrollmentRulesTest extends TestCase
 
     public function test_it_rejects_a_course_from_another_student_institute(): void
     {
-        $otherInstitute = Institute::query()->create([
-            'code' => 'ENROLLMENT-RULES-OTHER-INSTITUTE',
-            'name' => 'Other Institute',
-            'phone' => '01700000033',
-            'email' => 'other-enrollment-rules@example.test',
-            'address' => 'Other test address',
-            'is_active' => true,
-        ]);
+        $otherInstitute = $this->legacyInstitute();
         $otherCourse = Course::query()->create([
             'institute_id' => $otherInstitute->id,
             'code' => 'ENROLLMENT-RULES-COURSE-OTHER-INSTITUTE',
@@ -282,14 +286,7 @@ class StudentEnrollmentRulesTest extends TestCase
 
     public function test_it_rejects_a_batch_branch_from_another_institute(): void
     {
-        $otherInstitute = Institute::query()->create([
-            'code' => 'ENROLLMENT-RULES-OTHER-INSTITUTE',
-            'name' => 'Other Institute',
-            'phone' => '01700000033',
-            'email' => 'other-enrollment-rules@example.test',
-            'address' => 'Other test address',
-            'is_active' => true,
-        ]);
+        $otherInstitute = $this->legacyInstitute();
         $otherBranch = Branch::query()->create([
             'institute_id' => $otherInstitute->id,
             'code' => 'ENROLLMENT-RULES-OTHER-BRANCH',
@@ -354,7 +351,7 @@ class StudentEnrollmentRulesTest extends TestCase
             ->assertJsonPath('data.enrolled_students_count', 0);
     }
 
-    public function test_a_batch_links_its_course_to_its_branch_without_a_separate_assignment(): void
+    public function test_a_batch_requires_an_explicit_course_branch_offering(): void
     {
         $unassignedBranch = Branch::query()->create([
             'institute_id' => $this->institute->id,
@@ -373,7 +370,7 @@ class StudentEnrollmentRulesTest extends TestCase
             'starts_on' => '2026-12-01',
             'expected_ends_on' => '2027-12-01',
             'status' => 'open',
-        ])->assertCreated()->assertJsonPath('data.branch_id', $unassignedBranch->id);
+        ])->assertUnprocessable()->assertJsonValidationErrors('branch_id');
     }
 
     public function test_enrollment_cannot_be_activated_without_a_confirmed_initial_payment(): void
@@ -478,6 +475,212 @@ class StudentEnrollmentRulesTest extends TestCase
             ->assertConflict()
             ->assertJsonPath('message', 'This batch is in use and cannot be deleted.');
         $this->assertDatabaseHas('batches', ['id' => $this->batch->id]);
+    }
+
+    public function test_retries_cannot_create_a_second_pending_enrollment(): void
+    {
+        $this->postEnrollment()->assertCreated();
+        $this->postEnrollment()->assertUnprocessable()->assertJsonValidationErrors('course_id');
+        $this->assertDatabaseCount('enrollments', 1);
+        $this->assertDatabaseCount('enrollment_histories', 1);
+    }
+
+    public function test_completed_or_cancelled_history_does_not_hide_another_blocking_enrollment(): void
+    {
+        foreach (['pending_payment', 'enrolled', 'ongoing', 'on_hold', 'discontinued', 'expired'] as $index => $status) {
+            $student = $this->createStudent('MIXED-HISTORY-'.$index);
+            $this->createEnrollment('MIXED-BLOCKING-'.$index, $status, $student);
+            $this->createEnrollment('MIXED-COMPLETED-'.$index, 'completed', $student);
+            $this->createEnrollment('MIXED-CANCELLED-'.$index, 'cancelled', $student);
+
+            $before = $student->enrollments()->orderBy('id')->get()->toArray();
+            $this->postEnrollment(null, null, $student)->assertUnprocessable()->assertJsonValidationErrors('course_id');
+            expect($student->enrollments()->orderBy('id')->get()->toArray())->toBe($before);
+        }
+        $this->assertDatabaseCount('enrollment_histories', 0);
+        $this->assertDatabaseCount('student_tuition_payments', 0);
+    }
+
+    public function test_cancelled_and_completed_history_allow_exactly_one_new_enrollment(): void
+    {
+        $this->createEnrollment('ALLOWED-COMPLETED', 'completed');
+        $this->createEnrollment('ALLOWED-CANCELLED', 'cancelled');
+        $history = $this->student->enrollments()->orderBy('id')->get()->toArray();
+        $newId = $this->postEnrollment()->assertCreated()->json('data.enrollment.id');
+        $this->postEnrollment()->assertUnprocessable()->assertJsonValidationErrors('course_id');
+        expect($this->student->enrollments()->whereKeyNot($newId)->orderBy('id')->get()->toArray())->toBe($history);
+        $this->assertDatabaseCount('enrollments', 3);
+        $this->assertDatabaseCount('enrollment_histories', 1);
+    }
+
+    public function test_changing_batches_cannot_bypass_any_blocking_status(): void
+    {
+        $otherBatch = $this->batch->replicate();
+        $otherBatch->code = 'ALL-STATUSES-OTHER-BATCH';
+        $otherBatch->save();
+        foreach (['pending_payment', 'enrolled', 'ongoing', 'on_hold', 'discontinued', 'expired'] as $index => $status) {
+            $student = $this->createStudent('CROSS-BATCH-STATUS-'.$index);
+            $this->createEnrollment('CROSS-BATCH-ENROLLMENT-'.$index, $status, $student);
+            $this->postEnrollment(null, $otherBatch, $student)->assertUnprocessable()->assertJsonValidationErrors('course_id');
+            expect($student->enrollments()->count())->toBe(1);
+        }
+    }
+
+    public function test_pending_reservations_consume_capacity_and_cannot_be_removed_by_lowering_capacity(): void
+    {
+        $this->batch->update(['capacity' => 1]);
+        $this->postEnrollment()->assertCreated();
+        $this->postEnrollment(null, null, $this->createStudent('SEAT-SECOND'))
+            ->assertUnprocessable()->assertJsonValidationErrors('batch_id');
+        $this->batch->update(['capacity' => 2]);
+        $this->postEnrollment(null, null, $this->createStudent('SEAT-THIRD'))->assertCreated();
+        $this->putJson('/api/v1/academy-catalog/batches/'.$this->batch->id, ['capacity' => 1])
+            ->assertUnprocessable()->assertJsonValidationErrors('capacity');
+    }
+
+    public function test_duplicate_check_spans_batches_and_does_not_trust_the_active_flag(): void
+    {
+        $this->postEnrollment()->assertCreated();
+        $other = $this->batch->replicate();
+        $other->code = 'DUPLICATE-OTHER-BATCH';
+        $other->save();
+        $this->student->enrollments()->firstOrFail()->update(['is_active' => false]);
+        $this->postEnrollment(null, $other)->assertUnprocessable()->assertJsonValidationErrors('course_id');
+        $this->assertDatabaseCount('enrollments', 1);
+    }
+
+    public function test_status_changes_cannot_skip_payment_activation_or_reset_history(): void
+    {
+        $id = $this->postEnrollment()->assertCreated()->json('data.enrollment.id');
+        foreach (['ongoing', 'on_hold', 'completed'] as $status) {
+            $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => $status])
+                ->assertUnprocessable()->assertJsonValidationErrors('status');
+        }
+        $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'cancelled'])->assertOk();
+        $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'pending_payment'])
+            ->assertUnprocessable()->assertJsonValidationErrors('status');
+    }
+
+    public function test_reactivation_cannot_bypass_a_new_pending_enrollment(): void
+    {
+        $this->createEnrollment('OLD-CANCELLED', 'cancelled');
+        $old = $this->student->enrollments()->firstOrFail();
+        $this->postEnrollment()->assertCreated();
+        $this->patchJson('/api/v1/enrollments/'.$old->id.'/status', ['status' => 'enrolled'])
+            ->assertUnprocessable()->assertJsonValidationErrors('course_id');
+        expect($old->fresh()->getRawOriginal('status'))->toBe('cancelled');
+    }
+
+    public function test_suspended_students_cannot_be_activated(): void
+    {
+        $id = $this->postEnrollment()->assertCreated()->json('data.enrollment.id');
+        $this->student->update(['status' => 'suspended']);
+        $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'enrolled'])
+            ->assertUnprocessable()->assertJsonValidationErrors('student');
+    }
+
+    public function test_completed_history_cannot_be_reopened(): void
+    {
+        $this->createEnrollment('COMPLETED-HISTORY', 'completed');
+        $old = $this->student->enrollments()->firstOrFail();
+        $this->patchJson('/api/v1/enrollments/'.$old->id.'/status', ['status' => 'enrolled'])
+            ->assertUnprocessable()->assertJsonValidationErrors('status');
+    }
+
+    public function test_creation_and_mutation_require_authentication_and_branch_ownership(): void
+    {
+        $id = $this->postEnrollment()->assertCreated()->json('data.enrollment.id');
+        auth()->logout();
+        $this->postEnrollment()->assertUnauthorized();
+        $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'cancelled'])->assertUnauthorized();
+        $this->actingAs(User::query()->create([
+            'name' => 'Unassigned Operator', 'email' => 'unassigned-enrollment@example.test',
+            'password' => 'password', 'is_active' => true, 'is_super_admin' => false,
+        ]));
+        $this->postEnrollment()->assertForbidden();
+        $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'cancelled'])->assertForbidden();
+    }
+
+    public function test_enrollment_uses_the_student_admission_branch_even_for_super_admin(): void
+    {
+        $otherBranch = $this->branch->replicate();
+        $otherBranch->code = 'DIFFERENT-ADMISSION-BRANCH';
+        $otherBranch->save();
+        $this->course->branches()->attach($otherBranch);
+        $otherBatch = $this->batch->replicate();
+        $otherBatch->fill(['code' => 'DIFFERENT-BRANCH-BATCH', 'branch_id' => $otherBranch->id])->save();
+        $this->postEnrollment(null, $otherBatch)->assertUnprocessable()->assertJsonValidationErrors('batch_id');
+    }
+
+    public function test_a_full_discount_cannot_create_an_enrollment_that_requires_a_positive_initial_payment(): void
+    {
+        $this->postJson('/api/v1/students/'.$this->student->student_code.'/enrollments', [
+            'course_id' => $this->course->id, 'batch_id' => $this->batch->id,
+            'enrollment_date' => '2026-11-20', 'tuition_waiver_amount' => '1000.00',
+        ])->assertUnprocessable()->assertJsonValidationErrors('tuition_waiver_amount');
+        $this->assertDatabaseCount('enrollments', 0);
+    }
+
+    public function test_enrollment_cannot_precede_admission(): void
+    {
+        $this->student->update(['admission_date' => '2026-11-21']);
+        $this->postEnrollment()->assertUnprocessable()->assertJsonValidationErrors('enrollment_date');
+        $this->assertDatabaseCount('enrollments', 0);
+    }
+
+    public function test_transfer_counts_pending_reservations_at_the_destination(): void
+    {
+        $this->createEnrollment('TRANSFER-SOURCE', 'enrolled');
+        $source = $this->student->enrollments()->firstOrFail();
+        $destination = $this->batch->replicate();
+        $destination->fill(['code' => 'FULL-DESTINATION', 'capacity' => 1])->save();
+        $otherStudent = $this->createStudent('TRANSFER-RESERVATION');
+        $this->createEnrollment('RESERVED-DESTINATION', 'pending_payment', $otherStudent);
+        $otherStudent->enrollments()->firstOrFail()->update(['batch_id' => $destination->id]);
+        $this->patchJson('/api/v1/enrollments/'.$source->id.'/batch', ['batch_id' => $destination->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('batch_id');
+        expect($source->fresh()->batch_id)->toBe($this->batch->id);
+    }
+
+    public function test_reactivation_counts_pending_seats_owned_by_other_students(): void
+    {
+        $this->batch->update(['capacity' => 1]);
+        $this->createEnrollment('REACTIVATE-OLD', 'cancelled');
+        $old = $this->student->enrollments()->firstOrFail();
+        $this->postEnrollment(null, null, $this->createStudent('RESERVED-OTHER-STUDENT'))->assertCreated();
+        $this->patchJson('/api/v1/enrollments/'.$old->id.'/status', ['status' => 'enrolled'])
+            ->assertUnprocessable()->assertJsonValidationErrors('batch_id');
+        expect($old->fresh()->getRawOriginal('status'))->toBe('cancelled');
+    }
+
+    public function test_reassignment_cannot_bypass_a_pending_enrollment_in_another_course(): void
+    {
+        $this->createEnrollment('REASSIGN-SOURCE', 'enrolled');
+        $source = $this->student->enrollments()->firstOrFail();
+        $otherCourse = $this->course->replicate();
+        $otherCourse->code = 'REASSIGN-TARGET-COURSE';
+        $otherCourse->save();
+        $otherCourse->branches()->attach($this->branch);
+        $otherBatch = $this->batch->replicate();
+        $otherBatch->fill(['code' => 'REASSIGN-TARGET-BATCH', 'course_id' => $otherCourse->id])->save();
+        $this->createEnrollment('REASSIGN-PENDING', 'pending_payment');
+        $this->student->enrollments()->where('enrollment_code', 'REASSIGN-PENDING')->firstOrFail()
+            ->update(['course_id' => $otherCourse->id, 'batch_id' => $otherBatch->id]);
+        $this->putJson('/api/v1/enrollments/'.$source->id.'/assignment', [
+            'course_id' => $otherCourse->id, 'batch_id' => $otherBatch->id,
+        ])->assertUnprocessable()->assertJsonValidationErrors('course_id');
+        expect($source->fresh()->course_id)->toBe($this->course->id);
+    }
+
+    /** Reproduce a legacy cross-institute record only inside the isolated test database. */
+    private function legacyInstitute(): Institute
+    {
+        \Illuminate\Support\Facades\DB::statement('DROP INDEX institutes_singleton_row_unique');
+        $id = \Illuminate\Support\Facades\DB::table('institutes')->insertGetId([
+            'code' => 'ENROLLMENT-RULES-OTHER-INSTITUTE', 'name' => 'Legacy Institute',
+            'phone' => '01700000033', 'email' => 'legacy-institute@example.test', 'address' => 'Legacy address',
+        ]);
+        return Institute::query()->findOrFail($id);
     }
 
     private function postEnrollment(

@@ -74,7 +74,10 @@ class ExamControlService
     /** @param array{course_id?: int|null, batch_id?: int|null, student_id?: int|null, search?: string|null, page?: int, per_page?: int} $filters */
     public function students(array $filters, ?User $user): LengthAwarePaginator
     {
+        $category = $filters['exam_status'] ?? null;
+        $matchingIds = $category ? $this->rosterStatistics($filters, $user)['matches'][$category] : null;
         $enrollments = $this->rosterQuery($filters, $user)
+            ->when($matchingIds !== null, fn (Builder $query) => $query->whereIn('id', $matchingIds))
             ->with([
                 'student:id,student_code,full_name,phone,status',
                 'course:id,code,name,duration_months',
@@ -87,7 +90,7 @@ class ExamControlService
             ->orderBy('id')
             ->paginate((int) ($filters['per_page'] ?? 15));
 
-        $enrollments->getCollection()->transform(function (Enrollment $enrollment): array {
+        $enrollments->getCollection()->transform(function (Enrollment $enrollment) use ($category): array {
             $durationAnchor = $enrollment->getRawOriginal('starts_on')
                 ?: $enrollment->batch?->getRawOriginal('starts_on');
             $eligibleOn = $durationAnchor === null
@@ -181,7 +184,11 @@ class ExamControlService
                             'latest_exam' => $latest?->toArray(),
                             'attempts' => $stage->examRecords->sortBy('attempt_number')->values(),
                         ];
-                    })->all(),
+                    })->filter(function (array $stage) use ($enrollment, $category): bool {
+                        if (! $category) return true;
+                        $record = $enrollment->stageRecords->firstWhere('id', $stage['stage_record_id']);
+                        return $record !== null && $this->examCategory($enrollment, $record) === $category;
+                    })->values()->all(),
             ];
         });
 
@@ -191,12 +198,19 @@ class ExamControlService
     /** Return filtered exam totals across every matching enrollment, not only the current page. */
     public function summary(array $filters, ?User $user): array
     {
+        // Keep all three cards visible when one category is selected.
+        return $this->rosterStatistics($filters, $user)['summary'];
+    }
+
+    /** Share category rules between full-result counts and filtering before pagination. */
+    private function rosterStatistics(array $filters, ?User $user): array
+    {
         $enrollments = $this->rosterQuery($filters, $user)
             ->with([
                 'student:id',
                 'course:id,duration_months',
                 'batch:id,starts_on',
-                'stageRecords.courseStage:id,course_id,sequence_number,requires_exam,is_mandatory',
+                'stageRecords.courseStage',
                 'stageRecords.examRecords' => fn ($query) => $query->orderByDesc('attempt_number'),
             ])
             ->get();
@@ -207,56 +221,60 @@ class ExamControlService
         $studentIds = [];
         $examStages = 0;
         $passedExams = 0;
+        $matches = ['eligible' => [], 'retake' => [], 'passed' => []];
 
         foreach ($enrollments as $enrollment) {
             $studentIds[(int) $enrollment->student_id] = true;
             foreach ($enrollment->stageRecords as $stage) {
-                if (! $stage->courseStage->requires_exam) {
+                if (! $stage->courseStage?->is_active || ! $stage->courseStage->requires_exam) {
                     continue;
                 }
 
                 $examStages++;
-                $attempts = $stage->examRecords->sortBy('attempt_number')->values();
-                $latest = $attempts->last();
-
-                if ($latest?->getRawOriginal('result_status') === 'passed') {
+                $category = $this->examCategory($enrollment, $stage);
+                if ($category !== null) $matches[$category][(int) $enrollment->id] = (int) $enrollment->id;
+                if ($category === 'passed') {
                     $passedStudents[(int) $enrollment->student_id] = true;
                     $passedExams++;
                     continue;
                 }
 
-                $hasPriorUnpassedAttempt = $latest !== null
-                    && (int) $latest->attempt_number > 1
-                    && $attempts->slice(0, -1)->contains(fn ($attempt): bool => in_array(
-                        $attempt->getRawOriginal('result_status'),
-                        ['failed', 'incomplete'],
-                        true,
-                    ));
-                $isAwaitingRetakeResult = $hasPriorUnpassedAttempt
-                    && in_array($latest->getRawOriginal('attempt_status'), ['scheduled', 'appeared'], true);
-                $canRetake = $latest !== null
-                    && in_array($latest->getRawOriginal('result_status'), ['failed', 'incomplete'], true);
-
-                if ($isAwaitingRetakeResult || $canRetake) {
+                if ($category === 'retake') {
                     $retakeStudents[(int) $enrollment->student_id] = true;
-                } elseif ($latest !== null
-                    && (int) $latest->attempt_number === 1
-                    && $latest->getRawOriginal('result_status') === 'pending'
-                    && $latest->getRawOriginal('attempt_status') === 'scheduled'
-                ) {
+                } elseif ($category === 'eligible') {
                     $eligibleStudents[(int) $enrollment->student_id] = true;
                 }
             }
         }
 
-        return [
+        return ['matches' => array_map('array_values', $matches), 'summary' => [
             'students' => count($studentIds),
             'exam_stages' => $examStages,
             'passed_exams' => $passedExams,
             'eligible_students' => count($eligibleStudents),
             'retake_students' => count($retakeStudents),
             'passed_students' => count($passedStudents),
-        ];
+        ]];
+    }
+
+    /** Manual decisions remain authoritative; unassessed stages can also qualify automatically. */
+    private function examCategory(Enrollment $enrollment, StudentStageRecord $stage): ?string
+    {
+        $attempts = $stage->examRecords->sortBy('attempt_number')->values();
+        $latest = $attempts->last();
+        if ($latest === null) {
+            $startsOn = $enrollment->getRawOriginal('starts_on') ?: $enrollment->batch?->getRawOriginal('starts_on');
+            $durationComplete = $startsOn !== null && ! Carbon::parse($startsOn)->addMonthsNoOverflow((int) $enrollment->course->duration_months)->startOfDay()->isFuture();
+            return $durationComplete && $this->academics->examEligibility($enrollment, $stage)['eligible'] ? 'eligible' : null;
+        }
+        $result = $latest->getRawOriginal('result_status');
+        if ($result === 'passed') return 'passed';
+        if (in_array($result, ['failed', 'incomplete'], true)) return 'retake';
+        if ($result !== 'pending' || ! in_array($latest->getRawOriginal('attempt_status'), ['scheduled', 'appeared'], true)) return null;
+        if ((int) $latest->attempt_number > 1 && $attempts->slice(0, -1)->contains(
+            fn ($attempt): bool => in_array($attempt->getRawOriginal('result_status'), ['failed', 'incomplete'], true),
+        )) return 'retake';
+        return (int) $latest->attempt_number === 1 && $latest->getRawOriginal('attempt_status') === 'scheduled' ? 'eligible' : null;
     }
 
     /** Apply the same scoped filters to the roster page and its full-result summary. */

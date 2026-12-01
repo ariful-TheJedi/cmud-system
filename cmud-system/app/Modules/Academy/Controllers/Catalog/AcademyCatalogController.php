@@ -96,7 +96,11 @@ class AcademyCatalogController extends Controller
 
     public function batches(Request $request, AcademyCatalogService $catalog): JsonResponse
     {
-        return response()->json($catalog->batches($this->perPage($request)));
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        return response()->json($catalog->batches($this->perPage($request), $filters['search'] ?? null));
     }
 
     public function showBatch(Batch $batch, AcademyCatalogService $catalog): JsonResponse

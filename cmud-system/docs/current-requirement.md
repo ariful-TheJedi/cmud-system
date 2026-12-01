@@ -209,6 +209,21 @@ academy/certificates
 
 
 
+Passed → Issued → Delivered → Reissue requested → Staff reviews records → Approved → Reissued → Delivered
+
+
+
+certificate page backend
+
+- all passed student are eligible for the certificate, so user can see all student with pagination who are passed the exam. 
+
+- on the certicate issue, user can view the student enrollment(total curse fee, total paid, exam status, curse start and end date i mean when the student enrolled and when the user finished, first certificate delivered with date, if reissue then show both ceritificate delivered record, etc... ) so the user can issue a certificate. 
+
+- add issue and delivere status to a certificate
+- can add reissued, delivered for a certificate
+
+
+
 
 
 

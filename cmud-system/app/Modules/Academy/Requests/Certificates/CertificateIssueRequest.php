@@ -2,6 +2,9 @@
 
 namespace App\Modules\Academy\Requests\Certificates;
 
+use App\Models\Academy\Enrollment;
+use App\Models\Academy\StudentStageRecord;
+use App\Modules\Academy\Services\CertificateControl\CertificateAccessService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -10,6 +13,16 @@ class CertificateIssueRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        $enrollment = $this->route('enrollment');
+        $stage = $this->route('stageRecord');
+        if ($this->user() === null || ! $enrollment instanceof Enrollment || ! $stage instanceof StudentStageRecord) {
+            return false;
+        }
+        // Reject inaccessible records before uniqueness validation can reveal their existence.
+        $access = app(CertificateAccessService::class);
+        $enrollment = $access->enrollment((int) $enrollment->id, $this->user());
+        $access->stage($enrollment, (int) $stage->id);
+
         return true;
     }
 

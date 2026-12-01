@@ -1,4 +1,6 @@
+import FormSelect from '@/components/academy/form-select';
 import AppLayout from '@/layouts/app-layout';
+import { apiRequest, catalogPageRequest } from '@/lib/catalog-api';
 import type { BreadcrumbItem } from '@/types';
 import { Head } from '@inertiajs/react';
 import { BookOpen, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, Eye, GraduationCap, Layers3, LoaderCircle, MapPin, Pencil, Plus, Search, Settings2, Trash2, Users, X } from 'lucide-react';
@@ -60,26 +62,6 @@ function paginationItems(currentPage: number, lastPage: number): Array<number | 
     return items;
 }
 
-async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(url, {
-        ...init,
-        headers: {
-            Accept: 'application/json',
-            ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
-            ...init?.headers,
-        },
-        credentials: 'same-origin',
-    });
-    const result = await response.json().catch(() => null) as (T & { message?: string; errors?: Record<string, string[]> }) | null;
-
-    if (!response.ok) {
-        const validationMessage = result?.errors ? Object.values(result.errors).flat()[0] : null;
-        throw new Error(validationMessage ?? result?.message ?? `Request failed (${response.status}).`);
-    }
-
-    return result as T;
-}
-
 /** Provides API-shaped defaults for the create dialog matching each resource. */
 function createForm(section: Section): FormState {
     switch (section) {
@@ -118,12 +100,12 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
 
     // Fetch only the resource for the current page.
     const reload = useCallback(async (target: Section, page: number) => {
-        const search = target === 'subjects' && searchTerm.trim() ? `&search=${encodeURIComponent(searchTerm.trim())}` : '';
-        const result = await apiRequest<PageData<CourseRecord | BatchRecord | SubjectRecord | TeacherRecord>>(`/api/v1/academy-catalog/${target}?page=${page}&per_page=15${search}`);
+        const search = (target === 'subjects' || target === 'batches') && searchTerm.trim() ? `&search=${encodeURIComponent(searchTerm.trim())}` : '';
+        const result = await catalogPageRequest<PageData<CourseRecord | BatchRecord | SubjectRecord | TeacherRecord>>(`/api/v1/academy-catalog/${target}?page=${page}&per_page=15${search}`);
         setRecords(result);
     }, [searchTerm]);
 
-    // Debounce module search so each keystroke does not send a separate request.
+    // Debounce catalog searches so each keystroke does not send a separate request.
     useEffect(() => {
         const timeout = window.setTimeout(() => {
             setSearchTerm(query);
@@ -139,9 +121,9 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
             setLoading(true);
             setError('');
             try {
-                const search = section === 'subjects' && searchTerm.trim() ? `&search=${encodeURIComponent(searchTerm.trim())}` : '';
-                const result = await apiRequest<PageData<CourseRecord | BatchRecord | SubjectRecord | TeacherRecord>>(`/api/v1/academy-catalog/${section}?page=${page}&per_page=15${search}`, { signal: controller.signal });
-                setRecords(result);
+                const search = (section === 'subjects' || section === 'batches') && searchTerm.trim() ? `&search=${encodeURIComponent(searchTerm.trim())}` : '';
+                const result = await catalogPageRequest<PageData<CourseRecord | BatchRecord | SubjectRecord | TeacherRecord>>(`/api/v1/academy-catalog/${section}?page=${page}&per_page=15${search}`, { signal: controller.signal });
+                if (!controller.signal.aborted) setRecords(result);
             } catch (requestError) {
                 if (requestError instanceof DOMException && requestError.name === 'AbortError') return;
                 setError(requestError instanceof Error ? requestError.message : 'Could not load Academy records.');
@@ -154,7 +136,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
     }, [section, page, searchTerm]);
 
     const currentRows = useMemo(() => {
-        if (section === 'subjects' || !query.trim()) return records.data;
+        if (section === 'subjects' || section === 'batches' || !query.trim()) return records.data;
 
         const normalizedQuery = query.trim().toLowerCase();
         return records.data.filter((record) => JSON.stringify(record).toLowerCase().includes(normalizedQuery));
@@ -162,17 +144,17 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
 
 
     async function loadCourseOptions() {
-        const firstPage = await apiRequest<PageData<CourseRecord>>('/api/v1/academy-catalog/courses?page=1&per_page=100');
+        const firstPage = await catalogPageRequest<PageData<CourseRecord>>('/api/v1/academy-catalog/courses?page=1&per_page=100');
         const remainingPages = await Promise.all(
             Array.from({ length: Math.max(0, firstPage.last_page - 1) }, (_, index) =>
-                apiRequest<PageData<CourseRecord>>(`/api/v1/academy-catalog/courses?page=${index + 2}&per_page=100`),
+                catalogPageRequest<PageData<CourseRecord>>(`/api/v1/academy-catalog/courses?page=${index + 2}&per_page=100`),
             ),
         );
         setCourseOptions([...firstPage.data, ...remainingPages.flatMap((page) => page.data)]);
     }
 
     async function loadSubjectOptions() {
-        const page = await apiRequest<PageData<SubjectRecord>>('/api/v1/academy-catalog/subjects?per_page=500');
+        const page = await catalogPageRequest<PageData<SubjectRecord>>('/api/v1/academy-catalog/subjects?per_page=500');
         setSubjectOptions(page.data);
     }
 
@@ -748,10 +730,13 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
         return () => URL.revokeObjectURL(previewUrl);
     }, [form.photo]);
     const input = (name: string, label: string, type = 'text', required = false, extra: Record<string, string> = {}) => <FormInput key={name} name={name} label={label} type={type} required={required} value={form[name] == null ? '' : String(form[name])} extra={extra} onChange={(value) => onChange(name, type === 'number' ? (value === '' ? '' : Number(value)) : value)} />;
-    const select = (name: string, label: string, options: Array<{ id: number | string; name: string }>, required = false, afterChange?: (value: string) => void, disabled = false) => <label key={name} className="block text-xs font-medium text-slate-600">{label}{required && <span className="ml-1 text-rose-500">*</span>}<select required={required} disabled={disabled} value={String(form[name] ?? '')} onChange={(event) => { const value = event.target.value; onChange(name, value ? Number(value) : ''); afterChange?.(value); }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#16828D] disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"><option value="">Select {label.toLowerCase()}</option>{options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>;
+    const select = (name: string, label: string, options: Array<{ id: number | string; name: string }>, required = false, afterChange?: (value: string) => void, disabled = false) => <label key={name} className="block text-xs font-medium text-slate-600">{label}{required && <span className="ml-1 text-rose-500">*</span>}{section === 'batches' ? <div className="mt-1.5"><FormSelect required={required} disabled={disabled} value={String(form[name] ?? '')} placeholder={`Select ${label.toLowerCase()}`} options={options.map((option) => ({ value: String(option.id), label: option.name }))} onChange={(value) => { onChange(name, value ? Number(value) : ''); afterChange?.(value); }} /></div> : <select required={required} disabled={disabled} value={String(form[name] ?? '')} onChange={(event) => { const value = event.target.value; onChange(name, value ? Number(value) : ''); afterChange?.(value); }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#16828D] disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"><option value="">Select {label.toLowerCase()}</option>{options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select>}</label>;
 
     const selectedBatchCourse = section === 'batches' ? courses.find((course) => course.id === Number(form.course_id)) : undefined;
-    const batchBranches = selectedBatchCourse
+    // Keep an existing batch's branch visible even when its course offering was removed.
+    const batchBranches = section === 'batches' && id !== null
+        ? (form.branch ? [form.branch as BranchOption] : branches.filter((branch) => branch.id === Number(form.branch_id)))
+        : selectedBatchCourse
         ? branches.filter((branch) => (selectedBatchCourse.branches ?? []).some((assignedBranch) => assignedBranch.id === branch.id))
         : [];
 
@@ -783,8 +768,8 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
                     {id !== null && <CourseBatchManager courseId={id} batches={Array.isArray(form.batches) ? form.batches as BatchRecord[] : []} onDelete={onDeleteBatch} onAddBatch={onAddCourseBatch} />}
                 </>}
                 {section === 'batches' && <div className="grid gap-4 sm:grid-cols-2">
-                    <div className="rounded-xl border border-cyan-100 bg-cyan-50/60 p-4 sm:col-span-2">{select('course_id', 'Assign batch to course', courses, true, (value) => { const nextCourse = courses.find((course) => course.id === Number(value)); const currentBranchId = Number(form.branch_id); if (!nextCourse || !(nextCourse.branches ?? []).some((branch) => branch.id === currentBranchId)) onChange('branch_id', ''); })}<p className="mt-2 text-xs text-slate-600">This batch links the course to one branch. That branch then shows the course as available for enrollment.</p></div>{select('branch_id', 'Branch', batchBranches, true, undefined, !selectedBatchCourse)}{input('code', 'Batch code', 'text', true)}{input('name', 'Batch name', 'text', true)}{input('admission_opens_on', 'Admission opens', 'date')}{input('admission_closes_on', 'Admission closes', 'date')}{input('starts_on', 'Starts on', 'date', true)}{input('expected_ends_on', 'Expected end date', 'date', true)}{input('actual_ends_on', 'Actual end date', 'date')}{input('capacity', 'Student capacity (blank means unlimited)', 'number', false, { min: '1' })}
-                    <SelectTextField label="Batch status" value={String(form.status ?? 'active')} options={['active', 'open', 'upcoming', 'ongoing', 'inactive', 'completed', 'cancelled']} onChange={(value) => onChange('status', value)} />
+                    <div className="rounded-xl border border-cyan-100 bg-cyan-50/60 p-4 sm:col-span-2">{select('course_id', 'Assign batch to course', courses, true, (value) => { const nextCourse = courses.find((course) => course.id === Number(value)); const currentBranchId = Number(form.branch_id); if (id === null && (!nextCourse || !(nextCourse.branches ?? []).some((branch) => branch.id === currentBranchId))) onChange('branch_id', ''); })}<p className="mt-2 text-xs text-slate-600">This batch links the course to one branch. That branch then shows the course as available for enrollment.</p></div>{select('branch_id', 'Branch', batchBranches, true, undefined, id !== null || !selectedBatchCourse)}{input('code', 'Batch code', 'text', true)}{input('name', 'Batch name', 'text', true)}{input('admission_opens_on', 'Admission opens', 'date')}{input('admission_closes_on', 'Admission closes', 'date')}{input('starts_on', 'Starts on', 'date', true)}{input('expected_ends_on', 'Expected end date', 'date', true)}{input('actual_ends_on', 'Actual end date', 'date')}{input('capacity', 'Student capacity (blank means unlimited)', 'number', false, { min: '1' })}
+                    <label className="block text-xs font-medium text-slate-600">Batch status<div className="mt-1.5"><FormSelect required value={String(form.status ?? 'active')} placeholder="Select batch status" options={['active', 'open', 'upcoming', 'ongoing', 'inactive', 'completed', 'cancelled'].map((status) => ({ value: status, label: status.charAt(0).toUpperCase() + status.slice(1) }))} onChange={(value) => onChange('status', value)} /></div></label>
                     <div className="sm:col-span-2">{input('notes', 'Notes')}</div>
                 </div>}
                 {section === 'subjects' && <div className="grid gap-4 sm:grid-cols-2">

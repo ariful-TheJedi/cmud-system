@@ -755,7 +755,37 @@ Foreign keys stored in this table:
 - `enrollment_id` -> `enrollments.id`.
 - `certificate_template_id` -> `certificate_templates.id`.
 Relationships from this table:
-- No other table references this table.
+- `certificate_reissue_requests.original_certificate_id` and `replacement_certificate_id` reference this table.
+- `certificate_deliveries.certificate_id` references this table (1:N delivery history).
+
+Table 2.10a — certificate_deliveries
+
+| Column | Purpose |
+|---|---|
+| `id` | Delivery record primary key |
+| `certificate_id` | Certificate identity being handed over |
+| `certificate_reissue_request_id` | Reissue application; null for original delivery |
+| `delivered_at` | Actual handover date and time |
+| `received_by` | Name of the recipient |
+| `delivered_by` | Staff user who handed over the certificate |
+| `delivery_method` | Collection, courier, or other delivery method |
+| `delivery_reference` | Optional tracking or acknowledgement reference |
+| `notes` | Optional delivery notes |
+| `created_at`, `updated_at` | Record timestamps |
+
+Relationships and integrity:
+
+- Each delivery belongs to one certificate and one delivering user; deleting either parent is restricted.
+- A certificate has many deliveries. A reissue application has at most one delivery, and a staff user has many recorded deliveries.
+- The composite foreign key `(certificate_reissue_request_id, certificate_id)` references `(id, original_certificate_id)` on `certificate_reissue_requests`. A delivery cannot use an application belonging to a different certificate.
+- A unique nullable application ID prevents duplicate reissue deliveries. A partial unique index permits only one original delivery per certificate.
+- The existing certificate-level delivery fields remain available. Certificate Control records new handovers here; legacy delivery fields are shown as historical records without automatic backfill.
+
+Certificate reissue audit metadata (migration `2026_12_02_000001_add_certificate_reissue_issue_details.php`):
+
+- `certificate_reissue_requests.reissued_at` is a nullable timestamp recording the staff-entered production date of a replacement copy.
+- `reissued_by` is a nullable foreign key to `users.id` with restricted deletion. Historical requests may have no reissue metadata.
+- New reissues keep `replacement_certificate_id` null and use the existing original certificate identity. Their application status is `issued` (displayed as `reissued`); the replacement handover links that application to the same certificate in `certificate_deliveries`.
 
 
 

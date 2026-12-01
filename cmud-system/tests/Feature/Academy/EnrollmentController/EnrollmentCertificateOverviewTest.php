@@ -7,6 +7,12 @@ use Tests\Support\Academy\EnrollmentController\StudentOverviewTestCase;
 
 class EnrollmentCertificateOverviewTest extends StudentOverviewTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->actingAs($this->user);
+    }
+
     public function test_certificate_eligibility_requires_completed_academic_progress(): void
     {
         $course = $this->createCourse('CERTIFICATE-ELIGIBILITY');

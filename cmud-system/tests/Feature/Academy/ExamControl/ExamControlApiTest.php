@@ -104,6 +104,127 @@ function examControlStageRecord(Enrollment $enrollment, CourseStage $stage, Batc
     ]);
 }
 
+/** Create card categories including automatic eligibility and multiple retake outcomes. */
+function examControlCardFixture(): array
+{
+    $fixture = examControlWorkflowFixture();
+    $fixture['course']->update(['duration_months' => 1]);
+    $fixture['batch']->update(['starts_on' => now()->subMonths(2)->toDateString()]);
+    $stage = CourseStage::query()->create([
+        'course_id' => $fixture['course']->id, 'code' => 'CARDS-STAGE', 'name' => 'Card Assessment',
+        'sequence_number' => 1, 'duration_months' => 1, 'is_active' => true, 'is_mandatory' => true, 'requires_exam' => true,
+    ]);
+    $enrollments = [];
+    foreach (['automatic', 'scheduled', 'failed', 'retake', 'passed', 'awaiting_result', 'duration_pending'] as $index => $profile) {
+        $student = $fixture['student']->replicate();
+        $student->fill(['student_code' => 'CARD-STUDENT-'.$index, 'full_name' => 'Card Student '.$profile])->save();
+        $enrollment = app(StudentEnrollmentService::class)->enroll($student, [
+            'course_id' => $fixture['course']->id, 'batch_id' => $fixture['batch']->id, 'enrollment_date' => now()->toDateString(),
+        ]);
+        $record = examControlStageRecord($enrollment, $stage, $fixture['batch']);
+        if ($profile === 'duration_pending') $enrollment->update(['starts_on' => now()->toDateString()]);
+        $results = match ($profile) {
+            'scheduled' => [['pending', 'scheduled']],
+            'failed' => [['failed', 'appeared']],
+            'retake' => [['failed', 'appeared'], ['pending', 'scheduled']],
+            'passed' => [['failed', 'appeared'], ['passed', 'appeared']],
+            'awaiting_result' => [['pending', 'appeared']],
+            default => [],
+        };
+        foreach ($results as $attempt => [$result, $status]) {
+            $record->examRecords()->create([
+                'exam_name' => 'Card Examination', 'attempt_number' => $attempt + 1,
+                'exam_date' => now()->toDateString(), 'attempt_status' => $status, 'result_status' => $result,
+            ]);
+        }
+        $enrollments[$profile] = $enrollment;
+    }
+    return [...$fixture, 'stage' => $stage, 'enrollments' => $enrollments];
+}
+
+it('filters each summary card before pagination and preserves the other card totals', function (): void {
+    $fixture = examControlCardFixture();
+    $this->actingAs(examControlBranchUser($fixture['branch']->id));
+    foreach (['eligible' => ['automatic', 'scheduled'], 'retake' => ['failed', 'retake'], 'passed' => ['passed']] as $category => $profiles) {
+        $response = $this->getJson('/api/v1/exam-control/students?exam_status='.$category.'&per_page=1')
+            ->assertOk()->assertJsonPath('meta.total', count($profiles))
+            ->assertJsonPath('summary.eligible_students', 2)->assertJsonPath('summary.retake_students', 2)
+            ->assertJsonPath('summary.passed_students', 1)->assertJsonCount(1, 'data');
+        $ids = [$response->json('data.0.enrollment_id')];
+        if (count($profiles) > 1) {
+            $page = $this->getJson('/api/v1/exam-control/students?exam_status='.$category.'&per_page=1&page=2')
+                ->assertOk()->assertJsonPath('meta.total', count($profiles));
+            $ids[] = $page->json('data.0.enrollment_id');
+        }
+        expect($ids)->toEqualCanonicalizing(array_map(fn ($profile) => $fixture['enrollments'][$profile]->id, $profiles));
+    }
+    $this->getJson('/api/v1/exam-control/students')->assertOk()->assertJsonPath('meta.total', 7);
+    $this->getJson('/api/v1/exam-control/students?exam_status=unknown')->assertUnprocessable()->assertJsonValidationErrors('exam_status');
+});
+
+it('combines card filters with search course and batch filters without changing exam records', function (): void {
+    $fixture = examControlCardFixture();
+    $this->actingAs(examControlBranchUser($fixture['branch']->id));
+    $before = \App\Models\Academy\ExamRecord::query()->count();
+    $query = http_build_query(['exam_status' => 'retake', 'search' => 'Card Student retake', 'course_id' => $fixture['course']->id, 'batch_id' => $fixture['batch']->id]);
+    $this->getJson('/api/v1/exam-control/students?'.$query)->assertOk()->assertJsonPath('meta.total', 1)
+        ->assertJsonPath('data.0.enrollment_id', $fixture['enrollments']['retake']->id)->assertJsonPath('summary.retake_students', 1);
+    $this->getJson('/api/v1/exam-control/students?exam_status=passed&search=missing-student')->assertOk()->assertJsonPath('meta.total', 0);
+    expect(\App\Models\Academy\ExamRecord::query()->count())->toBe($before);
+});
+
+it('counts a student once per card and filters out other semester categories', function (): void {
+    $fixture = examControlCardFixture();
+    $otherStage = $fixture['stage']->replicate();
+    $otherStage->fill(['code' => 'SECOND-CARD-STAGE', 'sequence_number' => 2])->save();
+    $enrollment = $fixture['enrollments']['passed'];
+    $record = examControlStageRecord($enrollment, $otherStage, $fixture['batch']);
+    $record->examRecords()->create(['exam_name' => 'Second Exam', 'attempt_number' => 1, 'exam_date' => now()->toDateString(), 'attempt_status' => 'scheduled', 'result_status' => 'pending']);
+    $this->actingAs(examControlBranchUser($fixture['branch']->id))
+        ->getJson('/api/v1/exam-control/students?exam_status=passed')->assertOk()
+        ->assertJsonPath('summary.passed_students', 1)->assertJsonPath('summary.eligible_students', 3)
+        ->assertJsonPath('meta.total', 1)->assertJsonCount(1, 'data.0.stages')
+        ->assertJsonPath('data.0.stages.0.stage.id', $fixture['stage']->id);
+});
+
+it('refreshes card membership when a retake passes', function (): void {
+    $fixture = examControlCardFixture();
+    $enrollment = $fixture['enrollments']['retake'];
+    $this->actingAs(examControlBranchUser($fixture['branch']->id));
+    $this->patchJson('/api/v1/exam-control/enrollments/'.$enrollment->id.'/stages/'.$fixture['stage']->id.'/status', [
+        'status' => 'passed', 'total_marks' => 100, 'obtained_marks' => 85, 'grade' => 'A',
+    ])->assertOk();
+    $this->getJson('/api/v1/exam-control/students?exam_status=retake')->assertOk()
+        ->assertJsonPath('meta.total', 1)->assertJsonPath('summary.retake_students', 1)->assertJsonPath('summary.passed_students', 2)
+        ->assertJsonPath('data.0.enrollment_id', $fixture['enrollments']['failed']->id);
+    $this->getJson('/api/v1/exam-control/students?exam_status=passed')->assertOk()->assertJsonPath('meta.total', 2);
+});
+
+it('keeps card counts and results branch scoped while allowing super administrators all branches', function (): void {
+    $fixture = examControlCardFixture();
+    $otherBranch = $fixture['branch']->replicate();
+    $otherBranch->code = 'CARD-OTHER-BRANCH';
+    $otherBranch->save();
+    $fixture['course']->branches()->attach($otherBranch);
+    $otherBatch = $fixture['batch']->replicate();
+    $otherBatch->fill(['code' => 'CARD-OTHER-BATCH', 'branch_id' => $otherBranch->id])->save();
+    $otherStudent = $fixture['student']->replicate();
+    $otherStudent->fill(['student_code' => 'CARD-OTHER-STUDENT', 'admission_branch_id' => $otherBranch->id])->save();
+    $otherEnrollment = $fixture['enrollments']['passed']->replicate();
+    $otherEnrollment->fill(['enrollment_code' => 'CARD-OTHER-ENROLLMENT', 'student_id' => $otherStudent->id, 'branch_id' => $otherBranch->id, 'batch_id' => $otherBatch->id])->save();
+    $stage = examControlStageRecord($otherEnrollment, $fixture['stage'], $otherBatch);
+    $stage->examRecords()->create(['exam_name' => 'Other Branch Exam', 'attempt_number' => 1, 'exam_date' => now()->toDateString(), 'attempt_status' => 'appeared', 'result_status' => 'passed']);
+    $this->actingAs(examControlBranchUser($fixture['branch']->id));
+    $this->getJson('/api/v1/exam-control/students?exam_status=passed')->assertOk()
+        ->assertJsonPath('summary.passed_students', 1)->assertJsonPath('meta.total', 1)
+        ->assertJsonPath('data.0.enrollment_id', $fixture['enrollments']['passed']->id);
+    $this->getJson('/api/v1/exam-control/students?exam_status=passed&batch_id='.$otherBatch->id)->assertNotFound();
+    $admin = examControlBranchUser($fixture['branch']->id);
+    $admin->update(['is_super_admin' => true]);
+    $this->actingAs($admin)->getJson('/api/v1/exam-control/students?exam_status=passed')->assertOk()
+        ->assertJsonPath('summary.passed_students', 2)->assertJsonPath('meta.total', 2);
+});
+
 it('searches the selected batch roster by student code or student name', function (): void {
     $fixture = examControlWorkflowFixture();
     $stage = CourseStage::query()->create([
@@ -312,7 +433,7 @@ it('schedules eligible exams and records submitted papers and published outcomes
 
     $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id)
         ->assertOk()
-        ->assertJsonPath('summary.eligible_students', 0)
+        ->assertJsonPath('summary.eligible_students', 1)
         ->assertJsonPath('data.0.stages.0.exam_status', 'not_assessed');
 
     $this->actingAs($user)->patchJson($statusUrl, [

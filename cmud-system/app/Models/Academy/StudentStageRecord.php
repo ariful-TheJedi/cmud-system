@@ -7,6 +7,7 @@ use App\Models\Finance\StudentExpense;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class StudentStageRecord extends Model
 {
@@ -53,6 +54,14 @@ class StudentStageRecord extends Model
     public function examRecords(): HasMany
     {
         return $this->hasMany(ExamRecord::class);
+    }
+
+    /** The latest attempt determines certificate eligibility, including retakes.
+     * @return HasOne<ExamRecord, $this>
+     */
+    public function latestExam(): HasOne
+    {
+        return $this->hasOne(ExamRecord::class)->ofMany(['attempt_number' => 'max', 'id' => 'max']);
     }
 
     /** @return HasMany<Certificate, $this> */

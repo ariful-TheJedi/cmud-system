@@ -7,6 +7,7 @@ use App\Models\Academy\Certificate;
 use App\Models\Academy\CertificateTemplate;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\StudentStageRecord;
+use App\Models\Security\AuditLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -34,11 +35,11 @@ class CertificateManagementService
 
         return [
             'enrollment' => $this->enrollmentContext($enrollment),
-            'semesters' => $stages->map(function ($courseStage) use ($enrollment, $stageRecords, $template): array {
+            'semesters' => $stages->map(function ($courseStage) use ($stageRecords, $template): array {
                 /** @var StudentStageRecord|null $record */
                 $record = $stageRecords->get($courseStage->id);
                 $existing = $record?->certificates->sortByDesc('id')->first();
-                $templateAvailable = $existing?->certificateTemplate?->is_active
+                $templateAvailable = $existing->certificateTemplate->is_active
                     ?? ($template !== null);
                 $requirements = [];
 
@@ -76,19 +77,19 @@ class CertificateManagementService
                     $requirements[] = 'A certificate has already been created for this semester.';
                 }
 
-                $required = (bool) $courseStage->certificate_enabled;
-                $eligible = $required && ! $alreadyIssued && $requirements === [];
+                // Non-certificate semesters returned above; every row here is certificate-bearing.
+                $eligible = ! $alreadyIssued && $requirements === [];
 
                 return [
                     'course_stage_id' => (int) $courseStage->id,
                     'stage_record_id' => $record?->id,
                     'name' => $courseStage->name,
                     'sequence_number' => (int) $courseStage->sequence_number,
-                    'certificate_required' => $required,
+                    'certificate_required' => true,
                     'eligible' => $eligible,
-                    'status' => ! $required ? 'not_required' : ($alreadyIssued
+                    'status' => $alreadyIssued
                         ? $existing->getRawOriginal('status')
-                        : ($eligible ? 'eligible' : ($existing?->getRawOriginal('status') ?? 'not_eligible'))),
+                        : ($eligible ? 'eligible' : ($existing?->getRawOriginal('status') ?? 'not_eligible')),
                     'outstanding_requirements' => $requirements,
                     'certificate' => $existing === null ? null : [
                         'id' => $existing->id,
@@ -101,7 +102,7 @@ class CertificateManagementService
     }
 
     /** @param array{certificate_number?: string|null, issued_on?: string|null, notes?: string|null} $data
-     *  @return array<string, mixed>
+     * @return array<string, mixed>
      */
     public function issueForSemester(Enrollment $enrollment, StudentStageRecord $stageRecord, array $data): array
     {
@@ -150,19 +151,28 @@ class CertificateManagementService
 
             $certificateFields = [
                 'certificate_template_id' => $template->id,
-                'certificate_number' => $data['certificate_number'] ?? $existing?->certificate_number ?? $this->newCertificateNumber($enrollment, $courseStage->sequence_number),
+                'certificate_number' => $data['certificate_number'] ?? $existing->certificate_number ?? $this->newCertificateNumber($enrollment, $courseStage->sequence_number),
                 'recipient_name' => $enrollment->student->full_name,
                 'course_title' => $enrollment->course->name,
                 'issued_on' => $data['issued_on'] ?? now()->toDateString(),
                 'status' => CertificateStatus::Issued->value,
                 'notes' => $data['notes'] ?? $existing?->notes,
             ];
+            $previousStatus = $existing?->getRawOriginal('status');
             if ($existing !== null) {
                 $existing->update($certificateFields);
                 $certificate = $existing->refresh();
             } else {
                 $certificate = $lockedRecord->certificates()->create($certificateFields);
             }
+
+            AuditLog::query()->create([
+                'actor_user_id' => auth()->id(), 'action' => 'certificate.issued',
+                'description' => 'Staff recorded original certificate issuance through the legacy semester endpoint.',
+                'subject_type' => $certificate->getMorphClass(), 'subject_id' => $certificate->id,
+                'old_values' => $previousStatus === null ? null : ['status' => $previousStatus],
+                'new_values' => $certificateFields,
+            ]);
 
             return [
                 'enrollment' => $this->enrollmentContext($enrollment),
@@ -189,7 +199,9 @@ class CertificateManagementService
             ->first();
     }
 
-    /** Include the enrollment identifiers with every semester certificate workflow response. */
+    /** Include the enrollment identifiers with every semester certificate workflow response.
+     * @return array<string, mixed>
+     */
     private function enrollmentContext(Enrollment $enrollment): array
     {
         return [

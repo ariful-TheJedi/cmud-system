@@ -43,6 +43,7 @@ type Exam = {
     result_status: 'pending' | 'passed' | 'failed' | 'incomplete';
     remarks: string | null;
 };
+type ExamCategory = '' | 'eligible' | 'retake' | 'passed';
 type Stage = {
     stage_record_id: number | null;
     stage: { id: number; code: string; name: string; requires_exam: boolean };
@@ -185,7 +186,9 @@ const statusLabels: Record<string, string> = {
     incomplete: 'Incomplete',
 };
 const stageExamLabel = (stage: Stage) =>
-    stage.latest_exam?.attempt_number && stage.latest_exam.attempt_number > 1 && stage.latest_exam.attempt_status === 'scheduled'
+    !stage.latest_exam && stage.exam_eligibility.eligible
+        ? 'Eligible for exam · not scheduled'
+        : stage.latest_exam?.attempt_number && stage.latest_exam.attempt_number > 1 && stage.latest_exam.attempt_status === 'scheduled'
         ? statusLabels.retake
         : statusLabels[stage.exam_status] ?? stage.exam_status;
 const stageActionLabel = (stage: Stage) => {
@@ -229,6 +232,7 @@ export default function ExamControl() {
     const [selectedBatchId, setSelectedBatchId] = useState('');
     const [searchInput, setSearchInput] = useState('');
     const [search, setSearch] = useState('');
+    const [examCategory, setExamCategory] = useState<ExamCategory>('');
     const [page, setPage] = useState(1);
     const [students, setStudents] = useState<RosterStudent[]>([]);
     const [summary, setSummary] = useState({
@@ -336,10 +340,12 @@ export default function ExamControl() {
                 if (selectedCourseId) params.set('course_id', selectedCourseId);
                 if (selectedBatchId) params.set('batch_id', selectedBatchId);
                 if (search.trim()) params.set('search', search.trim());
+                if (examCategory) params.set('exam_status', examCategory);
                 const response = await request<RosterResponse>(
                     `/exam-control/students?${params.toString()}`,
                     { signal },
                 );
+                if (signal?.aborted) return;
                 setStudents(response.data.data);
                 setSummary(response.data.summary);
                 setMeta(response.data.meta);
@@ -365,7 +371,7 @@ export default function ExamControl() {
                 if (!signal?.aborted) setLoadingRoster(false);
             }
         },
-        [page, request, search, selectedCourseId, selectedBatchId],
+        [page, request, search, selectedCourseId, selectedBatchId, examCategory],
     );
 
     useEffect(() => {
@@ -492,10 +498,16 @@ export default function ExamControl() {
         stage.stage.requires_exam && stageActions(stage).length > 0;
 
     const statCards = [
-        { label: 'Eligible for exam', value: summary.eligible_students, icon: Users },
-        { label: 'Retake students', value: summary.retake_students, icon: RotateCcw },
-        { label: 'Passed students', value: summary.passed_students, icon: CheckCircle2 },
-    ];
+        { category: 'eligible', label: 'Eligible for exam', value: summary.eligible_students, icon: Users },
+        { category: 'retake', label: 'Retake students', value: summary.retake_students, icon: RotateCcw },
+        { category: 'passed', label: 'Passed students', value: summary.passed_students, icon: CheckCircle2 },
+    ] as const;
+
+    function selectExamCategory(category: ExamCategory) {
+        setExamCategory((current) => current === category ? '' : category);
+        setPage(1);
+        setSelected(null);
+    }
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
@@ -513,10 +525,14 @@ export default function ExamControl() {
                             Review exam eligibility, retakes, and results across student enrollments. Filter the roster and record exam outcomes.
                         </p>
                         <div className="mt-6 grid gap-3 sm:grid-cols-3">
-                            {statCards.map(({ label, value, icon: Icon }) => (
-                                <div
+                            {statCards.map(({ category, label, value, icon: Icon }) => (
+                                <button
                                     key={label}
-                                    className="flex items-center gap-4 rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-sm"
+                                    type="button"
+                                    aria-pressed={examCategory === category}
+                                    aria-label={`Filter roster: ${label}`}
+                                    onClick={() => selectExamCategory(category)}
+                                    className={`flex items-center gap-4 rounded-2xl border p-4 text-left backdrop-blur-sm transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${examCategory === category ? 'border-white/70 bg-white/25 ring-2 ring-white/50' : 'border-white/15 bg-white/10'}`}
                                 >
                                     <span className="rounded-xl bg-white/15 p-3 text-cyan-100">
                                         <Icon size={21} />
@@ -525,9 +541,10 @@ export default function ExamControl() {
                                         <p className="text-xs text-cyan-50/85">{label}</p>
                                         <p className="mt-1 text-2xl font-semibold text-white">{value}</p>
                                     </div>
-                                </div>
+                                </button>
                             ))}
                         </div>
+                        {examCategory && <div className="mt-3 flex items-center justify-between gap-3 text-sm text-cyan-50"><span>Showing: {statCards.find((card) => card.category === examCategory)?.label}</span><button type="button" onClick={() => selectExamCategory('')} className="rounded-lg px-3 py-2 font-semibold underline underline-offset-4 hover:bg-white/10">Show all exam records</button></div>}
                     </header>
 
                     <section

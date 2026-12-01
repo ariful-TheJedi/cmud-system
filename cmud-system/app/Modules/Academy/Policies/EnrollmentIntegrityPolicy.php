@@ -1,0 +1,46 @@
+<?php
+
+namespace App\Modules\Academy\Policies;
+
+use App\Models\Academy\Enrollment;
+use App\Models\Academy\Student;
+use App\Models\Security\User;
+use Illuminate\Validation\ValidationException;
+
+/** Shared invariants for creation, reassignment, and enrollment status changes. */
+class EnrollmentIntegrityPolicy
+{
+    public const SEAT_STATUSES = ['pending_payment', 'enrolled', 'ongoing', 'on_hold'];
+
+    public const REENROLLMENT_ALLOWED_STATUSES = ['cancelled', 'completed'];
+
+    /** The caller holds the student row lock so competing writes cannot pass together. */
+    public function assertCourseAvailable(Student $student, int $courseId, ?int $exceptEnrollmentId = null): void
+    {
+        $unfinished = Enrollment::query()->where('student_id', $student->id)->where('course_id', $courseId)
+            ->whereNotIn('status', self::REENROLLMENT_ALLOWED_STATUSES)
+            ->when($exceptEnrollmentId !== null, fn ($query) => $query->whereKeyNot($exceptEnrollmentId))
+            ->exists();
+        if ($unfinished) {
+            throw ValidationException::withMessages([
+                'course_id' => 'The student already has an enrollment in this course. A new enrollment is allowed only after the existing enrollment is cancelled or completed.',
+            ]);
+        }
+    }
+
+    /** Direct internal service calls may have no actor; HTTP mutation routes require authentication. */
+    public function assertActorBranch(int $branchId): void
+    {
+        $actor = auth()->user();
+        if ($actor instanceof User && ! $actor->is_super_admin && (int) $actor->branch_id !== $branchId) {
+            abort(403, 'You can only manage enrollments in your assigned branch.');
+        }
+    }
+
+    public function assertStudentEligible(Student $student): void
+    {
+        if (! in_array($student->getRawOriginal('status'), ['registered', 'active'], true)) {
+            throw ValidationException::withMessages(['student' => 'The student is not eligible for enrollment.']);
+        }
+    }
+}

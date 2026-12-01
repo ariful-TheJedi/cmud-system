@@ -2,6 +2,7 @@
 
 namespace App\Models\Security;
 
+use App\Models\Academy\CertificateDelivery;
 use App\Models\Academy\CoursePriceVersion;
 use App\Models\Academy\Enrollment;
 use App\Models\Finance\AccountTransfer;
@@ -226,5 +227,11 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     public function recordedAccountTransfers(): HasMany
     {
         return $this->hasMany(AccountTransfer::class, 'recorded_by');
+    }
+
+    /** @return HasMany<CertificateDelivery, $this> */
+    public function certificateDeliveries(): HasMany
+    {
+        return $this->hasMany(CertificateDelivery::class, 'delivered_by');
     }
 }

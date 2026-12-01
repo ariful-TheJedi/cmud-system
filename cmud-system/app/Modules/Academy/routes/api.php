@@ -19,6 +19,7 @@ use App\Modules\Finance\Controllers\StudentPaymentHistoryController;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/ExamControl.php';
+require __DIR__.'/CertificateControl.php';
 
 /*
  * The root API route file loads this module beneath /api/v1. Keep URL and
@@ -85,17 +86,20 @@ Route::post('students/admissions', [StudentAdmissionController::class, 'store'])
 Route::post('student/admission', [StudentAdmissionController::class, 'store'])
     ->name('student.admission.store');
 Route::post('students/{studentCode}/enrollments', [StudentEnrollmentController::class, 'store'])
-    ->middleware('web')
+    ->middleware(['web', 'auth'])
     ->name('students.enrollments.store');
 
 // Enrollment assignment and status changes are recorded independently per enrollment.
 Route::patch('enrollments/{enrollment}/batch', [EnrollmentController::class, 'transferBatch'])
+    ->middleware(['web', 'auth'])
     ->name('enrollments.batch.transfer');
 Route::put('enrollments/{enrollment}/assignment', [EnrollmentController::class, 'updateAssignment'])
+    ->middleware(['web', 'auth'])
     ->name('enrollments.assignment.update');
 Route::get('enrollments/{enrollment}/history', [EnrollmentController::class, 'history'])
     ->name('enrollments.history');
 Route::patch('enrollments/{enrollment}/status', [EnrollmentController::class, 'updateStatus'])
+    ->middleware(['web', 'auth'])
     ->name('enrollments.status.update');
 Route::get('enrollments/{enrollment}/academic', [StudentAcademicOverviewController::class, 'enrollment'])
     ->name('enrollments.academic');
@@ -106,6 +110,7 @@ Route::get('enrollments/{enrollment}/certificates', [CertificateOverviewControll
 Route::get('enrollments/{enrollment}/stage-certificates/eligibility', [CertificateManagementController::class, 'stageEligibility'])
     ->name('enrollments.stage-certificates.eligibility');
 Route::post('enrollments/{enrollment}/stages/{stageRecord}/certificates', [CertificateManagementController::class, 'issueForSemester'])
+    ->middleware(['web', 'auth'])
     ->name('enrollments.stages.certificates.store');
 Route::get('certificates/{certificate}', [CertificateOverviewController::class, 'show'])
     ->name('certificates.show');

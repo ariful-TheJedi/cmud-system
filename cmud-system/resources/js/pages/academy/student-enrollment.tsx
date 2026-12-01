@@ -4,6 +4,8 @@ import FormSelect from '@/components/academy/form-select';
 import SearchableFormSelect from '@/components/academy/searchable-form-select';
 import StatusMessage from '@/components/academy/status-message';
 import { useApi, ApiRequestError } from '@/hooks/use-api';
+import { admissionWindowMessage, isWithinAdmissionWindow } from '@/lib/admission-window';
+import { enrollmentPaymentError } from '@/lib/enrollment-payment';
 import type { BreadcrumbItem } from '@/types';
 import { Head, Link } from '@inertiajs/react';
 import { CreditCard, LoaderCircle, UserRoundPlus } from 'lucide-react';
@@ -57,11 +59,6 @@ function priceFor(course: CourseOption | undefined, branchId: number, date: stri
 
 function money(amount: string | number): string {
     return new Intl.NumberFormat('en-BD', { style: 'currency', currency: 'BDT', maximumFractionDigits: 2 }).format(Number(amount));
-}
-
-function isWithinAdmissionWindow(batch: BatchOption, date: string): boolean {
-    return (!batch.admission_opens_on || date >= batch.admission_opens_on)
-        && (!batch.admission_closes_on || date <= batch.admission_closes_on);
 }
 
 export function StudentEnrollmentForm({ courses, batches, paymentMethods }: Pick<Props, 'courses' | 'batches' | 'paymentMethods'>) {
@@ -160,6 +157,11 @@ export function StudentEnrollmentForm({ courses, batches, paymentMethods }: Pick
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         setError('');
+        const paymentError = enrollmentPaymentError(price?.amount ?? '', agreedCourseFee, amount);
+        if (paymentError) {
+            setError(paymentError);
+            return;
+        }
         setBusy(true);
 
         try {
@@ -202,7 +204,7 @@ export function StudentEnrollmentForm({ courses, batches, paymentMethods }: Pick
                         <Field label="Course"><SearchableFormSelect value={courseId} disabled={!branchId || Boolean(pendingEnrollment)} placeholder="Select course" searchPlaceholder="Search courses..." emptyMessage="No courses are offered at this branch." onChange={(value) => { setCourseId(value); setBatchId(''); }} options={branchCourses.map((item) => ({ value: String(item.id), label: item.name }))} /></Field>
                         <Field label="Batch"><FormSelect required value={batchId} disabled={!courseId || Boolean(pendingEnrollment)} placeholder="Select batch" onChange={setBatchId} options={courseBatches.map((item) => ({ value: String(item.id), label: item.name }))} /></Field>
                         <Field label="Enrollment date"><input required type="date" value={enrollmentDate} disabled={Boolean(pendingEnrollment)} onChange={(event) => setEnrollmentDate(event.target.value)} className={inputClass} /></Field>
-                        {selectedBatch && !selectedBatchAllowsDate && <div className="sm:col-span-2"><StatusMessage variant="warning" title="This batch is outside its admission period.">{selectedBatch.admission_opens_on && enrollmentDate < selectedBatch.admission_opens_on ? `Enrollment opens on ${selectedBatch.admission_opens_on}.` : `Admission closed on ${selectedBatch.admission_closes_on}. Select a batch with an open admission period.`}</StatusMessage></div>}
+                        {selectedBatch && !selectedBatchAllowsDate && <div className="sm:col-span-2"><StatusMessage variant="warning" title="This batch is outside its admission period.">{admissionWindowMessage(selectedBatch, enrollmentDate)}</StatusMessage></div>}
                         {!courseId && <p className="text-xs text-slate-500 sm:col-span-2">Select a course to view its fee for the student’s admission branch.</p>}
                         {courseId && <div className="rounded-xl bg-cyan-50 p-4 text-sm sm:col-span-2">
                             <div className="grid gap-4 sm:grid-cols-2">
@@ -219,7 +221,7 @@ export function StudentEnrollmentForm({ courses, batches, paymentMethods }: Pick
                         <div className="sm:col-span-2"><Field label="Payment method"><FormSelect required value={paymentMethodId} disabled={Boolean(pendingEnrollment)} placeholder="Select a payment method" onChange={(value) => { setPaymentMethodId(value); setTransactionReference(''); setPayerPhone(''); setBkashSelected(true); setPaymentNotice(''); }} options={paymentMethods.map((item) => ({ value: String(item.id), label: item.name }))} /></Field></div>
                         {method && <div className="space-y-4 sm:col-span-2">
                             <div className="grid gap-4 sm:grid-cols-2">
-                                <Field label="Payment amount (BDT)"><input required type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={agreedFee > 0 ? agreedFee.toFixed(2) : 'Amount'} className={inputClass} /></Field>
+                                <Field label="Payment amount (BDT)"><input required type="number" min="0.01" max={agreedFee} step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={agreedFee > 0 ? agreedFee.toFixed(2) : 'Amount'} className={inputClass} /><p className="mt-1 text-xs text-slate-500">Maximum initial payment: {money(agreedFee)} after discount.</p>{Number(amount) > agreedFee && <p role="alert" className="mt-1 text-xs text-rose-600">Payment cannot exceed the agreed course fee after discount.</p>}</Field>
                                 <Field label="Payment date"><input required type="date" max={today()} value={paymentDate} disabled={Boolean(pendingEnrollment)} onChange={(event) => setPaymentDate(event.target.value)} className={inputClass} /></Field>
                             </div>
                         </div>}
@@ -240,7 +242,7 @@ export function StudentEnrollmentForm({ courses, batches, paymentMethods }: Pick
                         </div>}
                         {branch && paymentMethods.length === 0 && <p className="text-sm text-amber-700">No active payment method is configured.</p>}
                     </Section>
-                    <div className="flex justify-end gap-3"><Link href="/academy/students/admission" className="rounded-xl px-4 py-3 text-sm font-semibold text-slate-600">Cancel</Link><button type="submit" disabled={busy || studentLookup.state !== 'found' || !studentLookup.student?.eligible_for_enrollment || !branch || !selectedBatchAllowsDate || !price || !paymentMethodId || Number(amount) <= 0 || agreedFee <= 0 || agreedFee > Number(price?.amount ?? 0) || (isMobileBanking && !bkashSelected)} className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#1B365D] px-5 text-sm font-semibold text-white disabled:opacity-50">{busy ? <LoaderCircle size={16} className="animate-spin" /> : pendingEnrollment ? <CreditCard size={16} /> : <UserRoundPlus size={16} />}{busy ? 'Processing…' : pendingEnrollment ? 'Record initial payment' : 'Create enrollment & record payment'}</button></div>
+                    <div className="flex justify-end gap-3"><Link href="/academy/students/admission" className="rounded-xl px-4 py-3 text-sm font-semibold text-slate-600">Cancel</Link><button type="submit" disabled={busy || studentLookup.state !== 'found' || !studentLookup.student?.eligible_for_enrollment || !branch || !selectedBatchAllowsDate || !price || !paymentMethodId || Number(amount) <= 0 || Number(amount) > agreedFee || agreedFee <= 0 || agreedFee > Number(price?.amount ?? 0) || (isMobileBanking && !bkashSelected)} className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#1B365D] px-5 text-sm font-semibold text-white disabled:opacity-50">{busy ? <LoaderCircle size={16} className="animate-spin" /> : pendingEnrollment ? <CreditCard size={16} /> : <UserRoundPlus size={16} />}{busy ? 'Processing…' : pendingEnrollment ? 'Record initial payment' : 'Create enrollment & record payment'}</button></div>
                     </fieldset>
                 </form>
                 {success && <StatusMessage variant="success" title="Enrollment and initial payment recorded."><p>Enrollment <strong>{success.enrollment.enrollment_code}</strong> · Receipt <strong>{success.payment.payment_number}</strong> · Payment status <strong>{success.payment.status}</strong></p></StatusMessage>}
