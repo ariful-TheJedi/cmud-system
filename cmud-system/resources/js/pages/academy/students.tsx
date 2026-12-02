@@ -170,7 +170,6 @@ type StudentEditApiResponse = {
 };
 
 type StudentUpdatePayload = {
-    student_code: string;
     full_name: string;
     admission_branch_id: number;
     phone_numbers: string[];
@@ -534,7 +533,7 @@ export default function Students() {
                             <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                                 <div>
                                     <h2 className="text-lg font-semibold text-[#1B365D]">All students</h2>
-                                    <p className="mt-1 text-xs text-slate-500">Search all records by student name, registration ID, or phone.</p>
+                                    <p className="mt-1 text-xs text-slate-500">Search for a student by phone number.</p>
                                 </div>
                                 <div className="flex flex-col gap-2 sm:flex-row">
                                     <label ref={searchContainerRef} className="relative block sm:w-[320px]">
@@ -542,13 +541,13 @@ export default function Students() {
                                         <input value={search} role="combobox" aria-autocomplete="list" aria-expanded={suggestionsOpen && search.trim().length >= 2} aria-controls="student-search-suggestions" aria-activedescendant={highlightedSuggestion >= 0 ? `student-search-option-${highlightedSuggestion}` : undefined} onFocus={() => setSuggestionsOpen(true)} onChange={(event) => { setSearch(event.target.value); setSuggestionsOpen(true); setHighlightedSuggestion(-1); }} onKeyDown={(event) => {
                                             if (event.key === 'ArrowDown' && suggestionsOpen && searchSuggestions.length) { event.preventDefault(); setHighlightedSuggestion((current) => (current + 1) % searchSuggestions.length); }
                                             else if (event.key === 'ArrowUp' && suggestionsOpen && searchSuggestions.length) { event.preventDefault(); setHighlightedSuggestion((current) => current <= 0 ? searchSuggestions.length - 1 : current - 1); }
-                                            else if (event.key === 'Enter') { event.preventDefault(); applySearch(highlightedSuggestion >= 0 ? searchSuggestions[highlightedSuggestion].code : search); }
+                                            else if (event.key === 'Enter') { event.preventDefault(); applySearch(highlightedSuggestion >= 0 ? searchSuggestions[highlightedSuggestion].phone : search); }
                                             else if (event.key === 'Escape') { setSuggestionsOpen(false); setHighlightedSuggestion(-1); }
-                                        }} placeholder="Search all students..." className="h-10 w-full rounded-xl border border-slate-200 bg-white pr-10 pl-10 text-sm outline-none transition placeholder:text-slate-400 focus:border-[#008295] focus:ring-3 focus:ring-[#008295]/10" />
+                                        }} placeholder="Enter a student phone number..." className="h-10 w-full rounded-xl border border-slate-200 bg-white pr-10 pl-10 text-sm outline-none transition placeholder:text-slate-400 focus:border-[#008295] focus:ring-3 focus:ring-[#008295]/10" />
                                         {search && <button type="button" onClick={() => applySearch('')} className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-400 hover:text-slate-700" aria-label="Clear search"><X size={15} /></button>}
                                         {suggestionsOpen && search.trim().length >= 2 && <div id="student-search-suggestions" role="listbox" className="absolute top-full right-0 left-0 z-30 mt-2 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
-                                            {suggestionsLoading ? <p role="status" className="px-4 py-3 text-xs text-slate-500">Searching students...</p> : searchSuggestions.length ? searchSuggestions.map((student, index) => <button id={`student-search-option-${index}`} key={student.id} type="button" role="option" aria-selected={highlightedSuggestion === index} onMouseEnter={() => setHighlightedSuggestion(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => applySearch(student.code)} className={`flex w-full items-center gap-3 px-4 py-3 text-left transition ${highlightedSuggestion === index ? 'bg-[#EFF9FA]' : 'hover:bg-slate-50'}`}>
-                                                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-[11px] font-bold ${student.color}`}>{student.initials}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-[#1B365D]">{student.name}</span><span className="mt-0.5 block truncate font-mono text-[11px] text-slate-500">{student.code} <span className="font-sans">· {student.phone}</span></span></span><span className="hidden max-w-28 truncate text-right text-[11px] text-slate-400 sm:block">{student.course}</span>
+                                            {suggestionsLoading ? <p role="status" className="px-4 py-3 text-xs text-slate-500">Searching students...</p> : searchSuggestions.length ? searchSuggestions.map((student, index) => <button id={`student-search-option-${index}`} key={student.id} type="button" role="option" aria-selected={highlightedSuggestion === index} onMouseEnter={() => setHighlightedSuggestion(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => applySearch(student.phone)} className={`flex w-full items-center gap-3 px-4 py-3 text-left transition ${highlightedSuggestion === index ? 'bg-[#EFF9FA]' : 'hover:bg-slate-50'}`}>
+                                                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-[11px] font-bold ${student.color}`}>{student.initials}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-[#1B365D]">{student.name}</span><span className="mt-0.5 block truncate text-[11px] text-slate-500">{student.phone}</span></span><span className="hidden max-w-28 truncate text-right text-[11px] text-slate-400 sm:block">{student.course}</span>
                                             </button>) : <p className="px-4 py-3 text-xs text-slate-500">No matching students. Press Enter to search the registry.</p>}
                                         </div>}
                                     </label>
@@ -578,7 +577,7 @@ export default function Students() {
                                 <label className="block text-xs font-medium text-slate-500">Admitted from<input type="date" value={admissionFrom} onChange={(event) => setAdmissionFrom(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#008295]" /></label>
                                 <label className="block text-xs font-medium text-slate-500">Admitted to<input type="date" value={admissionTo} min={admissionFrom || undefined} onChange={(event) => setAdmissionTo(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#008295]" /></label>
                                 <FilterSelect label="Sort by" value={sortBy} onChange={(value) => { setSortBy(value); setPage(1); }}>
-                                    <option value="created_at">Recently added</option><option value="student_code">Student ID</option><option value="full_name">Name</option><option value="admission_date">Admission date</option>
+                                    <option value="created_at">Recently added</option><option value="full_name">Name</option><option value="admission_date">Admission date</option>
                                 </FilterSelect>
                                 <FilterSelect label="Direction" value={sortDirection} onChange={(value) => { setSortDirection(value); setPage(1); }}>
                                     <option value="desc">Descending</option><option value="asc">Ascending</option>
@@ -595,12 +594,11 @@ export default function Students() {
                         <div className="overflow-x-auto" aria-busy={loading}>
                             <table className="w-full min-w-[850px] text-left">
                                 <thead className="bg-[#FAFBFC] text-[10px] font-bold tracking-[0.11em] text-slate-400 uppercase">
-                                    <tr><th className="px-6 py-3">Student</th><th className="px-5 py-3">Student ID</th><th className="px-5 py-3">Course / batch</th><th className="px-5 py-3">Branch</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Admitted</th><th className="px-5 py-3"><span className="sr-only">Actions</span></th></tr>
+                                    <tr><th className="px-6 py-3">Student</th><th className="px-5 py-3">Course / batch</th><th className="px-5 py-3">Branch</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Admitted</th><th className="px-5 py-3"><span className="sr-only">Actions</span></th></tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
                                     {filteredStudents.map((student) => <tr key={student.id} className="group transition hover:bg-[#F8FBFC]">
                                         <td className="px-6 py-4"><div className="flex items-center gap-3"><span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-bold ${student.color}`}>{student.initials}</span><div><p className="text-sm font-semibold text-[#2C3E50]">{student.name}</p><p className="mt-0.5 text-xs text-slate-400">{student.phone}</p></div></div></td>
-                                        <td className="px-5 py-4"><span className="font-mono text-xs font-medium text-[#1B365D]">{student.code}</span></td>
                                         <td className="px-5 py-4"><p className="text-sm font-medium text-slate-700">{student.course}</p><p className="mt-0.5 text-xs text-slate-400">{student.batch}</p></td>
                                         <td className="px-5 py-4 text-sm text-slate-600">{student.branch}</td>
                                         <td className="px-5 py-4"><StatusPill status={statusLabel(student.status)} /></td>
@@ -719,7 +717,7 @@ function StudentDetailModal({ student, loading, error, onClose }: { student: Stu
             {!loading && student && <div className="space-y-5 p-5 sm:p-6">
                 <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div><p className="font-mono text-xs text-slate-400">{student.student_code}</p><h3 className="mt-1 text-xl font-semibold text-[#1B365D]">{student.full_name}</h3></div>
+                        <div><h3 className="text-xl font-semibold text-[#1B365D]">{student.full_name}</h3></div>
                         <StatusPill status={statusLabel(student.status)} />
                     </div>
                     <div className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-2">
@@ -790,7 +788,6 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
                 if (!response.ok) throw new Error(response.status === 404 ? 'Student record was not found.' : 'Could not load student information for editing.');
                 setBranches(result.branches);
                 setForm({
-                    student_code: result.data.student_code,
                     full_name: result.data.full_name,
                     admission_branch_id: result.data.admission_branch?.id ?? result.branches[0]?.id ?? 0,
                     phone_numbers: result.data.phone_numbers?.length ? result.data.phone_numbers : [result.data.phone, result.data.alternative_phone].filter((phone): phone is string => Boolean(phone)),
@@ -857,7 +854,6 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
             {!loading && form && <form onSubmit={saveStudent} className="space-y-5 p-6">
                 {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
                 <div className="grid gap-4 sm:grid-cols-2">
-                    <StudentEditInput label="Student ID" required value={form.student_code} onChange={(value) => setField('student_code', value)} />
                     <StudentEditInput label="Full name" required value={form.full_name} onChange={(value) => setField('full_name', value)} />
                     <label className="block text-xs font-medium text-slate-600">Admission branch <span className="text-rose-500">*</span>
                         <select required value={form.admission_branch_id || ''} onChange={(event) => setField('admission_branch_id', Number(event.target.value))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#008295]">

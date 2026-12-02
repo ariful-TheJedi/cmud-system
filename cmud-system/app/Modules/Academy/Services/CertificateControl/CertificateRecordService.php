@@ -3,10 +3,10 @@
 namespace App\Modules\Academy\Services\CertificateControl;
 
 use App\Models\Academy\Certificate;
-use App\Models\Academy\CertificateReissueRequest;
 use App\Models\Academy\CertificateTemplate;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\StudentStageRecord;
+use App\Models\Academy\CertificateReissueRequest;
 use App\Models\Security\User;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,33 +26,79 @@ class CertificateRecordService
     {
         $page = StudentStageRecord::query()
             ->whereHas('enrollment', fn (Builder $query) => $this->access->scopeEnrollments($query, $user))
-            ->whereHas('courseStage', fn (Builder $stage) => $stage->where('certificate_enabled', true)->where('is_active', true))
+            // Passing the latest exam makes the student eligible; the optional semester flag must not hide them.
+            ->whereHas('courseStage', fn (Builder $stage) => $stage->where('is_active', true))
             ->whereHas('latestExam', fn (Builder $exam) => $exam->where('result_status', 'passed'))
             ->when(filled($filters['course_id'] ?? null), fn (Builder $stage) => $stage->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where('course_id', $filters['course_id'])))
             ->when(filled($filters['batch_id'] ?? null), fn (Builder $stage) => $stage->where('batch_id', $filters['batch_id']))
             ->when(filled($filters['branch_id'] ?? null), fn (Builder $stage) => $stage->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where('branch_id', $filters['branch_id'])))
             ->when(filled($filters['search'] ?? null), function (Builder $stage) use ($filters): void {
-                $term = '%'.mb_strtolower(trim($filters['search'])).'%';
-                $stage->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where(function (Builder $query) use ($term): void {
-                    $query->whereRaw('LOWER(enrollment_code) LIKE ?', [$term])->orWhereHas('student', fn (Builder $student) => $student->where(function (Builder $student) use ($term): void {
-                        $student->whereRaw('LOWER(student_code) LIKE ?', [$term])->orWhereRaw('LOWER(full_name) LIKE ?', [$term]);
+                $search = trim((string) $filters['search']);
+                $term = '%'.mb_strtolower($search).'%';
+                $stage->where(function (Builder $candidate) use ($term, $search): void {
+                    $candidate->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where(function (Builder $query) use ($term): void {
+                        $query->whereRaw('LOWER(enrollment_code) LIKE ?', [$term])->orWhereHas('student', fn (Builder $student) => $student->where(function (Builder $student) use ($term): void {
+                            $student->whereRaw('LOWER(student_code) LIKE ?', [$term])->orWhereRaw('LOWER(full_name) LIKE ?', [$term]);
+                        }));
                     }));
-                }));
+                    if (ctype_digit($search)) {
+                        $candidate->orWhereHas('enrollment.student', fn (Builder $student) => $student->whereKey((int) $search));
+                    }
+                });
             })
-            ->with(['enrollment.student:id,student_code,full_name', 'enrollment.course:id,code,name', 'enrollment.branch:id,name', 'batch:id,code,name', 'courseStage', 'latestExam', 'certificates.reissueRequests'])
+            ->with([
+                'enrollment.student:id,student_code,full_name', 'enrollment.course:id,code,name,institute_id',
+                'enrollment.branch:id,name', 'enrollment.batch:id,code,name,starts_on,expected_ends_on,actual_ends_on',
+                'enrollment.stageRecords.courseStage', 'enrollment.stageRecords.latestExam',
+                'batch:id,code,name', 'courseStage', 'latestExam', 'certificates.reissueRequests',
+            ])
             ->orderByDesc('id')->paginate((int) ($filters['per_page'] ?? 15));
         $rows = $page->getCollection()->map(fn (StudentStageRecord $stage): array => $this->rosterRow($stage));
 
-        return new LengthAwarePaginator($rows, $page->total(), $page->perPage(), $page->currentPage(), $page->getOptions());
+        $paginator = new LengthAwarePaginator($rows, $page->total(), $page->perPage(), $page->currentPage(), $page->getOptions());
+        return $paginator;
+    }
+
+    /** Certificate header counts follow the user's branch scope, independent of roster filters. */
+    public function summary(User $user): array
+    {
+        $certificateQuery = Certificate::query()->where(function (Builder $certificate) use ($user): void {
+            $certificate->whereHas('enrollment', fn (Builder $enrollment) => $this->access->scopeEnrollments($enrollment, $user))
+                ->orWhereHas('studentStageRecord.enrollment', fn (Builder $enrollment) => $this->access->scopeEnrollments($enrollment, $user));
+        });
+
+        return [
+            'total_certificates' => (clone $certificateQuery)->count(),
+            'awaiting_collection' => (clone $certificateQuery)->where('status', 'issued')->count(),
+            'reissue_actions' => CertificateReissueRequest::query()->whereHas('originalCertificate', function (Builder $certificate) use ($user): void {
+                $certificate->where(function (Builder $owned) use ($user): void {
+                    $owned->whereHas('enrollment', fn (Builder $enrollment) => $this->access->scopeEnrollments($enrollment, $user))
+                        ->orWhereHas('studentStageRecord.enrollment', fn (Builder $enrollment) => $this->access->scopeEnrollments($enrollment, $user));
+                });
+            })->count(),
+        ];
     }
 
     /** @return array<string, mixed> */
     private function rosterRow(StudentStageRecord $stage): array
     {
+        $enrollment = $stage->enrollment;
+        $financialSummary = $this->finances->forEnrollment($enrollment);
+
         return [
             'student' => $stage->enrollment->student->only(['id', 'student_code', 'full_name']),
             'enrollment_id' => $stage->enrollment_id,
             'enrollment_code' => $stage->enrollment->enrollment_code,
+            // Keep the roster actionable: staff can inspect the enrollment evidence before opening issue.
+            'enrollment' => [
+                'status' => $enrollment->getRawOriginal('status'),
+                'enrollment_date' => $this->date($enrollment->getRawOriginal('enrollment_date')),
+                'starts_on' => $this->date($enrollment->getRawOriginal('starts_on')),
+                'expected_completion_on' => $this->date($enrollment->getRawOriginal('expected_completion_on')),
+                'completed_on' => $this->date($enrollment->getRawOriginal('completed_on')),
+                'batch' => $enrollment->batch,
+                'financial_summary' => $financialSummary,
+            ],
             'course' => $stage->enrollment->course->only(['id', 'code', 'name']),
             'branch' => $stage->enrollment->branch?->only(['id', 'name']),
             'batch' => $stage->batch?->only(['id', 'code', 'name']),
@@ -61,10 +107,33 @@ class CertificateRecordService
             'latest_exam' => $stage->latestExam,
             'eligible' => true,
             'already_issued' => $stage->certificates->contains(fn (Certificate $certificate) => in_array($certificate->getRawOriginal('status'), ['issued', 'delivered'], true)),
-            'certificates' => $stage->certificates->map(fn (Certificate $certificate): array => [
-                ...$certificate->only(['id', 'certificate_number', 'status', 'issued_on']),
-                'workflow_status' => $this->workflowStatus($certificate),
-            ])->all(),
+            'certificates' => $stage->certificates->map(function (Certificate $certificate): array {
+                $deliveries = $certificate->deliveries->sortBy('delivered_at')->map(fn ($delivery): array => [
+                    'type' => $delivery->certificate_reissue_request_id === null ? 'original' : 'reissue',
+                    'delivered_at' => $this->timestamp($delivery->getRawOriginal('delivered_at')),
+                ])->values()->all();
+
+                // Older certificates stored the original handover directly on the certificate row.
+                if ($certificate->delivered_at !== null && ! $certificate->deliveries->contains(fn ($delivery) => $delivery->certificate_reissue_request_id === null)) {
+                    array_unshift($deliveries, [
+                        'type' => 'original',
+                        'delivered_at' => $this->timestamp($certificate->getRawOriginal('delivered_at')),
+                    ]);
+                }
+
+                return [
+                    ...$certificate->only(['id', 'certificate_number', 'status', 'issued_on']),
+                    'workflow_status' => $this->workflowStatus($certificate),
+                    'deliveries' => $deliveries,
+                    'reissue_history' => $certificate->reissueRequests->sortBy('id')->map(fn (CertificateReissueRequest $request): array => [
+                        'id' => $request->id,
+                        'status' => $request->getRawOriginal('status'),
+                        'requested_at' => $this->timestamp($request->getRawOriginal('requested_at')),
+                        'reissued_at' => $this->timestamp($request->getRawOriginal('reissued_at')),
+                        'delivered_at' => $request->delivery === null ? null : $this->timestamp($request->delivery->getRawOriginal('delivered_at')),
+                    ])->values()->all(),
+                ];
+            })->all(),
         ];
     }
 

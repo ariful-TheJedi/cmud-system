@@ -42,7 +42,6 @@ class StudentAdmissionApiTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->postJson('/api/v1/student/admission', [
-            'student_code' => 'STU-TEST-0001',
             'admission_branch_id' => $branch->id,
             'full_name' => 'Test Student',
             'phone_numbers' => ['01712345678', '01812345678'],
@@ -59,7 +58,7 @@ class StudentAdmissionApiTest extends TestCase
 
         $studentCode = $response->json('data.student.student_code');
         $this->assertIsString($studentCode);
-        $this->assertStringStartsWith('STU-', $studentCode);
+        $this->assertSame('STU-01712345678', $studentCode);
 
         $student = Student::query()->where('student_code', $studentCode)->firstOrFail();
 

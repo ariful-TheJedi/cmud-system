@@ -21,6 +21,7 @@ class StudentEnrollmentController extends Controller
             'data' => [
                 'student_code' => $student->student_code,
                 'full_name' => $student->full_name,
+                'phone' => $student->phone,
                 'status' => $status,
                 'eligible_for_enrollment' => in_array($status, ['registered', 'active'], true),
                 'admission_branch' => $branch ? [

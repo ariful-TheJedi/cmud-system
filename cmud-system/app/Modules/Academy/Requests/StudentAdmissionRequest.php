@@ -19,7 +19,6 @@ class StudentAdmissionRequest extends FormRequest
         $instituteId = app(InstituteProfile::class)->id();
 
         return [
-            'student_code' => ['required', 'string', 'max:255', 'unique:students,student_code'],
             'admission_branch_id' => [
                 'required',
                 'integer',

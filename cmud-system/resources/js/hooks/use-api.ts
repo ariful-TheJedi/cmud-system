@@ -78,6 +78,14 @@ export function useApi() {
 
             return { data: response.data, status: response.status };
         } catch (error) {
+            // A lifecycle abort is control flow, not an API failure to show to the user.
+            if (axios.isCancel(error)) {
+                throw new DOMException(
+                    'The request was aborted.',
+                    'AbortError',
+                );
+            }
+
             if (axios.isAxiosError(error)) {
                 throw toApiRequestError(error);
             }

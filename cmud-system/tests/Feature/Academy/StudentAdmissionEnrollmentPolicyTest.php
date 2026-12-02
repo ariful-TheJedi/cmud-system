@@ -27,13 +27,20 @@ it('admits a student without creating an enrollment', function (): void {
     ]);
 
     $this->postJson('/api/v1/students/admissions', [
-        'student_code' => 'STU-ADMISSION-WITHOUT-ENROLLMENT',
         'admission_branch_id' => $branch->id,
         'full_name' => 'Unenrolled Admission Student',
         'phone_numbers' => ['01700000303'],
     ])->assertCreated()->assertJsonMissingPath('data.enrollment');
 
-    $this->assertDatabaseHas('students', ['student_code' => 'STU-ADMISSION-WITHOUT-ENROLLMENT']);
+    $student = \App\Models\Academy\Student::query()->where('full_name', 'Unenrolled Admission Student')->firstOrFail();
+    expect($student->student_code)->toBe('STU-01700000303');
+    $this->getJson('/api/v1/students?search='.urlencode($student->student_code))
+        ->assertOk()
+        ->assertJsonPath('data.0.student_code', $student->student_code);
+    $this->getJson('/api/v1/students/'.$student->phone.'/enrollment-lookup')
+        ->assertOk()
+        ->assertJsonPath('data.student_code', $student->student_code)
+        ->assertJsonPath('data.phone', $student->phone);
     $this->assertDatabaseCount('enrollments', 0);
 });
 
@@ -56,12 +63,11 @@ it('keeps admission business logic independent from the enrollment service', fun
     ]);
 
     $student = app(StudentAdmissionService::class)->admit([
-        'student_code' => 'STU-ADMISSION-SERVICE-ONLY',
         'admission_branch_id' => $branch->id,
         'full_name' => 'Admission Service Student',
         'phone_numbers' => ['01700000313'],
     ]);
 
-    expect($student->student_code)->toBe('STU-ADMISSION-SERVICE-ONLY');
+    expect($student->student_code)->toBe('STU-01700000313');
     $this->assertDatabaseCount('enrollments', 0);
 });

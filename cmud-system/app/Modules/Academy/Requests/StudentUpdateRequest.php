@@ -3,7 +3,6 @@
 namespace App\Modules\Academy\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class StudentUpdateRequest extends FormRequest
 {
@@ -15,10 +14,7 @@ class StudentUpdateRequest extends FormRequest
     /** @return array<string, array<int, mixed>> */
     public function rules(): array
     {
-        $studentCode = (string) $this->route('studentCode');
-
         return [
-            'student_code' => ['required', 'string', 'max:255', Rule::unique('students', 'student_code')->ignore($studentCode, 'student_code')],
             'full_name' => ['required', 'string', 'max:255'],
             'admission_branch_id' => ['required', 'integer', 'exists:branches,id'],
             'phone_numbers' => ['required', 'array', 'min:1'],

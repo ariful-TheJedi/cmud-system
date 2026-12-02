@@ -226,6 +226,24 @@ certificate page backend
 
 
 
+/inventory
+==============
+- present all information related to inventory all resourses recor, stock management(how many stock removed or added)
+- add or remove option assets/resourse option so user can add or remove any stock(api fetures which should use other features i hope u udnerstand)
+- 
+
+## New update chnages
+1. user should entry entrollment id manually without generating it automatically by the system(duplicate must be check)
+
+2. no need for student id , we use student phone number as unique identity for student
+
+3. on the search bar we can find student by phone number, name, bmdc, by curse batch
+
+
+
+
+
+
 
 aafter finish those  poages then we should look forward  for 
 development of setting portion.

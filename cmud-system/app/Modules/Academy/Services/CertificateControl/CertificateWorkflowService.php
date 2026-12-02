@@ -5,7 +5,6 @@ namespace App\Modules\Academy\Services\CertificateControl;
 use App\Models\Academy\Certificate;
 use App\Models\Academy\CertificateDelivery;
 use App\Models\Academy\CertificateReissueRequest;
-use App\Models\Academy\CertificateTemplate;
 use App\Models\Security\AuditLog;
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
@@ -32,7 +31,7 @@ class CertificateWorkflowService
                 // Lock the actual attempt as well, including writers using the older result endpoint.
                 $latestExam = $stage->examRecords()->orderByDesc('attempt_number')->orderByDesc('id')->lockForUpdate()->first();
                 $stage->setRelation('latestExam', $latestExam);
-                $this->assertAllowed($stage->courseStage->certificate_enabled && $stage->courseStage->is_active, 'certificate', 'This semester is not configured to award a certificate.');
+                $this->assertAllowed($stage->courseStage->is_active, 'certificate', 'This semester is inactive and cannot receive a certificate.');
                 $this->assertAllowed($stage->latestExam?->getRawOriginal('result_status') === 'passed', 'certificate', 'The latest exam attempt must be passed before issuing a certificate.');
                 $examDate = $stage->latestExam->getRawOriginal('result_published_on') ?? $stage->latestExam->getRawOriginal('exam_date');
                 $this->assertAllowed($examDate === null || $data['issued_on'] >= Carbon::parse($examDate)->toDateString(), 'issued_on', 'Certificate issuance cannot precede the passing exam result.');
@@ -40,17 +39,14 @@ class CertificateWorkflowService
                 $this->assertAllowed(! $existing->contains(fn (Certificate $certificate) => in_array($certificate->getRawOriginal('status'), ['issued', 'delivered'], true)), 'certificate', 'The original certificate has already been issued. Use the reissue workflow.');
                 $certificate = $existing->first();
                 $enrollment->loadMissing(['course', 'student']);
-                $template = CertificateTemplate::query()->where('course_id', $enrollment->course_id)
-                    ->where('institute_id', $enrollment->course->institute_id)->where('is_active', true)
-                    ->when(filled($data['certificate_template_id'] ?? null), fn ($query) => $query->whereKey($data['certificate_template_id']))
-                    ->orderByDesc('version_number')->orderByDesc('id')->first();
-                $this->assertAllowed($template !== null, 'certificate_template_id', 'Select an active certificate template for this course.');
                 $taken = Certificate::query()->where('certificate_number', $data['certificate_number'])
                     ->when($certificate !== null, fn ($query) => $query->whereKeyNot($certificate->id))->exists();
                 $this->assertAllowed(! $taken, 'certificate_number', 'This certificate number has already been used.');
                 $old = $certificate?->only(['status', 'certificate_number', 'issued_on']);
                 $fields = [
-                    'certificate_template_id' => $template->id, 'certificate_number' => $data['certificate_number'],
+                    // Templates are a future feature; existing placeholder links remain intact when present.
+                    'certificate_template_id' => $certificate?->certificate_template_id,
+                    'certificate_number' => $data['certificate_number'],
                     'recipient_name' => $enrollment->student->full_name, 'course_title' => $enrollment->course->name,
                     'issued_on' => $data['issued_on'], 'status' => 'issued', 'notes' => $data['notes'] ?? $certificate?->notes,
                 ];
@@ -154,7 +150,11 @@ class CertificateWorkflowService
             $request = $this->lockApplication($id, $user);
             $this->assertAllowed($request->getRawOriginal('status') === 'approved', 'status', 'Approve this application before recording certificate reissuance.');
             $reissuedAt = Carbon::parse($data['reissued_at'])->utc();
-            $this->assertAllowed($request->decision_at !== null && $reissuedAt->gte($request->decision_at), 'reissued_at', 'Reissuance cannot precede approval.');
+            $this->assertAllowed(
+                $request->decision_at !== null && $reissuedAt->gte($request->decision_at),
+                'reissued_at',
+                'Choose a reissue date and time at or after approval. Check the approval timestamp in the certificate Review history, then update this field.',
+            );
             // The same certificate identity is retained; no duplicate certificate is inserted.
             $request->update(['status' => 'issued', 'reissued_at' => $reissuedAt, 'reissued_by' => $user->id]);
             $this->audit($user, $request, 'certificate.reissued', ['status' => 'approved'], $request->only(['status', 'reissued_at', 'reissued_by']));

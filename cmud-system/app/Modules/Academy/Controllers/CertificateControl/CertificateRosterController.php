@@ -14,7 +14,7 @@ class CertificateRosterController extends Controller
     {
         $roster = $records->roster($request->validated(), $request->user());
 
-        return response()->json(['data' => $roster->items(), 'meta' => [
+        return response()->json(['data' => $roster->items(), 'summary' => $records->summary($request->user()), 'meta' => [
             'current_page' => $roster->currentPage(), 'last_page' => $roster->lastPage(),
             'per_page' => $roster->perPage(), 'total' => $roster->total(),
         ]]);

@@ -10,6 +10,8 @@ use Illuminate\Validation\ValidationException;
 
 class StudentProfileService
 {
+    public function __construct(private readonly StudentIdentifierService $studentIdentifiers) {}
+
     /** @return array{student: Student, branches: Collection<int, Branch>} */
     public function editData(string $studentCode): array
     {
@@ -50,6 +52,7 @@ class StudentProfileService
             $student->setAttribute('phone_numbers', $phones);
             $student->phone = $phones[0];
             $student->alternative_phone = $phones[1] ?? null;
+            $student->student_code = $this->studentIdentifiers->fromPhone($phones[0], (int) $student->id);
             $student->save();
 
             return Student::query()

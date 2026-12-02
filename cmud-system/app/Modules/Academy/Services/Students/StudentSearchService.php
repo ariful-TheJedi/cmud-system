@@ -22,7 +22,7 @@ class StudentSearchService
     {
         return Student::query()
             ->where('institute_id', $this->instituteProfile->id() ?? 0)
-            ->where('student_code', $studentCode)
+            ->where(fn (Builder $query) => $this->applyIdentifierLookup($query, $studentCode))
             ->firstOrFail();
     }
 
@@ -30,7 +30,7 @@ class StudentSearchService
     {
         return Student::query()
             ->where('institute_id', $this->instituteProfile->id() ?? 0)
-            ->where('student_code', $studentCode)
+            ->where(fn (Builder $query) => $this->applyIdentifierLookup($query, $studentCode))
             ->with([
                 'admissionBranch:id,name',
                 'medicalCollege:id,name',
@@ -229,10 +229,32 @@ class StudentSearchService
     private function applyPhoneFilter(Builder $query, string $value): void
     {
         $pattern = '%'.mb_strtolower($value).'%';
-        $query->where(function (Builder $phoneQuery) use ($pattern): void {
-            $phoneQuery->whereRaw('LOWER(phone) LIKE ?', [$pattern])
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+        $query->where(function (Builder $phoneQuery) use ($pattern, $digits): void {
+            // A phone search also matches the generated STU-<phone digits> identifier.
+            if ($digits !== '') {
+                $phoneQuery->where('student_code', 'like', '%STU-'.$digits.'%');
+            }
+
+            $phoneQuery->orWhereRaw('LOWER(phone) LIKE ?', [$pattern])
                 ->orWhereRaw('LOWER(COALESCE(alternative_phone, ?)) LIKE ?', ['', $pattern])
                 ->orWhereRaw('LOWER(CAST(phone_numbers AS TEXT)) LIKE ?', [$pattern]);
+        });
+    }
+
+    /** Match a student by the internal code or by the phone used to build it. */
+    private function applyIdentifierLookup(Builder $query, string $identifier): void
+    {
+        $digits = preg_replace('/\D+/', '', $identifier) ?? '';
+        $phoneDerivedCode = $digits === '' ? null : 'STU-'.$digits;
+
+        $query->where(function (Builder $identityQuery) use ($identifier, $phoneDerivedCode): void {
+            $identityQuery->where('student_code', $identifier)
+                ->orWhere('phone', $identifier);
+
+            if ($phoneDerivedCode !== null) {
+                $identityQuery->orWhere('student_code', $phoneDerivedCode);
+            }
         });
     }
 }

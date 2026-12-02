@@ -16,7 +16,6 @@ type Props = {
 };
 
 type AdmissionForm = {
-    student_code: string;
     admission_branch_id: string;
     admission_date: string;
     full_name: string;
@@ -43,7 +42,7 @@ const breadcrumbs: BreadcrumbItem[] = [
 
 function initialForm(): AdmissionForm {
     return {
-        student_code: '', admission_branch_id: '', admission_date: '',
+        admission_branch_id: '', admission_date: '',
         full_name: '', father_name: '', mother_name: '', date_of_birth: '', gender: '',
         phone_numbers: [''], email: '', present_address: '', permanent_address: '',
         medical_college_id: '', qualification: '', graduation_year: '', bmdc_number: '', notes: '',
@@ -60,14 +59,14 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [submitting, setSubmitting] = useState(false);
     const [requestError, setRequestError] = useState('');
-    const [createdStudentCode, setCreatedStudentCode] = useState('');
+    const [createdStudentPhone, setCreatedStudentPhone] = useState('');
     const [successMessage, setSuccessMessage] = useState('');
 
     function update<K extends keyof AdmissionForm>(field: K, value: AdmissionForm[K]) {
         setForm((current) => ({ ...current, [field]: value }));
         setErrors((current) => ({ ...current, [field]: '' }));
         setRequestError('');
-        setCreatedStudentCode('');
+        setCreatedStudentPhone('');
         setSuccessMessage('');
     }
 
@@ -78,7 +77,7 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
         }));
         setErrors((current) => ({ ...current, phone_numbers: '', [`phone_numbers.${index}`]: '' }));
         setRequestError('');
-        setCreatedStudentCode('');
+        setCreatedStudentPhone('');
         setSuccessMessage('');
     }
 
@@ -86,13 +85,12 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
         event.preventDefault();
         setErrors({});
         setRequestError('');
-        setCreatedStudentCode('');
+        setCreatedStudentPhone('');
         setSuccessMessage('');
 
         setSubmitting(true);
 
         const payload = {
-            student_code: form.student_code.trim(),
             admission_branch_id: Number(form.admission_branch_id),
             admission_date: form.admission_date || null,
             full_name: form.full_name.trim(),
@@ -126,7 +124,7 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
             const result = await response.json().catch(() => null) as {
                 status?: 'success' | 'failure';
                 data?: {
-                    student?: { student_code?: string; full_name?: string };
+                    student?: { full_name?: string };
                 };
                 message?: string;
                 errors?: Record<string, string[]>;
@@ -144,13 +142,12 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                 return;
             }
 
-            const studentCode = result?.data?.student?.student_code;
-            if (!studentCode) {
-                setRequestError('The server created a response without a student code. Please check the student list before retrying.');
+            if (!result?.data?.student) {
+                setRequestError('The server response did not include the created student. Please check the student list before retrying.');
                 return;
             }
 
-            setCreatedStudentCode(studentCode);
+            setCreatedStudentPhone(form.phone_numbers[0]?.trim() ?? '');
             setSuccessMessage(result.message ?? 'Student admitted successfully.');
             setForm(initialForm());
         } catch {
@@ -179,7 +176,6 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
                             <SectionHeading title="Student information" description="Enter the student's contact and personal information." />
                             <div className="mt-6 grid gap-5 sm:grid-cols-2">
-                                <InputField label="Student ID (student code)" name="student_code" value={form.student_code} required error={errors.student_code} onChange={(value) => update('student_code', value)} />
                                 <InputField label="Full name" name="full_name" value={form.full_name} required error={errors.full_name} onChange={(value) => update('full_name', value)} />
                                 <div className="sm:col-span-2">
                                     <p className="mb-1.5 text-xs font-semibold text-slate-600">Phone number<span className="ml-1 text-rose-500">*</span></p>
@@ -223,7 +219,7 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                             </button>
                         </div>
                     </form>
-                    {createdStudentCode && <StatusMessage variant="success" title={successMessage || 'Student admitted successfully.'}><div className="flex flex-wrap items-center justify-between gap-3"><span>Student ID: <strong className="font-mono">{createdStudentCode}</strong></span><Link href="/academy/students" className="font-semibold underline">View student list</Link></div></StatusMessage>}
+                    {createdStudentPhone && <StatusMessage variant="success" title={successMessage || 'Student admitted successfully.'}><div className="flex flex-wrap items-center justify-between gap-3"><span>Student phone number: <strong className="font-mono">{createdStudentPhone}</strong></span><Link href="/academy/students" className="font-semibold underline">View student list</Link></div></StatusMessage>}
                     {requestError && <StatusMessage variant="error">{requestError}</StatusMessage>}
                 </div>
             </main>

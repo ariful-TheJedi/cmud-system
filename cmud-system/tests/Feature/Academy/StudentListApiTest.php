@@ -35,7 +35,7 @@ class StudentListApiTest extends TestCase
         Student::query()->create([
             'institute_id' => $institute->id,
             'admission_branch_id' => $branch->id,
-            'student_code' => 'STU-LIST-0001',
+            'student_code' => 'STU-01712345678',
             'admission_date' => '2026-11-01',
             'full_name' => 'Registry Test Student',
             'phone' => '01712345678',
@@ -46,10 +46,14 @@ class StudentListApiTest extends TestCase
         $response = $this->getJson('/api/v1/students?page=1&per_page=15&include_filters=1&sort_by=created_at&sort_direction=desc');
         $response
             ->assertOk()
-            ->assertJsonPath('data.0.student_code', 'STU-LIST-0001')
+            ->assertJsonPath('data.0.student_code', 'STU-01712345678')
             ->assertJsonPath('data.0.full_name', 'Registry Test Student')
             ->assertJsonPath('meta.total', 1)
             ->assertJsonPath('filters.branches.0.id', $branch->id)
             ->assertJsonPath('filters.branches.0.name', 'List Test Branch');
+
+        $this->getJson('/api/v1/students?search=01712345678')
+            ->assertOk()
+            ->assertJsonPath('data.0.student_code', 'STU-01712345678');
     }
 }

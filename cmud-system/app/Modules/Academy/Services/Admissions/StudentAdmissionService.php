@@ -4,6 +4,7 @@ namespace App\Modules\Academy\Services\Admissions;
 
 use App\Models\Academy\Student;
 use App\Models\Institute\Branch;
+use App\Modules\Academy\Services\Students\StudentIdentifierService;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -11,9 +12,10 @@ use Illuminate\Validation\ValidationException;
 
 class StudentAdmissionService
 {
-    public function __construct(private readonly InstituteProfile $instituteProfile)
-    {
-    }
+    public function __construct(
+        private readonly InstituteProfile $instituteProfile,
+        private readonly StudentIdentifierService $studentIdentifiers,
+    ) {}
 
     /** Create only the student identity; course enrollment is a separate workflow. */
     public function admit(array $data): Student
@@ -44,7 +46,7 @@ class StudentAdmissionService
             $student = Student::query()->create([
                 ...$studentFields,
                 'institute_id' => $instituteId,
-                'student_code' => $data['student_code'],
+                'student_code' => $this->studentIdentifiers->fromPhone($phoneNumbers[0]),
                 'admission_date' => $admissionDate,
                 'phone' => $phoneNumbers[0],
                 'alternative_phone' => $phoneNumbers[1] ?? null,
@@ -55,4 +57,5 @@ class StudentAdmissionService
             return $student;
         });
     }
+
 }

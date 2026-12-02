@@ -111,8 +111,24 @@ class CertificateControlApiTest extends StudentOverviewTestCase
         $this->createExam($failed, 'Second Final', 2, 'appeared', 'failed');
         $this->getJson(self::ROOT.'/passed-students?per_page=1&search='.urlencode($this->student->student_code))
             ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.stage_record_id', $this->record->id);
+        $this->getJson(self::ROOT.'/passed-students?search='.$this->student->id)
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.student.id', $this->student->id);
         $this->getJson(self::ROOT.'/passed-students?search=no-match')->assertOk()->assertJsonPath('meta.total', 0);
         $this->getJson(self::ROOT.'/passed-students?per_page=101')->assertUnprocessable()->assertJsonValidationErrors('per_page');
+    }
+
+    public function test_passed_student_is_visible_and_issuable_without_optional_certificate_stage_flag(): void
+    {
+        $this->record->courseStage->update(['certificate_enabled' => false]);
+
+        $this->getJson(self::ROOT.'/passed-students?search='.urlencode($this->student->student_code))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.student.student_code', $this->student->student_code);
+
+        $this->postJson($this->issueUrl(), $this->issuePayload())
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'issued');
     }
 
     public function test_review_context_includes_confirmed_payments_other_bills_exam_and_course_dates(): void
@@ -133,6 +149,21 @@ class CertificateControlApiTest extends StudentOverviewTestCase
             ->assertJsonPath('data.enrollment.completed_on', null);
     }
 
+    public function test_passed_roster_includes_enrollment_review_context_and_certificate_delivery_history(): void
+    {
+        $certificate = $this->deliveredCertificate();
+        $this->createTuitionPayment($this->enrollment, 'ROSTER-CONTEXT', '1000.00');
+        $this->getJson(self::ROOT.'/passed-students?search='.urlencode($this->student->student_code))
+            ->assertOk()
+            ->assertJsonPath('data.0.enrollment.financial_summary.total_course_fee', '10000.00')
+            ->assertJsonPath('data.0.enrollment.financial_summary.total_paid', '1000.00')
+            ->assertJsonPath('data.0.enrollment.starts_on', '2025-02-01')
+            ->assertJsonPath('data.0.latest_exam.result_status', 'passed')
+            ->assertJsonPath('data.0.certificates.0.id', $certificate->id)
+            ->assertJsonPath('data.0.certificates.0.deliveries.0.type', 'original')
+            ->assertJsonPath('data.0.certificates.0.deliveries.0.delivered_at', '2026-12-01T10:00:00+00:00');
+    }
+
     public function test_issue_requires_a_passed_latest_exam_and_prevents_duplicate_originals(): void
     {
         $this->record->examRecords()->firstOrFail()->update(['result_status' => 'failed']);
@@ -148,19 +179,25 @@ class CertificateControlApiTest extends StudentOverviewTestCase
             ->assertUnprocessable()->assertJsonValidationErrors('certificate');
     }
 
-    public function test_issue_reuses_an_existing_placeholder_and_rejects_an_unrelated_template(): void
+    public function test_issue_reuses_an_existing_placeholder_without_requiring_template_selection(): void
     {
         $template = $this->enrollment->course->certificateTemplates()->firstOrFail();
         $placeholder = $this->record->certificates()->create([
             'certificate_template_id' => $template->id, 'recipient_name' => $this->student->full_name,
             'course_title' => $this->enrollment->course->name, 'status' => 'not_eligible',
         ]);
-        $other = $this->createCourse('OTHER-CONTROL');
-        $foreignTemplate = $this->createCertificateTemplate($other, 'FOREIGN');
-        $this->postJson($this->issueUrl(), [...$this->issuePayload(), 'certificate_template_id' => $foreignTemplate->id])
-            ->assertUnprocessable()->assertJsonValidationErrors('certificate_template_id');
         $this->assertSame($placeholder->id, $this->issuedCertificate()->id);
         $this->assertDatabaseCount('certificates', 1);
+    }
+
+    public function test_certificate_can_be_issued_without_an_active_template(): void
+    {
+        $this->enrollment->course->certificateTemplates()->update(['is_active' => false]);
+
+        $certificate = $this->issuedCertificate();
+
+        $this->assertNull($certificate->certificate_template_id);
+        $this->assertSame('issued', $certificate->getRawOriginal('status'));
     }
 
     public function test_duplicate_original_delivery_and_open_applications_are_rejected(): void
@@ -276,7 +313,7 @@ class CertificateControlApiTest extends StudentOverviewTestCase
         $this->assertDatabaseCount('certificate_deliveries', 1);
     }
 
-    public function test_unique_certificate_numbers_and_semester_configuration_are_enforced(): void
+    public function test_unique_certificate_numbers_are_enforced_and_optional_stage_flag_does_not_block_issue(): void
     {
         $this->issuedCertificate();
         $stage = $this->record->courseStage->replicate();
@@ -286,9 +323,9 @@ class CertificateControlApiTest extends StudentOverviewTestCase
         $this->postJson($this->issueUrl($record->id), $this->issuePayload())->assertUnprocessable()->assertJsonValidationErrors('certificate_number');
         $stage->update(['certificate_enabled' => false]);
         $this->postJson($this->issueUrl($record->id), [...$this->issuePayload(), 'certificate_number' => 'UNIQUE-OTHER'])
-            ->assertUnprocessable()->assertJsonValidationErrors('certificate');
-        $this->assertDatabaseCount('certificates', 1);
-        $this->assertDatabaseCount('audit_logs', 1);
+            ->assertCreated()->assertJsonPath('data.status', 'issued');
+        $this->assertDatabaseCount('certificates', 2);
+        $this->assertDatabaseCount('audit_logs', 2);
     }
 
     public function test_input_validation_and_certificate_issue_chronology_prevent_partial_writes(): void
