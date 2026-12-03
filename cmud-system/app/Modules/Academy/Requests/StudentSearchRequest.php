@@ -18,6 +18,12 @@ class StudentSearchRequest extends FormRequest
     {
         $singleInstituteId = app(SingleInstitutePolicy::class)->currentId();
 
+        // The billing lookup uses student_id as its public query key; accept it
+        // as a phone or generated student ID and normalize for the controller.
+        if ($this->routeIs('students.finance.search') && $this->query->has('student_id') && ! $this->query->has('search')) {
+            $this->merge(['search' => $this->query('student_id')]);
+        }
+
         return [
             'search' => ['sometimes', 'string', 'max:255'],
             'student_code' => ['sometimes', 'string', 'max:255'],

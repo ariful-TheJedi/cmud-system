@@ -32,7 +32,8 @@ class StudentPaymentService
         if ($search !== '') {
             $query->where(function (QueryBuilder $builder) use ($search): void {
                 $builder->where('student_code', 'like', '%'.$search.'%')
-                    ->orWhere('full_name', 'like', '%'.$search.'%');
+                    ->orWhere('full_name', 'like', '%'.$search.'%')
+                    ->orWhere('phone', 'like', '%'.$search.'%');
             });
         }
 
@@ -48,8 +49,16 @@ class StudentPaymentService
     /** Resolve a visible student, enrollment choices, methods, and effective bill prices. */
     public function billingOptions(string $studentCode, User $user): array
     {
+        $digits = preg_replace('/\D+/', '', $studentCode) ?? '';
+        $generatedId = $digits === '' ? null : 'stu'.$digits;
         $student = Student::query()
-            ->where('student_code', $studentCode)
+            ->where(function (Builder $query) use ($studentCode, $generatedId): void {
+                $query->where('student_code', $studentCode)
+                    ->orWhere('phone', $studentCode);
+                if ($generatedId !== null) {
+                    $query->orWhereRaw('LOWER(student_code) = ?', [$generatedId]);
+                }
+            })
             ->when(! $user->is_super_admin, fn (Builder $query) => $query->whereHas('enrollments', fn (Builder $scope) => $scope->where('branch_id', $user->branch_id)))
             ->first();
 
@@ -241,7 +250,7 @@ class StudentPaymentService
             ->leftJoin('batches as ba', 'ba.id', '=', 'e.batch_id')
             ->leftJoin('payment_methods as pm', 'pm.id', '=', 'p.payment_method_id')
             ->leftJoin('users as u', 'u.id', '=', 'p.recorded_by')
-            ->selectRaw("p.id, 'tuition' as source, p.payment_number, p.amount, p.paid_at, p.status, p.transaction_reference, p.payer_phone, p.notes, pm.name as payment_method, s.id as student_pk, s.student_code, s.full_name, b.id as branch_id, b.name as branch_name, b.phone as branch_phone, b.email as branch_email, b.address as branch_address, e.id as enrollment_id, e.enrollment_code, c.name as course_name, ba.name as batch_name, 'Tuition' as category, 'Course tuition' as description, NULL as expense_id, u.name as recorded_by_name");
+            ->selectRaw("p.id, 'tuition' as source, p.payment_number, p.amount, p.paid_at, p.status, p.transaction_reference, p.payer_phone, p.notes, pm.name as payment_method, s.id as student_pk, s.student_code, s.full_name, s.phone, b.id as branch_id, b.name as branch_name, b.phone as branch_phone, b.email as branch_email, b.address as branch_address, e.id as enrollment_id, e.enrollment_code, c.name as course_name, ba.name as batch_name, 'Tuition' as category, 'Course tuition' as description, NULL as expense_id, u.name as recorded_by_name");
         $this->applyPaymentBranchScope($tuition, $user, 'e.branch_id');
 
         $expenses = DB::table('student_other_payments as p')
@@ -254,7 +263,7 @@ class StudentPaymentService
             ->leftJoin('student_expense_types as expense_type', 'expense_type.id', '=', 'se.student_expense_type_id')
             ->leftJoin('payment_methods as pm', 'pm.id', '=', 'p.payment_method_id')
             ->leftJoin('users as u', 'u.id', '=', 'p.recorded_by')
-            ->selectRaw("p.id, 'expense' as source, p.payment_number, p.amount, p.paid_at, p.status, p.transaction_reference, p.payer_phone, p.notes, pm.name as payment_method, s.id as student_pk, s.student_code, s.full_name, b.id as branch_id, b.name as branch_name, b.phone as branch_phone, b.email as branch_email, b.address as branch_address, e.id as enrollment_id, e.enrollment_code, c.name as course_name, ba.name as batch_name, COALESCE(expense_type.name, 'Other expense') as category, se.description, se.id as expense_id, u.name as recorded_by_name")
+            ->selectRaw("p.id, 'expense' as source, p.payment_number, p.amount, p.paid_at, p.status, p.transaction_reference, p.payer_phone, p.notes, pm.name as payment_method, s.id as student_pk, s.student_code, s.full_name, s.phone, b.id as branch_id, b.name as branch_name, b.phone as branch_phone, b.email as branch_email, b.address as branch_address, e.id as enrollment_id, e.enrollment_code, c.name as course_name, ba.name as batch_name, COALESCE(expense_type.name, 'Other expense') as category, se.description, se.id as expense_id, u.name as recorded_by_name")
             ->whereNull('se.cancelled_at');
         $this->applyPaymentBranchScope($expenses, $user, 'se.branch_id');
 

@@ -20,3 +20,5 @@ Route::prefix('stuff')->name('stuff.')->controller(StuffController::class)->grou
     Route::get('{stuff}', 'show')->name('show');
     Route::put('{stuff}', 'update')->name('update');
 });
+
+require __DIR__.'/../Inventory/Routes/api.php';

@@ -684,7 +684,7 @@ export default function ExamControl() {
                             Find students
                         </h2>
                         <p className="mt-1 text-sm text-slate-500">
-                            Filter by course and batch, or search by student
+                            Filter by course and batch, or search by student name or phone number
                             name or ID. Use any filter independently or combine
                             them.
                         </p>
@@ -760,13 +760,13 @@ export default function ExamControl() {
                                 </div>
                             </label>
                             <label className="min-w-0 flex-1 text-xs font-medium text-slate-600 sm:max-w-xl">
-                                Student name or ID
+                                Student name or phone
                                 <input
                                     value={searchInput}
                                     onChange={(event) =>
                                         setSearchInput(event.target.value)
                                     }
-                                    placeholder="Search name or student ID"
+                                    placeholder="Search name or phone number"
                                     className={field}
                                 />
                             </label>

@@ -36,9 +36,11 @@ class CertificateRecordService
                 $search = trim((string) $filters['search']);
                 $term = '%'.mb_strtolower($search).'%';
                 $stage->where(function (Builder $candidate) use ($term, $search): void {
-                    $candidate->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where(function (Builder $query) use ($term): void {
-                        $query->whereRaw('LOWER(enrollment_code) LIKE ?', [$term])->orWhereHas('student', fn (Builder $student) => $student->where(function (Builder $student) use ($term): void {
-                            $student->whereRaw('LOWER(student_code) LIKE ?', [$term])->orWhereRaw('LOWER(full_name) LIKE ?', [$term]);
+                    $candidate->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where(function (Builder $query) use ($term, $search): void {
+                        $query->whereRaw('LOWER(enrollment_code) LIKE ?', [$term])->orWhereHas('student', fn (Builder $student) => $student->where(function (Builder $student) use ($term, $search): void {
+                            $student->whereRaw('LOWER(student_code) LIKE ?', [$term])
+                                ->orWhereRaw('LOWER(full_name) LIKE ?', [$term])
+                                ->orWhereRaw('phone LIKE ?', ['%'.$search.'%']);
                         }));
                     }));
                     if (ctype_digit($search)) {

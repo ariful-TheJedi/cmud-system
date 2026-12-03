@@ -1,6 +1,7 @@
 import AppLayout from '@/layouts/app-layout';
 import AdmissionEnrollmentHeader from '@/components/academy/admission-enrollment-header';
 import FormSelect from '@/components/academy/form-select';
+import SearchableFormSelect from '@/components/academy/searchable-form-select';
 import StatusMessage from '@/components/academy/status-message';
 import type { BreadcrumbItem } from '@/types';
 import { Head, Link } from '@inertiajs/react';
@@ -15,6 +16,8 @@ type Props = {
     medicalColleges: MedicalCollegeOption[];
 };
 
+type StudentIdentity = { student_code?: string; full_name?: string };
+
 type AdmissionForm = {
     admission_branch_id: string;
     admission_date: string;
@@ -28,6 +31,7 @@ type AdmissionForm = {
     present_address: string;
     permanent_address: string;
     medical_college_id: string;
+    medical_college_name: string;
     qualification: string;
     graduation_year: string;
     bmdc_number: string;
@@ -42,10 +46,10 @@ const breadcrumbs: BreadcrumbItem[] = [
 
 function initialForm(): AdmissionForm {
     return {
-        admission_branch_id: '', admission_date: '',
+        admission_branch_id: '', admission_date: localToday(),
         full_name: '', father_name: '', mother_name: '', date_of_birth: '', gender: '',
         phone_numbers: [''], email: '', present_address: '', permanent_address: '',
-        medical_college_id: '', qualification: '', graduation_year: '', bmdc_number: '', notes: '',
+        medical_college_id: '', medical_college_name: '', qualification: '', graduation_year: '', bmdc_number: '', notes: '',
     };
 }
 
@@ -60,24 +64,30 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
     const [submitting, setSubmitting] = useState(false);
     const [requestError, setRequestError] = useState('');
     const [createdStudentPhone, setCreatedStudentPhone] = useState('');
+    const [createdStudentCode, setCreatedStudentCode] = useState('');
     const [successMessage, setSuccessMessage] = useState('');
+    const [addingMedicalCollege, setAddingMedicalCollege] = useState(false);
 
     function update<K extends keyof AdmissionForm>(field: K, value: AdmissionForm[K]) {
         setForm((current) => ({ ...current, [field]: value }));
         setErrors((current) => ({ ...current, [field]: '' }));
         setRequestError('');
         setCreatedStudentPhone('');
+        setCreatedStudentCode('');
         setSuccessMessage('');
     }
 
     function updatePhoneNumber(index: number, value: string) {
+        // Keep phone inputs numeric while still relying on server validation as the authority.
+        const digitsOnly = value.replace(/\D/g, '').slice(0, 11);
         setForm((current) => ({
             ...current,
-            phone_numbers: current.phone_numbers.map((phone, phoneIndex) => phoneIndex === index ? value : phone),
+            phone_numbers: current.phone_numbers.map((phone, phoneIndex) => phoneIndex === index ? digitsOnly : phone),
         }));
         setErrors((current) => ({ ...current, phone_numbers: '', [`phone_numbers.${index}`]: '' }));
         setRequestError('');
         setCreatedStudentPhone('');
+        setCreatedStudentCode('');
         setSuccessMessage('');
     }
 
@@ -86,6 +96,7 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
         setErrors({});
         setRequestError('');
         setCreatedStudentPhone('');
+        setCreatedStudentCode('');
         setSuccessMessage('');
 
         setSubmitting(true);
@@ -95,7 +106,8 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
             admission_date: form.admission_date || null,
             full_name: form.full_name.trim(),
             phone_numbers: form.phone_numbers.map((phone) => phone.trim()).filter(Boolean),
-            medical_college_id: form.medical_college_id ? Number(form.medical_college_id) : null,
+            medical_college_id: !addingMedicalCollege && form.medical_college_id ? Number(form.medical_college_id) : null,
+            medical_college_name: addingMedicalCollege ? form.medical_college_name.trim() || null : null,
             graduation_year: form.graduation_year ? Number(form.graduation_year) : null,
             date_of_birth: form.date_of_birth || null,
             father_name: form.father_name || null,
@@ -124,7 +136,7 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
             const result = await response.json().catch(() => null) as {
                 status?: 'success' | 'failure';
                 data?: {
-                    student?: { full_name?: string };
+                    student?: StudentIdentity;
                 };
                 message?: string;
                 errors?: Record<string, string[]>;
@@ -148,8 +160,10 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
             }
 
             setCreatedStudentPhone(form.phone_numbers[0]?.trim() ?? '');
+            setCreatedStudentCode(result.data.student.student_code ?? '');
             setSuccessMessage(result.message ?? 'Student admitted successfully.');
             setForm(initialForm());
+            setAddingMedicalCollege(false);
         } catch {
             setRequestError('Could not reach the admission service. Check your connection and try again.');
         } finally {
@@ -181,13 +195,14 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                                     <p className="mb-1.5 text-xs font-semibold text-slate-600">Phone number<span className="ml-1 text-rose-500">*</span></p>
                                     <div className="space-y-3">
                                         {form.phone_numbers.map((phone, index) => <div key={index} className="flex items-start gap-2">
-                                            <div className="flex-1"><input id={`phone-number-${index}`} type="tel" value={phone} required={index === 0} onChange={(event) => updatePhoneNumber(index, event.target.value)} aria-label={`Phone number ${index + 1}`} aria-invalid={Boolean(errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers))} placeholder="01XXXXXXXXX" className={`h-11 w-full rounded-xl border bg-white px-3 text-sm outline-none transition focus:border-[#008295] focus:ring-3 focus:ring-[#008295]/10 ${errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers) ? 'border-rose-300' : 'border-slate-200'}`} />
+                                            <div className="flex-1"><input id={`phone-number-${index}`} type="tel" inputMode="numeric" pattern="01[3-9][0-9]{8}" maxLength={11} value={phone} required={index === 0} onChange={(event) => updatePhoneNumber(index, event.target.value)} aria-label={`Phone number ${index + 1}`} aria-invalid={Boolean(errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers))} placeholder="01XXXXXXXXX (no +88)" className={`h-11 w-full rounded-xl border bg-white px-3 text-sm outline-none transition focus:border-[#008295] focus:ring-3 focus:ring-[#008295]/10 ${errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers) ? 'border-rose-300' : 'border-slate-200'}`} />
                                                 {(errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers)) && <p className="mt-1 text-xs text-rose-600">{errors[`phone_numbers.${index}`] || errors.phone_numbers}</p>}
                                             </div>
                                             <button type="button" onClick={() => setForm((current) => ({ ...current, phone_numbers: current.phone_numbers.filter((_, phoneIndex) => phoneIndex !== index) }))} disabled={form.phone_numbers.length === 1} aria-label={`Remove phone number ${index + 1}`} className="grid h-11 w-10 place-items-center rounded-xl border border-slate-200 text-slate-400 hover:bg-slate-50 disabled:opacity-40"><Trash2 size={15} /></button>
                                         </div>)}
                                     </div>
-                                    <button type="button" onClick={() => setForm((current) => ({ ...current, phone_numbers: [...current.phone_numbers, ''] }))} className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#008295] hover:underline"><Plus size={14} /> Add another phone</button>
+                                    <p className="mt-2 text-xs text-slate-500">Enter up to two 11-digit local mobile numbers beginning with 01. Do not include the +88 country code. Each phone number must be unused by other students. The first number determines the student ID: stu followed by that number.</p>
+                                    {form.phone_numbers.length < 2 && <button type="button" onClick={() => setForm((current) => ({ ...current, phone_numbers: [...current.phone_numbers, ''] }))} className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#008295] hover:underline"><Plus size={14} /> Add another phone</button>}
                                     {errors.phone_numbers && !form.phone_numbers.length && <p className="mt-1 text-xs text-rose-600">{errors.phone_numbers}</p>}
                                 </div>
                                 <InputField label="Father's name" name="father_name" value={form.father_name} error={errors.father_name} onChange={(value) => update('father_name', value)} />
@@ -206,7 +221,44 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                                 <InputField label="Qualification" name="qualification" value={form.qualification} error={errors.qualification} onChange={(value) => update('qualification', value)} />
                                 <InputField label="Graduation year" name="graduation_year" type="number" min="1900" max="2100" value={form.graduation_year} error={errors.graduation_year} onChange={(value) => update('graduation_year', value)} />
                                 <InputField label="BMDC number" name="bmdc_number" value={form.bmdc_number} error={errors.bmdc_number} onChange={(value) => update('bmdc_number', value)} />
-                                <SelectField label="Medical college" name="medical_college_id" value={form.medical_college_id} error={errors.medical_college_id} onChange={(value) => update('medical_college_id', value)} placeholder="Select medical college (optional)" options={medicalColleges.map((college) => ({ value: String(college.id), label: college.name }))} />
+                                <div>
+                                    <FieldLabel label="Medical college" htmlFor={addingMedicalCollege ? 'medical_college_name' : 'medical_college_id'} />
+                                    {addingMedicalCollege ? (
+                                        <div className="space-y-2">
+                                            <input
+                                                id="medical_college_name"
+                                                required
+                                                value={form.medical_college_name}
+                                                maxLength={255}
+                                                onChange={(event) => update('medical_college_name', event.target.value)}
+                                                aria-invalid={Boolean(errors.medical_college_name)}
+                                                placeholder="Enter medical college name"
+                                                className={`h-11 w-full rounded-xl border bg-white px-3 text-sm outline-none transition focus:border-[#008295] focus:ring-3 focus:ring-[#008295]/10 ${errors.medical_college_name ? 'border-rose-300' : 'border-slate-200'}`}
+                                            />
+                                            {errors.medical_college_name && <p className="text-xs text-rose-600">{errors.medical_college_name}</p>}
+                                            <button type="button" onClick={() => { setAddingMedicalCollege(false); update('medical_college_name', ''); }} className="text-xs font-semibold text-[#008295] hover:underline">Choose from listed colleges</button>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            <SearchableFormSelect
+                                                value={form.medical_college_id}
+                                                onChange={(value) => update('medical_college_id', value)}
+                                                options={medicalColleges.map((college) => ({ value: String(college.id), label: college.name }))}
+                                                placeholder="Search or select a college (optional)"
+                                                searchPlaceholder="Search medical colleges..."
+                                                emptyMessage="No listed college matches your search."
+                                                invalid={Boolean(errors.medical_college_id)}
+                                                onAddCustom={(name) => {
+                                                    update('medical_college_id', '');
+                                                    update('medical_college_name', name);
+                                                    setAddingMedicalCollege(true);
+                                                }}
+                                            />
+                                            {errors.medical_college_id && <p className="text-xs text-rose-600">{errors.medical_college_id}</p>}
+                                            <button type="button" onClick={() => { setAddingMedicalCollege(true); update('medical_college_id', ''); }} className="w-full rounded-lg border border-dashed border-[#008295]/40 bg-[#E5F3F4]/50 px-3 py-2.5 text-left text-xs font-semibold text-[#006B78] hover:bg-[#E5F3F4]">College not listed? Click here to add it</button>
+                                        </div>
+                                    )}
+                                </div>
                                 <TextField label="Notes" name="notes" value={form.notes} error={errors.notes} onChange={(value) => update('notes', value)} />
                             </div>
                         </section>
@@ -219,7 +271,7 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                             </button>
                         </div>
                     </form>
-                    {createdStudentPhone && <StatusMessage variant="success" title={successMessage || 'Student admitted successfully.'}><div className="flex flex-wrap items-center justify-between gap-3"><span>Student phone number: <strong className="font-mono">{createdStudentPhone}</strong></span><Link href="/academy/students" className="font-semibold underline">View student list</Link></div></StatusMessage>}
+                    {createdStudentPhone && <StatusMessage variant="success" title={successMessage || 'Student admitted successfully.'}><div className="flex flex-wrap items-center justify-between gap-3"><span>Phone: <strong className="font-mono">{createdStudentPhone}</strong></span><Link href="/academy/students" className="font-semibold underline">View student list</Link></div></StatusMessage>}
                     {requestError && <StatusMessage variant="error">{requestError}</StatusMessage>}
                 </div>
             </main>

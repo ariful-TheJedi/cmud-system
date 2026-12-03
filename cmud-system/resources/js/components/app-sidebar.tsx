@@ -16,6 +16,8 @@ import {
     Building2,
     Users,
     Boxes,
+    SlidersHorizontal,
+    Tags,
 } from 'lucide-react';
 import { NavMain } from '@/components/nav-main';
 import {
@@ -66,9 +68,11 @@ export function AppSidebar() {
                 <NavMain title="Income" icon={Wallet} items={[
                     { title: 'Student payment', href: '/billings/student-bill', icon: CreditCard },
                     { title: 'Institute Other Bill', href: '/billings/institute-other-bill', icon: ReceiptText },
+                    { title: 'Academic Finance Control', href: '/finance/academic-control', icon: SlidersHorizontal },
                 ]} />
                 <NavMain title="Expenditure" icon={Wallet} items={[
                     { title: 'Institute bill', href: '/billings/institute-billing', icon: ReceiptText },
+                    { title: 'Institute Billing Control', href: '/finance/institute-billing-control', icon: Tags },
                 ]} />
                 <NavMain title="Finance" icon={Wallet} items={[
                     { title: 'Student revenue', href: '/finance/student-revenue', icon: CreditCard },
@@ -82,7 +86,6 @@ export function AppSidebar() {
                     { title: 'Institute', href: '/settings/institute', icon: Building2 },
                     { title: 'Academy', href: '/settings/academy', icon: University },
                     { title: 'User Control', href: '/settings/user-control', icon: Users },
-                    { title: 'Finance Control', href: '/settings/finance-control', icon: Wallet },
                 ]} />
             </SidebarContent>
         </Sidebar>

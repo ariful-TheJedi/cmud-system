@@ -19,7 +19,7 @@ class StudentController extends Controller
 
         if ($studentCode === '') {
             throw \Illuminate\Validation\ValidationException::withMessages([
-                'student_code' => 'Enter an exact Student ID to view billing enrollments.',
+                'student_code' => 'Enter the student phone number to view billing enrollments.',
             ]);
         }
 

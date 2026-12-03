@@ -230,7 +230,7 @@ certificate page backend
 ==============
 - present all information related to inventory all resourses recor, stock management(how many stock removed or added)
 - add or remove option assets/resourse option so user can add or remove any stock(api fetures which should use other features i hope u udnerstand)
-- 
+- use can see the movement of the inventory, like a asset movr frpm where one branch to another or other source etc...
 
 ## New update chnages
 1. user should entry entrollment id manually without generating it automatically by the system(duplicate must be check)
@@ -240,22 +240,40 @@ certificate page backend
 3. on the search bar we can find student by phone number, name, bmdc, by curse batch
 
 
+#dashborad
+ - ui shoul follow standarf ui/ux design 
+ - make ui look professional the go with the business(medical training intitude) 
+ - Top of the page (Header): on the ui user can see 1.Total Number of Ongoing Enrollment(bigger and bold of all information) 2. Total Teacher(running) 3. Ttoal stuff 3. total active curses 4. new enrollment(perday)
+ - a grap chart(curvy frequecy) for Admission alalytics, Number of Student(Y axis) vs Time(we can see chart based on weekly, monthy, yearly, max all data), time axis(x asis)unit coult be day(mweek,month), week(for year), for max u decide
+ - also a Frequecy graph chart for Revenue vs Time(follow the same structure as for Admission alalytics)
+ - u can use third party library(rect) for make this complex ui
+ Thats all 
+
+#institude billing controll
+based on the our current databse develop the backend for the institude billing controll(use a separate folder to make 
+it looks cleaner) i hope u understannd
+ - user can add new category of intitude billing
+ - user can add billing item on a paricular categor
+ - user can update a billing item without removing the old item price(every update of item price is recorded)
+ - after making the api then implement it  with ui
+
+## Works Need to be done
+1. update the policy and business logic for enrollment in the backend system
+ (make logic that make id auto, provide on input filed user can update it then submit the enrollment)
 
 
+2. Complete the setting portion
+   - profile
+   - usercontroll
+   - finance
+   - academy
 
 
+3. Bkash Payment integration
 
-aafter finish those  poages then we should look forward  for 
-development of setting portion.
+4. Dashborad
 
-
-then the finance, then the inventory etc...
-
-
-## think abt the user and branch policy, 
- - which user can acess which branch information(student,batch,
- student payment bill etc...)
-
+5. Finicial Audit
 
 
 

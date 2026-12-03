@@ -630,7 +630,7 @@ export default function Certificates() {
                             </div>
                         </label>
                         <label className="min-w-0 text-xs font-medium text-slate-600">
-                            Student name or ID
+                            Student name or phone
                             <div className="relative">
                                 <Search
                                     size={16}
@@ -641,7 +641,7 @@ export default function Certificates() {
                                     onChange={(event) =>
                                         setSearchInput(event.target.value)
                                     }
-                                    placeholder="Name, student code, or enrollment code"
+                                    placeholder="Name or phone number"
                                     className={`${fieldClass} pl-9`}
                                 />
                             </div>

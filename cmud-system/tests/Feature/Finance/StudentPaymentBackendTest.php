@@ -280,6 +280,8 @@ it('searches both receipt sources by name and payment date while applying branch
 
     $this->actingAs($fixture['user'])->getJson('/api/v1/student-payments?search=Receipt%20Test&date='.now()->toDateString())
         ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.total', 2);
+    $this->actingAs($fixture['user'])->getJson('/api/v1/student-payments?search='.$fixture['student']->phone)
+        ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.total', 2);
     expect($tuitionPayment->exists)->toBeTrue();
 });
 

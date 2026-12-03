@@ -334,10 +334,10 @@ export default function StudentBillWorkspace() {
         registerRefreshKey,
     ]);
 
-    /** Fetch branch-scoped billing choices from the exact Student ID. */
-    async function lookupBillingOptions(studentCode: string): Promise<BillingOptions | null> {
-        if (!studentCode.trim()) {
-            setError("Enter a Student ID first.");
+    /** Fetch branch-scoped billing choices using the student's phone number. */
+    async function lookupBillingOptions(studentPhone: string): Promise<BillingOptions | null> {
+        if (!studentPhone.trim()) {
+            setError("Enter a student phone number first.");
             return null;
         }
         setLoadingEnrollment(true);
@@ -345,7 +345,7 @@ export default function StudentBillWorkspace() {
         setError("");
         try {
             const response = await request<Envelope<BillingOptions>>(
-                `/students/search?student_code=${encodeURIComponent(studentCode.trim())}`,
+                `/students/search?student_id=${encodeURIComponent(studentPhone.trim())}`,
                 { signal: controller.signal },
             );
             const options = response.data.data;
@@ -403,7 +403,7 @@ export default function StudentBillWorkspace() {
 
     async function openExpenseDialog() {
         setDialog("expense");
-        setExpenseStudentId(student?.student_code ?? "");
+        setExpenseStudentId(student?.phone ?? "");
         setExpenseEnrollmentId(null);
         setExpenseOptions([]);
         setPaymentOptions({ payment_methods: [] });
@@ -426,7 +426,7 @@ export default function StudentBillWorkspace() {
         setPaymentEnrollmentId(null);
         setPaymentOptions({ payment_methods: [] });
         setPaymentIdempotencyKey(makeIdempotencyKey());
-        setPaymentStudentId(student?.student_code ?? "");
+        setPaymentStudentId(student?.phone ?? "");
         setPaymentForm({
             amount: "",
             paid_on: localDate(),
@@ -449,7 +449,7 @@ export default function StudentBillWorkspace() {
         setError("");
         try {
             const payload = {
-                student_id: paymentStudentId.trim(),
+                student_id: student?.student_code ?? paymentStudentId.trim(),
                 enrollment_id: paymentEnrollmentId,
                 amount: paymentForm.amount,
                 payment_method_id: Number(paymentForm.method_id),
@@ -493,7 +493,7 @@ export default function StudentBillWorkspace() {
         setError("");
         try {
             const data = {
-                student_id: expenseStudentId.trim(),
+                student_id: student?.student_code ?? expenseStudentId.trim(),
                 enrollment_id: expenseEnrollmentId,
                 student_expense_type_id: Number(expenseForm.type_id),
                 amount: expenseForm.payment_amount,
@@ -656,9 +656,9 @@ export default function StudentBillWorkspace() {
                                 </p>
                             </div>
                         </div>
-                        <div className="grid items-end gap-4 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
+                        <div className="grid items-end gap-4 sm:grid-cols-[minmax(240px,420px)_220px_auto]">
                             <label className="block text-xs font-medium text-slate-600">
-                                Student ID or name
+                                Student phone number or name
                                 <span className="relative mt-1.5 block">
                                     <Search
                                         size={16}
@@ -671,7 +671,17 @@ export default function StudentBillWorkspace() {
                                                 event.target.value,
                                             );
                                         }}
-                                        placeholder="Search student by ID or name"
+                                        onKeyDown={(event) => {
+                                            if (event.key === "Enter") {
+                                                event.preventDefault();
+                                                setRegisterPage(1);
+                                                setAppliedRegisterFilters({
+                                                    search: registerFilter.trim(),
+                                                    date: registerDateFilter,
+                                                });
+                                            }
+                                        }}
+                                        placeholder="Search by student phone number or name"
                                         className={`${field} mt-0 pl-9`}
                                     />
                                 </span>
@@ -694,7 +704,7 @@ export default function StudentBillWorkspace() {
                                         date: registerDateFilter,
                                     });
                                 }}
-                                className={primary}
+                                className={`${primary} w-fit justify-self-start px-3`}
                             >
                                 <Search size={16} /> Search
                             </button>
@@ -734,7 +744,6 @@ export default function StudentBillWorkspace() {
                                 <thead className="bg-slate-50 text-xs text-slate-500">
                                     <tr>
                                         {[
-                                            "Receipt",
                                             "Student",
                                             "Payment date",
                                             "Amount",
@@ -754,9 +763,6 @@ export default function StudentBillWorkspace() {
                                 <tbody className="divide-y divide-slate-100">
                                     {visibleRegisterRows.map((record) => (
                                         <tr key={record.payment_key}>
-                                            <td className="px-5 py-4 font-mono text-xs whitespace-nowrap text-[#17375C]">
-                                                {record.payment_number}
-                                            </td>
                                             <td className="px-5 py-4">
                                                 <p className="font-medium whitespace-nowrap text-[#17375C]">
                                                     {record.student.full_name}
@@ -829,7 +835,7 @@ export default function StudentBillWorkspace() {
                                     {!visibleRegisterRows.length && (
                                         <tr>
                                             <td
-                                                colSpan={7}
+                                                colSpan={6}
                                                 className="px-6 py-12 text-center text-slate-500"
                                             >
                                                 {loadingRegister
@@ -878,12 +884,12 @@ export default function StudentBillWorkspace() {
                     {dialog === "payment" && (
                         <form onSubmit={submitPayment} className="space-y-4">
                             <label className="block text-xs font-medium text-slate-600">
-                                Student ID
+                                Student phone number
                                 <input
                                     required
                                     value={paymentStudentId}
                                     onChange={(event) => setPaymentStudentId(event.target.value)}
-                                    placeholder="Enter student ID"
+                                    placeholder="Enter student phone number"
                                     className={field}
                                 />
                                 <button type="button" disabled={loadingEnrollment || !paymentStudentId.trim()} onClick={() => void lookupBillingOptions(paymentStudentId)} className="mt-2 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50">
@@ -1115,7 +1121,7 @@ export default function StudentBillWorkspace() {
                                     required
                                     value={expenseStudentId}
                                     onChange={(event) => setExpenseStudentId(event.target.value)}
-                                    placeholder="Enter student ID"
+                                    placeholder="Enter student phone number"
                                     className={field}
                                 />
                                 <button type="button" disabled={loadingEnrollment || !expenseStudentId.trim()} onClick={() => void lookupBillingOptions(expenseStudentId)} className="mt-2 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50">

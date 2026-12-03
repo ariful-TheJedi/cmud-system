@@ -357,7 +357,7 @@ All 27 scenarios have a schema-supported record shape. Schema support means tabl
 | SD-INS-004 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Stock quantity reconciles to seeded movement rows; application receipt calculation is not implemented. |
 | SD-INS-005 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Stock quantity reconciles to seeded movement rows; issue validation and negative-stock behavior are not implemented. |
 | SD-INS-006 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Price rows are present and FK-valid; date-effective selection and overlap validation are not implemented. |
-| SD-ACA-001 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Student row exists without enrollment; registration workflow is unverified. |
+| SD-ACA-001 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Core student row exists without enrollment; registration workflow is unverified. The optional `UnenrolledPhoneIdentityStudentsSeeder` adds three fictional records with `stu{phone}` IDs; it has not been executed. |
 | SD-ACA-002 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Enrollment/batch/course/branch scope matches in seeded rows; application workflow remains unimplemented. |
 | SD-ACA-003 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Multiple course enrollments are representable; policy is unconfirmed. |
 | SD-ACA-004 | Supported | Implemented | Yes | Verified | Pending | Pending | Pending | Stage records align with course and batch; progression rules are not enforced. |

@@ -13,6 +13,7 @@ type SearchableFormSelectProps = {
     emptyMessage?: string;
     disabled?: boolean;
     invalid?: boolean;
+    onAddCustom?: (query: string) => void;
 };
 
 /** Reusable searchable single-select for Academy forms with long option lists. */
@@ -25,6 +26,7 @@ export default function SearchableFormSelect({
     emptyMessage = 'No matching options.',
     disabled = false,
     invalid = false,
+    onAddCustom,
 }: SearchableFormSelectProps) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
@@ -101,6 +103,15 @@ export default function SearchableFormSelect({
                         <span className="truncate">{option.label}</span>
                     </button>
                 </li>)}
+                {onAddCustom && query.trim() !== '' && <li className="border-t border-slate-100 p-1.5">
+                    <button
+                        type="button"
+                        onClick={() => { onAddCustom(query.trim()); setOpen(false); setQuery(''); }}
+                        className="min-h-10 w-full rounded-lg px-3 text-left text-sm font-semibold text-[#008295] hover:bg-[#E5F3F4] focus:bg-[#E5F3F4] focus:outline-none"
+                    >
+                        Add “{query.trim()}” as a new option
+                    </button>
+                </li>}
             </ul>
         </div>}
     </div>;

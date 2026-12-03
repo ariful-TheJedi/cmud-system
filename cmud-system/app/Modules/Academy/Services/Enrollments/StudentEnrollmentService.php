@@ -184,7 +184,9 @@ class StudentEnrollmentService
             }
 
             $enrollmentData = [
-                'enrollment_code' => 'ENR-'.Str::upper((string) Str::uuid()),
+                // API enrollment creation supplies the staff-entered code; internal
+                // service callers retain a generated fallback for legacy workflows.
+                'enrollment_code' => trim((string) ($data['enrollment_code'] ?? ('ENR-'.Str::upper((string) Str::uuid())))),
                 'student_id' => $lockedStudent->id,
                 'course_id' => $course->id,
                 'branch_id' => $batch->branch_id,

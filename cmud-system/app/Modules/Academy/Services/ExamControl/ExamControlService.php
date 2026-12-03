@@ -301,7 +301,8 @@ class ExamControlService
                 $query->where(function (Builder $searchQuery) use ($term, $partialTerm): void {
                     $searchQuery->whereHas('student', function (Builder $studentQuery) use ($term, $partialTerm): void {
                         $studentQuery->whereRaw('LOWER(student_code) LIKE ?', [$partialTerm])
-                            ->orWhereRaw('LOWER(full_name) LIKE ?', [$partialTerm]);
+                            ->orWhereRaw('LOWER(full_name) LIKE ?', [$partialTerm])
+                            ->orWhereRaw('phone LIKE ?', ['%'.$term.'%']);
 
                         if (ctype_digit($term)) {
                             $studentQuery->orWhereKey((int) $term);

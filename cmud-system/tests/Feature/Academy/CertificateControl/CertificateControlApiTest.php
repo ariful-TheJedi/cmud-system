@@ -113,6 +113,8 @@ class CertificateControlApiTest extends StudentOverviewTestCase
             ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.stage_record_id', $this->record->id);
         $this->getJson(self::ROOT.'/passed-students?search='.$this->student->id)
             ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.student.id', $this->student->id);
+        $this->getJson(self::ROOT.'/passed-students?search='.urlencode($this->student->phone))
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.student.id', $this->student->id);
         $this->getJson(self::ROOT.'/passed-students?search=no-match')->assertOk()->assertJsonPath('meta.total', 0);
         $this->getJson(self::ROOT.'/passed-students?per_page=101')->assertUnprocessable()->assertJsonValidationErrors('per_page');
     }

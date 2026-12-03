@@ -55,6 +55,8 @@ Route::middleware(['auth'])->group(function (): void {
     Route::redirect('/finance', '/finance/student-revenue')->name('finance.index');
     Route::inertia('/finance/student-revenue', 'finance/student-revenue')->name('finance.student-revenue');
     Route::inertia('/finance/institute-expenditure', 'finance/institute-expenditure')->name('finance.institute-expenditure');
+    Route::inertia('/finance/academic-control', 'finance/academic-control')->name('finance.academic-control');
+    Route::inertia('/finance/institute-billing-control', 'finance/institute-billing-control')->name('finance.institute-billing-control');
 
     Route::inertia('/settings/institute', 'settings/institute')
         ->name('settings.institute');

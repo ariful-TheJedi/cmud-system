@@ -32,6 +32,8 @@ class StudentEnrollmentRulesTest extends TestCase
 
     private Student $student;
 
+    private PaymentMethod $cashMethod;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -75,6 +77,12 @@ class StudentEnrollmentRulesTest extends TestCase
 
         $this->createCoursePrice('1000.00');
         $this->course->branches()->attach($this->branch);
+        $this->cashMethod = PaymentMethod::query()->create([
+            'institute_id' => $this->institute->id,
+            'code' => 'ENROLLMENT-RULES-CASH',
+            'name' => 'Cash',
+            'is_active' => true,
+        ]);
         $this->actingAs(User::query()->create([
             'name' => 'Enrollment Test Administrator', 'email' => 'enrollment-admin@example.test',
             'password' => 'password', 'is_active' => true, 'is_super_admin' => true,
@@ -99,9 +107,11 @@ class StudentEnrollmentRulesTest extends TestCase
             ->assertNotFound();
 
         $this->postJson('/api/v1/students/UNKNOWN-STUDENT-ID/enrollments', [
+            'enrollment_code' => 'UNKNOWN-STUDENT-ENR',
             'course_id' => $this->course->id,
             'batch_id' => $this->batch->id,
             'enrollment_date' => '2026-11-20',
+            ...$this->initialCashPayment(),
         ])->assertNotFound();
 
         $this->assertDatabaseCount('enrollments', 0);
@@ -113,19 +123,53 @@ class StudentEnrollmentRulesTest extends TestCase
 
         $response
             ->assertCreated()
-            ->assertJsonPath('data.enrollment.status', 'pending_payment')
+            ->assertJsonPath('data.enrollment.status', 'enrolled')
             ->assertJsonPath('data.enrollment.branch_id', $this->branch->id);
+        $response->assertJsonPath('data.initial_payment.status', 'confirmed');
 
+        $manualEnrollmentCode = $response->json('data.enrollment.enrollment_code');
+        expect($manualEnrollmentCode)->toStartWith('MANUAL-ENR-');
         $this->assertDatabaseHas('enrollments', [
+            'enrollment_code' => $manualEnrollmentCode,
             'student_id' => $this->student->id,
             'course_id' => $this->course->id,
             'batch_id' => $this->batch->id,
-            'status' => 'pending_payment',
+            'status' => 'enrolled',
         ]);
+        $this->assertDatabaseCount('student_tuition_payments', 1);
         $enrollment = Enrollment::query()->where('student_id', $this->student->id)->firstOrFail();
         $this->assertSame('2027-12-01', $enrollment->expected_completion_on->toDateString());
         $this->assertSame('2028-03-01', $enrollment->completion_deadline_on->toDateString());
         $this->assertSame(0, $enrollment->stageRecords()->count());
+
+        $this->postJson('/api/v1/students/'.$this->student->student_code.'/enrollments', [
+            'enrollment_code' => $manualEnrollmentCode,
+            'course_id' => $this->course->id,
+            'batch_id' => $this->batch->id,
+            'enrollment_date' => '2026-11-20',
+            ...$this->initialCashPayment(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('enrollment_code');
+    }
+
+    public function test_failed_initial_payment_rolls_back_the_enrollment(): void
+    {
+        $otherInstituteMethod = PaymentMethod::query()->create([
+            'institute_id' => $this->legacyInstitute()->id,
+            'code' => 'OTHER-INSTITUTE-CASH',
+            'name' => 'Cash',
+            'is_active' => true,
+        ]);
+
+        $this->postJson('/api/v1/students/'.$this->student->student_code.'/enrollments', [
+            'enrollment_code' => 'ROLLBACK-INITIAL-PAYMENT',
+            'course_id' => $this->course->id,
+            'batch_id' => $this->batch->id,
+            'enrollment_date' => '2026-11-20',
+            ...$this->initialCashPayment($otherInstituteMethod->id),
+        ])->assertUnprocessable()->assertJsonValidationErrors('payment_method_id');
+
+        $this->assertDatabaseMissing('enrollments', ['enrollment_code' => 'ROLLBACK-INITIAL-PAYMENT']);
+        $this->assertDatabaseCount('student_tuition_payments', 0);
     }
 
     public function test_it_allows_a_student_to_enroll_in_multiple_courses(): void
@@ -307,7 +351,6 @@ class StudentEnrollmentRulesTest extends TestCase
         $this->course->update(['is_active' => false]);
 
         $this->postJson('/api/v1/student/admission', [
-            'student_code' => 'STU-ENROLLMENT-RULES-NEW',
             'admission_branch_id' => $this->branch->id,
             'full_name' => 'New Enrollment Rules Student',
             'phone_numbers' => ['01712345678'],
@@ -316,7 +359,7 @@ class StudentEnrollmentRulesTest extends TestCase
             ->assertJsonPath('data.student.full_name', 'New Enrollment Rules Student');
 
         $this->assertDatabaseHas('students', [
-            'student_code' => 'STU-ENROLLMENT-RULES-NEW',
+            'student_code' => 'stu01712345678',
         ]);
         $this->assertDatabaseCount('enrollments', 0);
     }
@@ -482,7 +525,7 @@ class StudentEnrollmentRulesTest extends TestCase
         $this->postEnrollment()->assertCreated();
         $this->postEnrollment()->assertUnprocessable()->assertJsonValidationErrors('course_id');
         $this->assertDatabaseCount('enrollments', 1);
-        $this->assertDatabaseCount('enrollment_histories', 1);
+        $this->assertDatabaseCount('enrollment_histories', 2);
     }
 
     public function test_completed_or_cancelled_history_does_not_hide_another_blocking_enrollment(): void
@@ -510,7 +553,7 @@ class StudentEnrollmentRulesTest extends TestCase
         $this->postEnrollment()->assertUnprocessable()->assertJsonValidationErrors('course_id');
         expect($this->student->enrollments()->whereKeyNot($newId)->orderBy('id')->get()->toArray())->toBe($history);
         $this->assertDatabaseCount('enrollments', 3);
-        $this->assertDatabaseCount('enrollment_histories', 1);
+        $this->assertDatabaseCount('enrollment_histories', 2);
     }
 
     public function test_changing_batches_cannot_bypass_any_blocking_status(): void
@@ -549,13 +592,9 @@ class StudentEnrollmentRulesTest extends TestCase
         $this->assertDatabaseCount('enrollments', 1);
     }
 
-    public function test_status_changes_cannot_skip_payment_activation_or_reset_history(): void
+    public function test_status_changes_cannot_reset_the_initial_payment_state(): void
     {
         $id = $this->postEnrollment()->assertCreated()->json('data.enrollment.id');
-        foreach (['ongoing', 'on_hold', 'completed'] as $status) {
-            $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => $status])
-                ->assertUnprocessable()->assertJsonValidationErrors('status');
-        }
         $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'cancelled'])->assertOk();
         $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'pending_payment'])
             ->assertUnprocessable()->assertJsonValidationErrors('status');
@@ -573,7 +612,8 @@ class StudentEnrollmentRulesTest extends TestCase
 
     public function test_suspended_students_cannot_be_activated(): void
     {
-        $id = $this->postEnrollment()->assertCreated()->json('data.enrollment.id');
+        $this->createEnrollment('SUSPENDED-ACTIVATION', 'pending_payment');
+        $id = $this->student->enrollments()->firstOrFail()->id;
         $this->student->update(['status' => 'suspended']);
         $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'enrolled'])
             ->assertUnprocessable()->assertJsonValidationErrors('student');
@@ -615,8 +655,10 @@ class StudentEnrollmentRulesTest extends TestCase
     public function test_a_full_discount_cannot_create_an_enrollment_that_requires_a_positive_initial_payment(): void
     {
         $this->postJson('/api/v1/students/'.$this->student->student_code.'/enrollments', [
+            'enrollment_code' => 'FULL-DISCOUNT-ENR',
             'course_id' => $this->course->id, 'batch_id' => $this->batch->id,
             'enrollment_date' => '2026-11-20', 'tuition_waiver_amount' => '1000.00',
+            ...$this->initialCashPayment(),
         ])->assertUnprocessable()->assertJsonValidationErrors('tuition_waiver_amount');
         $this->assertDatabaseCount('enrollments', 0);
     }
@@ -693,11 +735,24 @@ class StudentEnrollmentRulesTest extends TestCase
         return $this->postJson(
             '/api/v1/students/'.$student->student_code.'/enrollments',
             [
+                'enrollment_code' => 'MANUAL-ENR-'.strtoupper(\Illuminate\Support\Str::random(10)),
                 'course_id' => ($course ?? $this->course)->id,
                 'batch_id' => ($batch ?? $this->batch)->id,
                 'enrollment_date' => '2026-11-20',
+                ...$this->initialCashPayment(),
             ],
         );
+    }
+
+    /** Build valid cash details so API enrollment scenarios exercise the atomic workflow. */
+    private function initialCashPayment(?int $paymentMethodId = null): array
+    {
+        return [
+            'amount' => '100.00',
+            'paid_at' => now()->toDateTimeString(),
+            'payment_method_id' => $paymentMethodId ?? $this->cashMethod->id,
+            'idempotency_key' => 'INITIAL-'.strtoupper(\Illuminate\Support\Str::random(12)),
+        ];
     }
 
     private function createCoursePrice(string $amount): CoursePriceVersion

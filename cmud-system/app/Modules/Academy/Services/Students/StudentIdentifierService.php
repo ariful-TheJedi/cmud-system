@@ -18,21 +18,78 @@ class StudentIdentifierService
             ]);
         }
 
-        $studentCode = 'STU-'.$phoneDigits;
-        $existingStudent = Student::query()
-            ->where(function ($query) use ($studentCode, $phone): void {
-                $query->where('student_code', $studentCode)
-                    ->orWhere('phone', $phone);
-            })
-            ->when($exceptStudentId !== null, fn ($query) => $query->where('id', '<>', $exceptStudentId))
-            ->exists();
+        $this->assertPhoneAvailable($phone, 'phone_numbers.0', $exceptStudentId);
 
-        if ($existingStudent) {
+        return 'stu'.$phoneDigits;
+    }
+
+    /** Reject phones already saved in a student's primary, alternate, or JSON phone fields. */
+    public function assertPhoneAvailable(string $phone, string $field, ?int $exceptStudentId = null): void
+    {
+        $phoneDigits = preg_replace('/\D+/', '', $phone) ?? '';
+        if ($phoneDigits === '') {
             throw ValidationException::withMessages([
-                'phone_numbers.0' => 'This phone number is already assigned to another student.',
+                $field => 'Enter a valid phone number.',
             ]);
         }
 
-        return $studentCode;
+        $studentCode = 'stu'.$phoneDigits;
+        $legacyStudentCode = 'STU-'.$phoneDigits;
+        $countryCodeDigits = '880'.substr($phoneDigits, 1);
+        $possibleCodes = [$studentCode, $legacyStudentCode, 'stu'.$countryCodeDigits, 'STU-'.$countryCodeDigits];
+        // Match a short phone suffix in SQL, then normalize candidates in PHP for cross-database support.
+        $pattern = '%'.substr($phoneDigits, -7).'%';
+        $candidates = Student::query()
+            ->where(function ($query) use ($pattern, $possibleCodes): void {
+                $query->where('phone', 'like', $pattern)
+                    ->orWhere('alternative_phone', 'like', $pattern)
+                    ->orWhereRaw('CAST(phone_numbers AS TEXT) LIKE ?', [$pattern])
+                    ->orWhereIn('student_code', $possibleCodes);
+            })
+            ->when($exceptStudentId !== null, fn ($query) => $query->where('id', '<>', $exceptStudentId))
+            ->get(['id', 'student_code', 'phone', 'alternative_phone', 'phone_numbers']);
+
+        $existingStudent = $candidates->contains(function (Student $student) use ($phoneDigits, $countryCodeDigits, $possibleCodes): bool {
+            if (in_array($student->student_code, $possibleCodes, true)) {
+                return true;
+            }
+
+            $phones = [
+                $student->phone,
+                $student->alternative_phone,
+                ...$this->phoneNumberList($student->phone_numbers),
+            ];
+
+            foreach ($phones as $storedPhone) {
+                $storedDigits = preg_replace('/\D+/', '', (string) $storedPhone) ?? '';
+                if (in_array($storedDigits, [$phoneDigits, $countryCodeDigits], true)) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
+
+        if ($existingStudent) {
+            throw ValidationException::withMessages([
+                $field => 'This phone number is already assigned to another student.',
+            ]);
+        }
+    }
+
+    /** Normalize the JSON phone array returned by different database drivers. */
+    private function phoneNumberList(mixed $phoneNumbers): array
+    {
+        if (is_array($phoneNumbers)) {
+            return $phoneNumbers;
+        }
+
+        if (! is_string($phoneNumbers) || $phoneNumbers === '') {
+            return [];
+        }
+
+        $decoded = json_decode($phoneNumbers, true);
+
+        return is_array($decoded) ? $decoded : [];
     }
 }

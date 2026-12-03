@@ -231,9 +231,10 @@ class StudentSearchService
         $pattern = '%'.mb_strtolower($value).'%';
         $digits = preg_replace('/\D+/', '', $value) ?? '';
         $query->where(function (Builder $phoneQuery) use ($pattern, $digits): void {
-            // A phone search also matches the generated STU-<phone digits> identifier.
+            // A phone search also matches the generated stu<phone digits> identifier.
             if ($digits !== '') {
-                $phoneQuery->where('student_code', 'like', '%STU-'.$digits.'%');
+                $phoneQuery->whereRaw('LOWER(student_code) LIKE ?', ['%stu'.$digits.'%'])
+                    ->orWhere('student_code', 'like', '%STU-'.$digits.'%');
             }
 
             $phoneQuery->orWhereRaw('LOWER(phone) LIKE ?', [$pattern])
@@ -246,14 +247,19 @@ class StudentSearchService
     private function applyIdentifierLookup(Builder $query, string $identifier): void
     {
         $digits = preg_replace('/\D+/', '', $identifier) ?? '';
-        $phoneDerivedCode = $digits === '' ? null : 'STU-'.$digits;
+        $phoneDerivedCode = $digits === '' ? null : 'stu'.$digits;
+        $legacyPhoneDerivedCode = $digits === '' ? null : 'STU-'.$digits;
 
-        $query->where(function (Builder $identityQuery) use ($identifier, $phoneDerivedCode): void {
+        $query->where(function (Builder $identityQuery) use ($identifier, $phoneDerivedCode, $legacyPhoneDerivedCode): void {
             $identityQuery->where('student_code', $identifier)
                 ->orWhere('phone', $identifier);
 
             if ($phoneDerivedCode !== null) {
-                $identityQuery->orWhere('student_code', $phoneDerivedCode);
+                $identityQuery->orWhereRaw('LOWER(student_code) = ?', [$phoneDerivedCode]);
+            }
+
+            if ($legacyPhoneDerivedCode !== null) {
+                $identityQuery->orWhere('student_code', $legacyPhoneDerivedCode);
             }
         });
     }

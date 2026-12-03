@@ -7,6 +7,7 @@ use App\Models\Institute\Branch;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Database\Eloquent\Builder;
 
 class StudentProfileService
 {
@@ -16,7 +17,7 @@ class StudentProfileService
     public function editData(string $studentCode): array
     {
         $student = Student::query()
-            ->where('student_code', $studentCode)
+            ->where(fn (Builder $query) => $this->applyIdentityLookup($query, $studentCode))
             ->with('admissionBranch:id,name')
             ->firstOrFail();
 
@@ -35,7 +36,7 @@ class StudentProfileService
     {
         return DB::transaction(function () use ($studentCode, $data): Student {
             $student = Student::query()
-                ->where('student_code', $studentCode)
+                ->where(fn (Builder $query) => $this->applyIdentityLookup($query, $studentCode))
                 ->lockForUpdate()
                 ->firstOrFail();
             $branch = Branch::query()->findOrFail((int) $data['admission_branch_id']);
@@ -74,5 +75,18 @@ class StudentProfileService
                 ])
                 ->firstOrFail();
         });
+    }
+
+    /** Resolve either a generated student ID or its primary phone number. */
+    private function applyIdentityLookup(Builder $query, string $identity): void
+    {
+        $digits = preg_replace('/\D+/', '', $identity) ?? '';
+        $generatedId = $digits === '' ? null : 'stu'.$digits;
+
+        $query->where('student_code', $identity)->orWhere('phone', $identity);
+
+        if ($generatedId !== null) {
+            $query->orWhereRaw('LOWER(student_code) = ?', [$generatedId]);
+        }
     }
 }

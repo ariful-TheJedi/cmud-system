@@ -34,7 +34,7 @@ export function StudentPaymentRecords({
                 </div>
             ) : (
                 <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-                    <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                    <table className="w-full min-w-[680px] divide-y divide-slate-100 text-left text-xs">
                         <thead className="bg-slate-50 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
                             <tr>
                                 <TableHeading>Date</TableHeading>
@@ -54,14 +54,14 @@ export function StudentPaymentRecords({
                                     <TableCell className="font-medium text-slate-700">
                                         {payment.payment_number}
                                     </TableCell>
-                                    <TableCell>{payment.source}</TableCell>
+                                    <TableCell className="max-w-56 whitespace-normal break-words">{payment.source}</TableCell>
                                     <TableCell>
-                                        {[
+                                        <span className="whitespace-normal break-words">{[
                                             payment.payment_method,
                                             payment.transaction_reference,
                                         ]
                                             .filter(Boolean)
-                                            .join(' · ') || '—'}
+                                            .join(' · ') || '—'}</span>
                                     </TableCell>
                                     <TableCell className="font-semibold text-slate-700">
                                         {formatMoney(payment.amount)}
@@ -92,7 +92,7 @@ function TableCell({
 }) {
     return (
         <td
-            className={`px-4 py-3 whitespace-nowrap text-slate-500 ${className}`}
+        className={`px-4 py-3 whitespace-nowrap text-slate-500 ${className}`}
         >
             {children}
         </td>
@@ -126,11 +126,16 @@ function formatMoney(amount: string): string {
 }
 
 function formatDate(value: string | null): string {
-    return value
-        ? new Date(value).toLocaleDateString('en-BD', {
+    if (!value) return 'Date not recorded';
+
+    const dateOnly = value.slice(0, 10);
+    const parsedDate = new Date(`${dateOnly}T00:00:00`);
+
+    return Number.isNaN(parsedDate.getTime())
+        ? value
+        : parsedDate.toLocaleDateString('en-BD', {
               day: '2-digit',
               month: 'short',
               year: 'numeric',
-          })
-        : 'Date not recorded';
+          });
 }

@@ -8,10 +8,9 @@ import {
     admissionWindowMessage,
     isWithinAdmissionWindow,
 } from '@/lib/admission-window';
-import { enrollmentPaymentError } from '@/lib/enrollment-payment';
 import type { BreadcrumbItem } from '@/types';
 import { Head, Link } from '@inertiajs/react';
-import { CreditCard, LoaderCircle, UserRoundPlus } from 'lucide-react';
+import { LoaderCircle, UserRoundPlus } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
 type FeeVersion = {
@@ -166,6 +165,7 @@ export function StudentEnrollmentForm({
     }>({ state: 'idle' });
     const [courseId, setCourseId] = useState('');
     const [batchId, setBatchId] = useState('');
+    const [enrollmentCode, setEnrollmentCode] = useState('');
     const [enrollmentDate, setEnrollmentDate] = useState(today);
     const [agreedCourseFee, setAgreedCourseFee] = useState('');
     const [adjustmentReason, setAdjustmentReason] = useState('');
@@ -179,10 +179,6 @@ export function StudentEnrollmentForm({
     const [paymentRemarks, setPaymentRemarks] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
-    const [pendingEnrollment, setPendingEnrollment] = useState<{
-        enrollment: CreatedEnrollment;
-        studentCode: string;
-    } | null>(null);
     const [success, setSuccess] = useState<{
         enrollment: CreatedEnrollment;
         payment: CreatedPayment;
@@ -190,8 +186,7 @@ export function StudentEnrollmentForm({
 
     useEffect(() => {
         const code = studentCode.trim();
-        if (!code || pendingEnrollment) {
-            if (!code && !pendingEnrollment)
+        if (!code) {
                 setStudentLookup({ state: 'idle' });
             return;
         }
@@ -225,7 +220,7 @@ export function StudentEnrollmentForm({
             window.clearTimeout(timeout);
             controller.abort();
         };
-    }, [studentCode, pendingEnrollment, request]);
+    }, [studentCode, request]);
 
     const branchId = String(studentLookup.student?.admission_branch?.id ?? '');
     const branch = studentLookup.student?.admission_branch ?? null;
@@ -287,90 +282,67 @@ export function StudentEnrollmentForm({
         setAmount(fee);
     }, [price?.id, price?.amount]);
 
-    function paymentPayload(enrollment: CreatedEnrollment, code: string) {
-        return {
-            student_id: code,
-            enrollment_id: enrollment.id,
-            amount: Number(amount),
-            // The payment field is date-only; midnight keeps today's date before the current time.
-            paid_at: paymentDate,
-            payment_method_id: Number(paymentMethodId),
-            transaction_reference: transactionReference.trim() || null,
-            payer_phone: payerPhone.trim() || null,
-            // Reuse the enrollment-specific key after a retry to prevent duplicate receipts.
-            idempotency_key: `INITIAL-${enrollment.id}`,
-            notes:
-                paymentRemarks.trim() ||
-                'Initial tuition payment at enrollment.',
-        };
-    }
-
-    async function submitPayment(enrollment: CreatedEnrollment, code: string) {
-        const receipt = await request<{
-            message: string;
-            data: CreatedPayment;
-        }>('/student-payments/tuition', {
-            method: 'POST',
-            data: paymentPayload(enrollment, code),
-        });
-        setSuccess({
-            enrollment: {
-                ...enrollment,
-                status: receipt.data.data.enrollment_status,
-            },
-            payment: receipt.data.data,
-        });
-        setPendingEnrollment(null);
-    }
-
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         setError('');
-        const paymentError = enrollmentPaymentError(
-            price?.amount ?? '',
-            agreedCourseFee,
-            amount,
-        );
-        if (paymentError) {
-            setError(paymentError);
+        setSuccess(null);
+        const paymentStudentCode = studentLookup.student?.student_code;
+        if (!paymentStudentCode) {
+            setError('Complete student phone lookup before submitting enrollment.');
             return;
         }
         setBusy(true);
 
         try {
-            if (!pendingEnrollment) {
-                const created = await request<{
-                    data: { enrollment: CreatedEnrollment };
-                }>(
-                    `/students/${encodeURIComponent(studentCode.trim())}/enrollments`,
-                    {
-                        method: 'POST',
-                        data: {
-                            course_id: Number(courseId),
-                            batch_id: Number(batchId),
-                            enrollment_date: enrollmentDate,
-                            tuition_waiver_amount: Number(
-                                tuitionAdjustment || 0,
-                            ),
-                            tuition_waiver_reason:
-                                Number(tuitionAdjustment || 0) > 0
-                                    ? adjustmentReason.trim()
-                                    : null,
-                        },
+            const created = await request<{
+                data: {
+                    enrollment: CreatedEnrollment;
+                    initial_payment: CreatedPayment;
+                };
+            }>(
+                `/students/${encodeURIComponent(paymentStudentCode)}/enrollments`,
+                {
+                    method: 'POST',
+                    data: {
+                        enrollment_code: enrollmentCode.trim(),
+                        course_id: Number(courseId),
+                        batch_id: Number(batchId),
+                        enrollment_date: enrollmentDate,
+                        tuition_waiver_amount: Number(tuitionAdjustment || 0),
+                        tuition_waiver_reason:
+                            Number(tuitionAdjustment || 0) > 0
+                                ? adjustmentReason.trim()
+                                : null,
+                        amount: Number(amount),
+                        paid_at: paymentDate,
+                        payment_method_id: Number(paymentMethodId),
+                        transaction_reference: transactionReference.trim() || null,
+                        payer_phone: payerPhone.trim() || null,
+                        payment_notes: paymentRemarks.trim() || 'Initial tuition payment at enrollment.',
                     },
-                );
-                const enrollment = created.data.data.enrollment;
-                setPendingEnrollment({
-                    enrollment,
-                    studentCode: studentCode.trim(),
-                });
-                await submitPayment(enrollment, studentCode.trim());
-            } else {
-                await submitPayment(
-                    pendingEnrollment.enrollment,
-                    pendingEnrollment.studentCode,
-                );
-            }
+                },
+            );
+            setSuccess({
+                enrollment: created.data.data.enrollment,
+                payment: created.data.data.initial_payment,
+            });
+            // Clear the submitted details so the form is ready for another enrollment.
+            setCourseId('');
+            setBatchId('');
+            setEnrollmentCode('');
+            setEnrollmentDate(today);
+            setAgreedCourseFee('');
+            setAdjustmentReason('');
+            setPaymentDate(today);
+            setPaymentMethodId('');
+            setAmount('');
+            setTransactionReference('');
+            setPayerPhone('');
+            setPaymentRemarks('');
+            setPaymentNotice('');
+            // Reset the student lookup too, so the complete form returns to its initial state.
+            setStudentCode('');
+            setStudentLookup({ state: 'idle' });
         } catch (caught) {
             setError(
                 caught instanceof ApiRequestError
@@ -386,7 +358,7 @@ export function StudentEnrollmentForm({
         <div className="space-y-6">
             <form onSubmit={submit}>
                 <fieldset
-                    disabled={Boolean(success)}
+                    disabled={busy}
                     className="m-0 min-w-0 space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7"
                 >
                     <Section
@@ -397,11 +369,7 @@ export function StudentEnrollmentForm({
                             <Field label="Student phone number">
                                 <input
                                     required
-                                    readOnly={Boolean(pendingEnrollment)}
-                                    value={
-                                        pendingEnrollment?.studentCode ??
-                                        studentCode
-                                    }
+                                    value={studentCode}
                                     onChange={(event) => {
                                         setStudentCode(event.target.value);
                                         setCourseId('');
@@ -462,9 +430,7 @@ export function StudentEnrollmentForm({
                         <Field label="Course">
                             <SearchableFormSelect
                                 value={courseId}
-                                disabled={
-                                    !branchId || Boolean(pendingEnrollment)
-                                }
+                                disabled={!branchId}
                                 placeholder="Select course"
                                 searchPlaceholder="Search courses..."
                                 emptyMessage="No courses are offered at this branch."
@@ -478,12 +444,24 @@ export function StudentEnrollmentForm({
                                 }))}
                             />
                         </Field>
+                        {courseId && (
+                            <Field label="Enrollment ID">
+                                <input
+                                    required
+                                    maxLength={100}
+                                    value={enrollmentCode}
+                                    onChange={(event) => setEnrollmentCode(event.target.value)}
+                                    placeholder="Enter enrollment ID"
+                                    className={inputClass}
+                                />
+                            </Field>
+                        )}
                         <Field label="Batch">
                             <FormSelect
                                 required
                                 value={batchId}
                                 disabled={
-                                    !courseId || Boolean(pendingEnrollment)
+                                    !courseId
                                 }
                                 placeholder="Select batch"
                                 onChange={setBatchId}
@@ -498,7 +476,6 @@ export function StudentEnrollmentForm({
                                 required
                                 type="date"
                                 value={enrollmentDate}
-                                disabled={Boolean(pendingEnrollment)}
                                 onChange={(event) =>
                                     setEnrollmentDate(event.target.value)
                                 }
@@ -551,9 +528,6 @@ export function StudentEnrollmentForm({
                                             max={price?.amount}
                                             step="0.01"
                                             value={agreedCourseFee}
-                                            disabled={Boolean(
-                                                pendingEnrollment,
-                                            )}
                                             onChange={(event) => {
                                                 setAgreedCourseFee(
                                                     event.target.value,
@@ -567,9 +541,6 @@ export function StudentEnrollmentForm({
                                         <Field label="Discount reason (optional)">
                                             <input
                                                 value={adjustmentReason}
-                                                disabled={Boolean(
-                                                    pendingEnrollment,
-                                                )}
                                                 onChange={(event) =>
                                                     setAdjustmentReason(
                                                         event.target.value,
@@ -608,7 +579,6 @@ export function StudentEnrollmentForm({
                                 <FormSelect
                                     required
                                     value={paymentMethodId}
-                                    disabled={Boolean(pendingEnrollment)}
                                     placeholder="Select a payment method"
                                     onChange={(value) => {
                                         setPaymentMethodId(value);
@@ -665,9 +635,6 @@ export function StudentEnrollmentForm({
                                             type="date"
                                             max={today()}
                                             value={paymentDate}
-                                            disabled={Boolean(
-                                                pendingEnrollment,
-                                            )}
                                             onChange={(event) =>
                                                 setPaymentDate(
                                                     event.target.value,
@@ -829,16 +796,12 @@ export function StudentEnrollmentForm({
                                     size={16}
                                     className="animate-spin"
                                 />
-                            ) : pendingEnrollment ? (
-                                <CreditCard size={16} />
                             ) : (
                                 <UserRoundPlus size={16} />
                             )}
                             {busy
                                 ? 'Processing…'
-                                : pendingEnrollment
-                                  ? 'Record initial payment'
-                                  : 'Create enrollment & record payment'}
+                                : 'Create enrollment & record payment'}
                         </button>
                     </div>
                 </fieldset>
@@ -855,15 +818,6 @@ export function StudentEnrollmentForm({
                         <strong>{success.payment.payment_number}</strong> ·
                         Payment status <strong>{success.payment.status}</strong>
                     </p>
-                </StatusMessage>
-            )}
-            {pendingEnrollment && !success && (
-                <StatusMessage
-                    variant="warning"
-                    title={`Enrollment ${pendingEnrollment.enrollment.enrollment_code} is waiting for initial payment.`}
-                >
-                    The enrollment was saved separately. Correct the payment
-                    details and submit again to record its receipt.
                 </StatusMessage>
             )}
             {error && <StatusMessage variant="error">{error}</StatusMessage>}

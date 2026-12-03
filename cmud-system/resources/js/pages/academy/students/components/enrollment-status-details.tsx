@@ -11,6 +11,7 @@ export type EnrollmentDetail = {
     enrollment_date: string | null;
     starts_on: string | null;
     expected_completion_on: string | null;
+    completion_deadline_on: string | null;
     status: string;
     course: { code: string; name: string } | null;
     branch: { name: string } | null;
@@ -311,6 +312,10 @@ export function EnrollmentStatusDetails({
                     label="Expected completion"
                     value={enrollment.expected_completion_on}
                 />
+                <EnrollmentDetail
+                    label="Course validation period"
+                    value={formatPeriod(enrollment.starts_on, enrollment.completion_deadline_on)}
+                />
             </div>
 
             <section className="rounded-xl border border-slate-100 p-4">
@@ -400,6 +405,24 @@ export function EnrollmentStatusDetails({
                                 </div>
                             )
                         )}
+                        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <p className="text-xs font-semibold text-slate-700">Course completion validation</p>
+                                    <p className="mt-1 text-[11px] text-slate-500">Checks mandatory course stages and examination results.</p>
+                                </div>
+                                <StatusBadge status={academic.data.completion.eligible ? 'eligible' : 'not_eligible'} />
+                            </div>
+                            {academic.data.completion.outstanding_requirements.length > 0 ? (
+                                <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-600">
+                                    {academic.data.completion.outstanding_requirements.map((requirement, index) => (
+                                        <li key={`${index}-${requirement}`}>{requirement}</li>
+                                    ))}
+                                </ul>
+                            ) : (
+                                <p className="mt-3 text-xs leading-5 text-emerald-700">All mandatory course stages and examination requirements are complete.</p>
+                            )}
+                        </div>
                     </div>
                 )}
             </section>
@@ -770,7 +793,9 @@ function EnrollmentDetail({
             <p className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
                 {label}
             </p>
-            <p className="mt-1 text-slate-700">{value || '—'}</p>
+            <p className="mt-1 text-sm text-slate-700">
+                {value ? formatDate(value) : '—'}
+            </p>
         </div>
     );
 }
@@ -846,9 +871,22 @@ function formatMoney(amount: string): string {
 }
 
 function formatDate(value: string): string {
-    return new Date(value).toLocaleDateString('en-BD', {
+    // API fields may be date-only values or ISO timestamps; retain the source calendar date.
+    const dateOnly = value.slice(0, 10);
+    const parsedDate = new Date(`${dateOnly}T00:00:00`);
+
+    if (Number.isNaN(parsedDate.getTime())) return value;
+
+    return parsedDate.toLocaleDateString('en-BD', {
         day: '2-digit',
         month: 'short',
         year: 'numeric',
     });
+}
+
+/** Show the allowed course period from the start date through the completion deadline. */
+function formatPeriod(startsOn: string | null, deadlineOn: string | null): string | null {
+    if (!startsOn && !deadlineOn) return null;
+
+    return `${startsOn ? formatDate(startsOn) : 'Start date not set'} – ${deadlineOn ? formatDate(deadlineOn) : 'Deadline not set'}`;
 }

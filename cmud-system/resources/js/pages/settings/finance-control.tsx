@@ -1,7 +1,7 @@
 import AppLayout from '@/layouts/app-layout';
 import { ApiRequestError, useApi } from '@/hooks/use-api';
 import { Head, Link } from '@inertiajs/react';
-import { BookOpen, LoaderCircle, Search, Wallet } from 'lucide-react';
+import { BookOpen, CirclePlus, LoaderCircle, Search, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 type CourseFee = { id: number; amount: string; effective_from: string; effective_to: string | null; status: string; branch_id: number | null };
@@ -83,16 +83,16 @@ export default function FinanceControl() {
 
     return (
         <AppLayout breadcrumbs={[
-            { title: 'Settings', href: '/settings/institute' },
-            { title: 'Finance Control', href: '/settings/finance-control' },
+            { title: 'Income', href: '/billings/student-bill' },
+            { title: 'Academic Finance Control', href: '/finance/academic-control' },
         ]}>
-            <Head title="Finance Control" />
+            <Head title="Academic Finance Control" />
             <main className="min-h-screen bg-[#F7F9FC] px-4 py-8 text-slate-800 sm:px-7 lg:px-10">
                 <div className="mx-auto max-w-5xl space-y-6">
                     <header className="rounded-3xl bg-gradient-to-r from-[#102D52] to-[#176C7A] p-7 text-white sm:p-9">
-                        <p className="flex items-center gap-3 text-xs font-semibold tracking-widest text-cyan-100 uppercase"><Wallet size={20} /> Settings</p>
-                        <h1 className="mt-4 text-3xl font-semibold">Finance Control</h1>
-                        <p className="mt-2 text-sm text-cyan-50">Manage academic course fees and review finance reports.</p>
+                            <p className="flex items-center gap-3 text-xs font-semibold tracking-widest text-cyan-100 uppercase"><Wallet size={20} /> Income setup</p>
+                        <h1 className="mt-4 text-3xl font-semibold">Academic Finance Control</h1>
+                        <p className="mt-2 text-sm text-cyan-50">Manage course tuition and configure additional student fee items and prices.</p>
                     </header>
 
                     <section aria-labelledby="academic-fee-control-title" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
@@ -120,6 +120,16 @@ export default function FinanceControl() {
                                 </form>;
                             })}
                         </div>
+                    </section>
+
+                    <section aria-labelledby="student-fee-catalog-title" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div className="flex items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet-50 text-violet-700"><CirclePlus size={19} /></span><div><h2 id="student-fee-catalog-title" className="text-lg font-semibold text-[#17375C]">Additional Student Fee Catalog</h2><p className="mt-1 text-sm text-slate-500">Define billable items such as registration, examination, or certificate fees, then set prices by branch, course, or stage.</p></div></div>
+                            <button type="button" disabled title="Fee catalog API is not available yet" className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-400"><CirclePlus size={15} /> Add fee item</button>
+                        </div>
+                        <div className="mt-5 rounded-xl border border-violet-100 bg-violet-50/60 p-3 text-xs leading-5 text-violet-900">Configuration preview: fee catalog management needs API support. Existing approved fee versions remain unchanged.</div>
+                        <div className="mt-5 overflow-x-auto rounded-xl border border-slate-200"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Fee item', 'Code', 'Applies to', 'Price scope', 'Current price', 'Status'].map((label) => <th key={label} className="px-4 py-3 font-medium">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100"><tr><td className="px-4 py-3 font-medium text-slate-700">Registration fee</td><td className="px-4 py-3 font-mono text-xs text-slate-500">REG-FEE</td><td className="px-4 py-3 text-slate-600">Student</td><td className="px-4 py-3 text-slate-600">Institute default</td><td className="px-4 py-3 text-slate-600">Set price</td><td className="px-4 py-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">Not configured</span></td></tr><tr><td className="px-4 py-3 font-medium text-slate-700">Examination fee</td><td className="px-4 py-3 font-mono text-xs text-slate-500">EXAM-FEE</td><td className="px-4 py-3 text-slate-600">Course stage</td><td className="px-4 py-3 text-slate-600">Branch / course / stage</td><td className="px-4 py-3 text-slate-600">Set price</td><td className="px-4 py-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">Not configured</span></td></tr><tr><td className="px-4 py-3 font-medium text-slate-700">Certificate processing</td><td className="px-4 py-3 font-mono text-xs text-slate-500">CERT-FEE</td><td className="px-4 py-3 text-slate-600">Student / enrollment</td><td className="px-4 py-3 text-slate-600">Institute default</td><td className="px-4 py-3 text-slate-600">Set price</td><td className="px-4 py-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">Not configured</span></td></tr></tbody></table></div>
+                        <p className="mt-3 text-xs text-slate-500">Price versions should include amount, effective dates, optional branch/course/stage scope, approval status, and approver.</p>
                     </section>
 
                     <section aria-label="Finance reports" className="grid gap-4 sm:grid-cols-2">

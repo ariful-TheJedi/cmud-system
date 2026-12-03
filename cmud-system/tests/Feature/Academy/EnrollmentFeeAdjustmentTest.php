@@ -5,6 +5,7 @@ use App\Models\Academy\Course;
 use App\Models\Academy\CoursePriceVersion;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
+use App\Models\Finance\PaymentMethod;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
@@ -87,11 +88,21 @@ it('snapshots the approved course fee and immediately approved enrollment adjust
     ]);
 
     $course->branches()->attach($branch);
+    $cashMethod = PaymentMethod::query()->create([
+        'institute_id' => $institute->id,
+        'code' => 'FEE-ADJUSTMENT-CASH',
+        'name' => 'Cash',
+        'is_active' => true,
+    ]);
     $this->actingAs($user)->postJson('/api/v1/students/'.$student->student_code.'/enrollments', [
+        'enrollment_code' => 'MANUAL-FEE-ENR-001',
         'course_id' => $course->id,
         'batch_id' => $batch->id,
         'enrollment_date' => '2026-11-28',
         'tuition_waiver_amount' => '1250.00',
+        'amount' => '100.00',
+        'paid_at' => now()->toDateTimeString(),
+        'payment_method_id' => $cashMethod->id,
     ])->assertCreated();
 
     $enrollment = Enrollment::query()->where('student_id', $student->id)->firstOrFail();
@@ -118,8 +129,8 @@ it('snapshots the approved course fee and immediately approved enrollment adjust
             'idempotency_key' => 'ADJUSTMENT-OVERPAY-'.$amount,
         ])->assertUnprocessable()->assertJsonValidationErrors('amount');
     }
-    $this->assertDatabaseCount('student_tuition_payments', 0);
-    expect($enrollment->fresh()->getRawOriginal('status'))->toBe('pending_payment');
+    $this->assertDatabaseCount('student_tuition_payments', 1);
+    expect($enrollment->fresh()->getRawOriginal('status'))->toBe('enrolled');
 
     $this->postJson('/academy/students/admissions', [
         'student_code' => 'STU-FEE-ADMISSION-001',
@@ -129,6 +140,6 @@ it('snapshots the approved course fee and immediately approved enrollment adjust
         'phone_numbers' => ['01700000204'],
     ])->assertCreated()->assertJsonStructure(['data' => ['student']]);
 
-    $this->assertDatabaseHas('students', ['student_code' => 'STU-FEE-ADMISSION-001']);
+    $this->assertDatabaseHas('students', ['student_code' => 'stu01700000204']);
     $this->assertDatabaseCount('enrollments', 1);
 });

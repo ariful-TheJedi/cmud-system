@@ -115,6 +115,7 @@ type EnrollmentRecord = {
     enrollment_date: string;
     starts_on: string | null;
     expected_completion_on: string;
+    completion_deadline_on: string | null;
     completed_on: string | null;
     status: string;
     is_active: boolean;
@@ -705,8 +706,8 @@ function StatusPill({ status }: { status: string }) {
 
 function StudentDetailModal({ student, loading, error, onClose }: { student: StudentDetails | null; loading: boolean; error: string; onClose: () => void }) {
     return <div className="fixed inset-0 z-40 flex justify-end bg-[#10233B]/45 backdrop-blur-[1px]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-        <aside role="dialog" aria-modal="true" aria-labelledby="student-detail-title" className="h-full w-full max-w-3xl overflow-y-auto bg-[#F8F9FA] shadow-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-6 py-5">
+        <aside role="dialog" aria-modal="true" aria-labelledby="student-detail-title" className="h-full w-full max-w-4xl overflow-y-auto bg-[#F4F7FA] shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4 sm:px-7">
                 <div><p className="text-[10px] font-bold tracking-[0.15em] text-[#008295] uppercase">Student record</p><h2 id="student-detail-title" className="mt-1 text-lg font-semibold text-[#1B365D]">{student?.full_name ?? 'Student details'}</h2></div>
                 <button type="button" onClick={onClose} aria-label="Close student details" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button>
             </div>
@@ -714,20 +715,20 @@ function StudentDetailModal({ student, loading, error, onClose }: { student: Stu
             {loading && <div role="status" className="space-y-5 p-6"><p className="text-sm text-slate-500">Loading student details…</p><div className="animate-pulse space-y-4"><div className="h-28 rounded-2xl bg-white" /><div className="h-48 rounded-2xl bg-white" /><div className="h-56 rounded-2xl bg-white" /></div></div>}
             {!loading && error && <div role="alert" className="m-6 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{error}</div>}
 
-            {!loading && student && <div className="space-y-5 p-5 sm:p-6">
-                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            {!loading && student && <div className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6 lg:p-7">
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div><h3 className="text-xl font-semibold text-[#1B365D]">{student.full_name}</h3></div>
+                        <div><p className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">Personal and admission details</p><h3 className="mt-1 text-xl font-semibold text-[#1B365D]">{student.full_name}</h3></div>
                         <StatusPill status={statusLabel(student.status)} />
                     </div>
-                    <div className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-2">
+                    <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         <DetailField label="Father's name" value={student.father_name} />
                         <DetailField label="Mother's name" value={student.mother_name} />
-                        <DetailField label="Date of birth" value={student.date_of_birth} />
+                        <DetailField label="Date of birth" value={formatDisplayDate(student.date_of_birth)} />
                         <DetailField label="Gender" value={student.gender} />
                         <DetailField label="Phone numbers" value={student.phone_numbers?.join(', ') || [student.phone, student.alternative_phone].filter(Boolean).join(', ')} />
                         <DetailField label="Email" value={student.email} />
-                        <DetailField label="Admission date" value={student.admission_date} />
+                        <DetailField label="Admission date" value={formatDisplayDate(student.admission_date)} />
                         <DetailField label="Admission branch" value={student.admission_branch?.name} />
                         <DetailField label="Medical college" value={student.medical_college?.name} />
                         <DetailField label="Qualification" value={student.qualification} />
@@ -757,7 +758,7 @@ function StudentDetailModal({ student, loading, error, onClose }: { student: Stu
                     <div><h3 className="text-base font-semibold text-[#1B365D]">Other student expenses</h3><p className="mt-1 text-xs text-slate-500">Charges recorded separately from course tuition.</p></div>
                     {student.expenses.length === 0 && <EmptyDetail>No other expenses recorded.</EmptyDetail>}
                     {student.expenses.map((expense) => <article key={expense.expense_number} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                        <div className="flex flex-wrap justify-between gap-3"><div><p className="font-mono text-xs text-slate-400">{expense.expense_number}</p><h4 className="mt-1 font-semibold text-[#1B365D]">{expense.expense_type?.name ?? expense.description}</h4><p className="mt-1 text-xs text-slate-500">{expense.branch?.name ?? 'Branch not recorded'} · Issued {expense.issued_on}{expense.due_on ? ` · Due ${expense.due_on}` : ''}</p></div><StatusPill status={statusLabel(expense.status)} /></div>
+                        <div className="flex flex-wrap justify-between gap-3"><div><p className="font-mono text-xs text-slate-400">{expense.expense_number}</p><h4 className="mt-1 font-semibold text-[#1B365D]">{expense.expense_type?.name ?? expense.description}</h4><p className="mt-1 text-xs text-slate-500">{expense.branch?.name ?? 'Branch not recorded'} · Issued {formatDisplayDate(expense.issued_on)}{expense.due_on ? ` · Due ${formatDisplayDate(expense.due_on)}` : ''}</p></div><StatusPill status={statusLabel(expense.status)} /></div>
                         <p className="mt-3 text-sm text-slate-600">{expense.description}</p><div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-600"><span>Quantity: {expense.quantity}</span><span>Unit amount: {formatMoney(expense.unit_amount)}</span><span>Waiver: {formatMoney(expense.waiver_amount)}</span></div>
                     </article>)}
                 </section>
@@ -897,7 +898,23 @@ function StudentEditInput({ label, value, onChange, required = false, type = 'te
 }
 
 function DetailField({ label, value }: { label: string; value: string | null | undefined }) {
-    return <div><p className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase">{label}</p><p className="mt-1 break-words text-sm text-slate-700">{value || '—'}</p></div>;
+    return <div className="min-w-0 rounded-xl bg-slate-50/80 p-3.5"><p className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase">{label}</p><p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700">{value || '—'}</p></div>;
+}
+
+/** Format API date strings as readable calendar dates throughout the student dialog. */
+function formatDisplayDate(value: string | null | undefined): string {
+    if (!value) return '—';
+
+    const dateOnly = value.slice(0, 10);
+    const parsedDate = new Date(`${dateOnly}T00:00:00`);
+
+    return Number.isNaN(parsedDate.getTime())
+        ? value
+        : parsedDate.toLocaleDateString('en-BD', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+          });
 }
 
 function collectStudentPayments(student: StudentDetails): StudentPaymentRecord[] {

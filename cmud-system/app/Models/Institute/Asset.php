@@ -55,4 +55,9 @@ class Asset extends Model
     {
         return $this->hasMany(InstituteExpense::class);
     }
+
+    public function movements(): HasMany
+    {
+        return $this->hasMany(AssetMovement::class);
+    }
 }

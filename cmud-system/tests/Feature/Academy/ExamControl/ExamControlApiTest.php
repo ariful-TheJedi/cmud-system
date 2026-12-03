@@ -283,6 +283,9 @@ it('searches the selected batch roster by student code or student name', functio
         ->assertOk()
         ->assertJsonCount(1, 'data');
 
+    $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id.'&search='.$fixture['student']->phone)
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.student.phone', $fixture['student']->phone);
+
     $this->actingAs($user)->getJson('/api/v1/exam-control/students?batch_id='.$fixture['batch']->id.'&search='.$fixture['student']->id)
         ->assertOk()
         ->assertJsonPath('data.0.student.id', $fixture['student']->id);

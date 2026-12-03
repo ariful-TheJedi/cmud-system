@@ -7,6 +7,8 @@ use App\Modules\Finance\Controllers\StudentPaymentController;
 use App\Http\Middleware\RequireBillingBranch;
 use Illuminate\Support\Facades\Route;
 
+require __DIR__.'/../InstituteBillingControl/Routes/api.php';
+
 // Academic fee changes use the authenticated session user for approval history.
 Route::prefix('academic-fees')->name('academic-fees.')->middleware(['web', 'auth'])->group(function (): void {
     Route::get('/courses', [CourseFeeControlController::class, 'index'])->name('courses.index');

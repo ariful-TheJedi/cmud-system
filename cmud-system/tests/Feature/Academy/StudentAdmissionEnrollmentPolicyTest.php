@@ -33,7 +33,7 @@ it('admits a student without creating an enrollment', function (): void {
     ])->assertCreated()->assertJsonMissingPath('data.enrollment');
 
     $student = \App\Models\Academy\Student::query()->where('full_name', 'Unenrolled Admission Student')->firstOrFail();
-    expect($student->student_code)->toBe('STU-01700000303');
+    expect($student->student_code)->toBe('stu01700000303');
     $this->getJson('/api/v1/students?search='.urlencode($student->student_code))
         ->assertOk()
         ->assertJsonPath('data.0.student_code', $student->student_code);
@@ -68,6 +68,6 @@ it('keeps admission business logic independent from the enrollment service', fun
         'phone_numbers' => ['01700000313'],
     ]);
 
-    expect($student->student_code)->toBe('STU-01700000313');
+    expect($student->student_code)->toBe('stu01700000313');
     $this->assertDatabaseCount('enrollments', 0);
 });

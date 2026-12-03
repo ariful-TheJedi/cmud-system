@@ -186,6 +186,8 @@ The full development sequence is Access, Institute core, Institute volume, Acade
 
 For the academic and certificate overview on the current student, run `php artisan db:seed --class="Database\\Seeders\\Development\\EnrollmentOverviewSeeder"`. This development-only seeder adds stage records and an ineligible certificate to existing student `202611001` and enrollment `ENR-E3915C70-8950-418A-B55D-F898FF8E19EC`; it does not create another student or enrollment and is not wired into `DatabaseSeeder`.
 
+For phone-based student identity lookup without enrollment, run `php artisan db:seed --class="Database\\Seeders\\Development\\UnenrolledPhoneIdentityStudentsSeeder"` after the Institute foundation seeder. It creates three fictional Dhaka students whose IDs are `stu` plus their local phone numbers, and it does not create enrollments. This development-only seeder is not wired into `DatabaseSeeder` and may run only in `local` or `testing`.
+
 ## 7. Scenario linkage and fixed sample records
 
 `SEED_SCENARIOS.md` is authoritative for scenarios. For each scenario, seeders must provide:

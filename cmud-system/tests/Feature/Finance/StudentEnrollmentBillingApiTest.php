@@ -45,6 +45,10 @@ it('searches by Student ID and returns only the student enrollments', function (
     $this->actingAs($fixture['user'])->getJson('/api/v1/students/search?student_id='.$fixture['student']->student_code)
         ->assertOk()->assertJsonPath('data.student.student_code', $fixture['student']->student_code)
         ->assertJsonPath('data.enrollments.0.id', $fixture['enrollment']->id);
+
+    $this->actingAs($fixture['user'])->getJson('/api/v1/students/search?student_id='.$fixture['student']->phone)
+        ->assertOk()->assertJsonPath('data.student.phone', $fixture['student']->phone)
+        ->assertJsonPath('data.enrollments.0.id', $fixture['enrollment']->id);
 });
 
 it('lists charge obligations separately in a paginated branch-scoped register', function (): void {

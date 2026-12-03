@@ -1,599 +1,208 @@
 import AppLayout from '@/layouts/app-layout';
-import SearchableFormSelect from '@/components/academy/searchable-form-select';
+import StatusMessage from '@/components/academy/status-message';
+import { ApiRequestError, useApi } from '@/hooks/use-api';
 import { Head } from '@inertiajs/react';
-import { ArrowDownToLine, ArrowUpFromLine, Boxes, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Boxes, Plus, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 
-type InventoryItem = {
-    id: number;
-    code: string;
-    name: string;
-    category: string;
-    institute: string;
-    branch: string;
-    quantity: number;
-    unit: string;
-    lowStockAt: number;
+type BranchOption = { id: number; name: string };
+type CategoryOption = { id: number; name: string };
+type ResourceItem = {
+    id: number; code: string; name: string; category: string; category_id: number | null;
+    branch: string; branch_id: number; quantity: number; unit: string; reorder_level?: number;
+    low_stock?: boolean; status?: string; condition?: string; room?: string | null;
 };
-
-type InventoryActivity = {
-    id: number;
-    itemName: string;
-    code: string;
-    action: 'item_added' | 'stock_added' | 'stock_removed';
-    quantity: number;
-    unit: string;
-    institute: string;
-    branch: string;
-    actor: string;
-    date: string;
-    note: string;
+type Movement = {
+    id: string; kind: 'stock' | 'asset'; item_code: string; item_name: string;
+    movement_type: string; quantity: number; unit: string; reason: string;
+    source_branch: string | null; destination_branch: string | null;
+    recorded_by: string | null; movement_date: string;
 };
+type InventoryData = {
+    stocks: ResourceItem[]; assets: ResourceItem[]; movements: Movement[];
+    summary: { stock_items: number; asset_count: number; low_stock_count: number; movement_count: number };
+    branches: BranchOption[];
+};
+type InventoryOptions = {
+    branches: BranchOption[]; stock_categories: CategoryOption[]; asset_categories: CategoryOption[];
+    rooms: Array<{ id: number; branch_id: number; name: string }>;
+};
+type FormMode = 'stock' | 'asset' | 'movement' | null;
 
-const institutes = [
-    'CMUD Core Development Institute',
-    'CMUD Sylhet Demo Institute',
-];
-// Keep realistic records local until the Inventory API is ready.
-const sampleItems: InventoryItem[] = [
-    {
-        id: 1,
-        code: 'EQ-ULS-001',
-        name: 'Portable ultrasound training unit',
-        category: 'Medical equipment',
-        institute: institutes[0],
-        branch: 'Dhaka Demo Branch',
-        quantity: 4,
-        unit: 'units',
-        lowStockAt: 1,
-    },
-    {
-        id: 2,
-        code: 'EQ-PRJ-004',
-        name: 'Classroom projector',
-        category: 'IT equipment',
-        institute: institutes[0],
-        branch: 'Chattogram Demo Branch',
-        quantity: 2,
-        unit: 'units',
-        lowStockAt: 2,
-    },
-    {
-        id: 3,
-        code: 'SUP-GLV-012',
-        name: 'Disposable examination gloves',
-        category: 'Medical supplies',
-        institute: institutes[0],
-        branch: 'Sylhet Demo Branch',
-        quantity: 18,
-        unit: 'boxes',
-        lowStockAt: 5,
-    },
-    {
-        id: 4,
-        code: 'SUP-PPR-002',
-        name: 'A4 printing paper',
-        category: 'Office supplies',
-        institute: institutes[0],
-        branch: 'Institute-wide',
-        quantity: 7,
-        unit: 'reams',
-        lowStockAt: 3,
-    },
-    {
-        id: 5,
-        code: 'EQ-LTP-008',
-        name: 'Staff laptop',
-        category: 'IT equipment',
-        institute: institutes[1],
-        branch: 'Sylhet Demo Branch',
-        quantity: 3,
-        unit: 'units',
-        lowStockAt: 1,
-    },
-    {
-        id: 6,
-        code: 'SUP-MSK-006',
-        name: 'Surgical masks',
-        category: 'Medical supplies',
-        institute: institutes[1],
-        branch: 'Sylhet Demo Branch',
-        quantity: 2,
-        unit: 'boxes',
-        lowStockAt: 4,
-    },
-];
+const blankInventory: InventoryData = {
+    stocks: [], assets: [], movements: [],
+    summary: { stock_items: 0, asset_count: 0, low_stock_count: 0, movement_count: 0 }, branches: [],
+};
+const fieldClass = 'h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/10';
+const panelClass = 'rounded-2xl border border-slate-200 bg-white shadow-sm';
 
-const sampleActivities: InventoryActivity[] = [
-    {
-        id: 1,
-        itemName: 'Disposable examination gloves',
-        code: 'SUP-GLV-012',
-        action: 'stock_added',
-        quantity: 10,
-        unit: 'boxes',
-        institute: institutes[0],
-        branch: 'Sylhet Demo Branch',
-        actor: 'Nusrat Jahan',
-        date: '2026-11-24',
-        note: 'Monthly medical supply restock',
-    },
-    {
-        id: 2,
-        itemName: 'Classroom projector',
-        code: 'EQ-PRJ-004',
-        action: 'stock_removed',
-        quantity: 1,
-        unit: 'unit',
-        institute: institutes[0],
-        branch: 'Chattogram Demo Branch',
-        actor: 'Imran Hossain',
-        date: '2026-11-23',
-        note: 'Assigned to classroom B-02',
-    },
-    {
-        id: 3,
-        itemName: 'Portable ultrasound training unit',
-        code: 'EQ-ULS-001',
-        action: 'item_added',
-        quantity: 4,
-        unit: 'units',
-        institute: institutes[0],
-        branch: 'Dhaka Demo Branch',
-        actor: 'Farhana Akter',
-        date: '2026-11-21',
-        note: 'New resource registered',
-    },
-    {
-        id: 4,
-        itemName: 'Surgical masks',
-        code: 'SUP-MSK-006',
-        action: 'stock_removed',
-        quantity: 1,
-        unit: 'box',
-        institute: institutes[1],
-        branch: 'Sylhet Demo Branch',
-        actor: 'Rafiq Hasan',
-        date: '2026-11-20',
-        note: 'Issued for practical session',
-    },
-    {
-        id: 5,
-        itemName: 'Staff laptop',
-        code: 'EQ-LTP-008',
-        action: 'stock_added',
-        quantity: 2,
-        unit: 'units',
-        institute: institutes[1],
-        branch: 'Sylhet Demo Branch',
-        actor: 'Maliha Sultana',
-        date: '2026-11-18',
-        note: 'New stock received',
-    },
-];
-
-const inputClass =
-    'h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/10';
-const formatDate = (date: string) =>
-    new Intl.DateTimeFormat('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-    }).format(new Date(`${date}T00:00:00`));
-
-/** Show institute resources, branch quantities, and a sample stock activity ledger. */
+/** Inventory page backed by institute inventory APIs; stock and fixed assets retain separate ledgers. */
 export default function InventoryPage() {
-    const [institute, setInstitute] = useState('All institutes');
-    const [branch, setBranch] = useState('All branches');
+    const { request } = useApi();
+    const [inventory, setInventory] = useState(blankInventory);
+    const [options, setOptions] = useState<InventoryOptions>({ branches: [], stock_categories: [], asset_categories: [], rooms: [] });
+    const [branchFilter, setBranchFilter] = useState('');
     const [search, setSearch] = useState('');
-    const availableBranches = useMemo(
-        () => [
-            ...new Set(
-                sampleItems
-                    .filter(
-                        (item) =>
-                            institute === 'All institutes' ||
-                            item.institute === institute,
-                    )
-                    .map((item) => item.branch),
-            ),
-        ],
-        [institute],
-    );
+    const [formMode, setFormMode] = useState<FormMode>(null);
+    const [target, setTarget] = useState<ResourceItem | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
 
-    const filteredItems = useMemo(
-        () =>
-            sampleItems.filter(
-                (item) =>
-                    (institute === 'All institutes' ||
-                        item.institute === institute) &&
-                    (branch === 'All branches' || item.branch === branch) &&
-                    `${item.name} ${item.code} ${item.category}`
-                        .toLowerCase()
-                        .includes(search.trim().toLowerCase()),
-            ),
-        [institute, branch, search],
-    );
+    const refresh = useCallback(async (signal?: AbortSignal) => {
+        const [overviewResponse, optionsResponse] = await Promise.all([
+            request<{ data: InventoryData }>('/inventory', { params: { branch_id: branchFilter || undefined, search: search.trim() || undefined }, signal }),
+            request<{ data: InventoryOptions }>('/inventory/options', { signal }),
+        ]);
+        setInventory(overviewResponse.data.data);
+        setOptions(optionsResponse.data.data);
+        setError('');
+    }, [branchFilter, request, search]);
 
-    const filteredActivities = useMemo(
-        () =>
-            sampleActivities.filter(
-                (activity) =>
-                    (institute === 'All institutes' ||
-                        activity.institute === institute) &&
-                    (branch === 'All branches' || activity.branch === branch) &&
-                    `${activity.itemName} ${activity.code} ${activity.note} ${activity.actor}`
-                        .toLowerCase()
-                        .includes(search.trim().toLowerCase()),
-            ),
-        [institute, branch, search],
-    );
+    useEffect(() => {
+        const controller = new AbortController();
+        setLoading(true);
+        void refresh(controller.signal)
+            .catch((caught) => {
+                if (!controller.signal.aborted) setError(apiMessage(caught, 'Could not load inventory.'));
+            })
+            .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+        return () => controller.abort();
+    }, [refresh]);
 
-    const lowStockCount = filteredItems.filter(
-        (item) => item.quantity <= item.lowStockAt,
-    ).length;
+    async function submit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+        setBusy(true); setError(''); setNotice('');
+        try {
+            if (formMode === 'stock') {
+                await request('/inventory/stocks', { method: 'POST', data: compact(values) });
+                setNotice('Stock item registered.');
+            } else if (formMode === 'asset') {
+                await request('/inventory/assets', { method: 'POST', data: compact(values) });
+                setNotice('Asset registered and its initial location recorded.');
+            } else if (formMode === 'movement' && target) {
+                const endpoint = target.status === undefined
+                    ? `/inventory/stocks/${target.id}/movements`
+                    : `/inventory/assets/${target.id}/movements`;
+                await request(endpoint, { method: 'POST', data: compact(values) });
+                setNotice('Inventory movement recorded.');
+            }
+            setFormMode(null); setTarget(null);
+            await refresh();
+        } catch (caught) {
+            setError(apiMessage(caught, 'The inventory action could not be completed.'));
+        } finally { setBusy(false); }
+    }
+
+    const stocks = inventory.stocks;
+    const assets = inventory.assets;
+    const showActionError = error && !formMode;
 
     return (
         <AppLayout breadcrumbs={[{ title: 'Inventory', href: '/inventory' }]}>
             <Head title="Inventory" />
             <main className="min-h-screen bg-[#F7F9FC] px-4 py-6 text-slate-800 sm:px-7 lg:px-10">
                 <div className="mx-auto max-w-7xl space-y-6">
-                    <header className="rounded-3xl bg-gradient-to-r from-[#102D52] to-[#176C7A] p-6 text-white sm:p-8">
-                        <p className="flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-cyan-100 uppercase">
-                            <Boxes size={16} /> Operations
-                        </p>
-                        <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-                            Inventory
-                        </h1>
-                        <p className="mt-2 max-w-2xl text-sm text-cyan-50/85">
-                            Track institute resources, branch stock levels, and
-                            recorded inventory activity.
-                        </p>
+                    <header className="flex flex-wrap items-end justify-between gap-4 rounded-3xl bg-gradient-to-r from-[#102D52] to-[#176C7A] p-6 text-white sm:p-8">
+                        <div><p className="flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-cyan-100 uppercase"><Boxes size={16} /> Operations</p><h1 className="mt-3 text-3xl font-semibold tracking-tight">Inventory</h1><p className="mt-2 max-w-2xl text-sm text-cyan-50/85">Review institute resources, manage stock quantities, and track asset movements across branches.</p></div>
+                        <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setError(''); setFormMode('stock'); }} className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-[#17375C] hover:bg-cyan-50"><Plus size={16} /> Add stock item</button><button type="button" onClick={() => { setError(''); setFormMode('asset'); }} className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/40 px-4 text-sm font-semibold text-white hover:bg-white/10"><Plus size={16} /> Register asset</button></div>
                     </header>
 
-                    <section
-                        className="grid gap-4 sm:grid-cols-3"
-                        aria-label="Inventory overview"
-                    >
-                        <SummaryCard
-                            label="Resources shown"
-                            value={String(filteredItems.length)}
-                            icon={<Boxes size={20} />}
-                        />
-                        <SummaryCard
-                            label="Activity records"
-                            value={String(filteredActivities.length)}
-                            icon={<ArrowDownToLine size={20} />}
-                        />
-                        <SummaryCard
-                            label="Low stock items"
-                            value={String(lowStockCount)}
-                            icon={<ArrowUpFromLine size={20} />}
-                            warning={lowStockCount > 0}
-                        />
+                    {notice && <StatusMessage variant="success">{notice}</StatusMessage>}
+                    {showActionError && <StatusMessage variant="error">{error}</StatusMessage>}
+
+                    <section className="grid gap-4 sm:grid-cols-4" aria-label="Inventory overview">
+                        <SummaryCard label="Stock items" value={inventory.summary.stock_items} icon={<Boxes size={20} />} />
+                        <SummaryCard label="Tracked assets" value={inventory.summary.asset_count} icon={<ArrowLeftRight size={20} />} />
+                        <SummaryCard label="Low stock items" value={inventory.summary.low_stock_count} icon={<ArrowDownToLine size={20} />} warning={inventory.summary.low_stock_count > 0} />
+                        <SummaryCard label="Recent movements" value={inventory.summary.movement_count} icon={<ArrowUpFromLine size={20} />} />
                     </section>
 
-                    <section
-                        className="grid min-w-0 gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(18rem,1.5fr)]"
-                        aria-label="Inventory filters"
-                    >
-                        <label className="min-w-0 text-xs font-medium text-slate-600">
-                            Institute
-                            <div className="mt-1.5">
-                                <SearchableFormSelect
-                                    value={institute}
-                                    onChange={(value) => {
-                                        setInstitute(value);
-                                        if (
-                                            branch !== 'All branches' &&
-                                            !sampleItems.some(
-                                                (item) =>
-                                                    item.institute === value &&
-                                                    item.branch === branch,
-                                            )
-                                        )
-                                            setBranch('All branches');
-                                    }}
-                                    options={[
-                                        {
-                                            value: 'All institutes',
-                                            label: 'All institutes',
-                                        },
-                                        ...institutes.map((name) => ({
-                                            value: name,
-                                            label: name,
-                                        })),
-                                    ]}
-                                    placeholder="All institutes"
-                                    searchPlaceholder="Search institutes..."
-                                />
-                            </div>
-                        </label>
-                        <label className="min-w-0 text-xs font-medium text-slate-600">
-                            Branch
-                            <div className="mt-1.5">
-                                <SearchableFormSelect
-                                    value={branch}
-                                    onChange={setBranch}
-                                    options={[
-                                        {
-                                            value: 'All branches',
-                                            label: 'All branches',
-                                        },
-                                        ...availableBranches.map((name) => ({
-                                            value: name,
-                                            label: name,
-                                        })),
-                                    ]}
-                                    placeholder="All branches"
-                                    searchPlaceholder="Search branches..."
-                                    emptyMessage="No branches found for this institute."
-                                />
-                            </div>
-                        </label>
-                        <label className="min-w-0 text-xs font-medium text-slate-600">
-                            Search resources and activity
-                            <span className="relative mt-1.5 block">
-                                <Search
-                                    size={16}
-                                    className="absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
-                                />
-                                <input
-                                    value={search}
-                                    onChange={(event) =>
-                                        setSearch(event.target.value)
-                                    }
-                                    placeholder="Item, code, category, or activity"
-                                    className={`${inputClass} pl-9`}
-                                />
-                            </span>
-                        </label>
+                    <section className={`${panelClass} grid gap-4 p-4 sm:grid-cols-2`} aria-label="Inventory filters">
+                        <label className="text-xs font-medium text-slate-600">Branch<select value={branchFilter} onChange={(event) => setBranchFilter(event.target.value)} className={`${fieldClass} mt-1.5`}><option value="">All branches</option>{options.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+                        <label className="text-xs font-medium text-slate-600">Search inventory<span className="relative mt-1.5 block"><Search size={16} className="absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Item name or code" className={`${fieldClass} pl-9`} /></span></label>
                     </section>
 
-                    <section
-                        className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
-                        aria-labelledby="inventory-items-title"
-                    >
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-5">
-                            <div>
-                                <h2
-                                    id="inventory-items-title"
-                                    className="font-semibold text-[#17375C]"
-                                >
-                                    Resources and stock
-                                </h2>
-                                <p className="mt-1 text-xs text-slate-500">
-                                    {filteredItems.length} resources matching
-                                    the selected locations
-                                </p>
-                            </div>
-                        </div>
-                        <div className="overflow-x-auto">
-                            <table className="w-full min-w-[900px] text-left text-sm">
-                                <thead className="bg-slate-50 text-xs text-slate-500">
-                                    <tr>
-                                        {[
-                                            'Resource',
-                                            'Category',
-                                            'Institute',
-                                            'Branch',
-                                            'Quantity',
-                                            'Stock status',
-                                        ].map((label) => (
-                                            <th
-                                                key={label}
-                                                className="px-5 py-3 font-medium whitespace-nowrap"
-                                            >
-                                                {label}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {filteredItems.map((item) => (
-                                        <tr key={item.id}>
-                                            <td className="px-5 py-4">
-                                                <p className="font-medium text-[#17375C]">
-                                                    {item.name}
-                                                </p>
-                                                <p className="mt-1 font-mono text-[11px] text-slate-500">
-                                                    {item.code}
-                                                </p>
-                                            </td>
-                                            <td className="px-5 py-4 text-slate-600">
-                                                {item.category}
-                                            </td>
-                                            <td className="px-5 py-4 text-slate-600">
-                                                {item.institute}
-                                            </td>
-                                            <td className="px-5 py-4 text-slate-600">
-                                                {item.branch}
-                                            </td>
-                                            <td className="px-5 py-4 font-semibold whitespace-nowrap text-slate-800 tabular-nums">
-                                                {item.quantity}{' '}
-                                                <span className="font-normal text-slate-500">
-                                                    {item.unit}
-                                                </span>
-                                            </td>
-                                            <td className="px-5 py-4">
-                                                <span
-                                                    className={`rounded-full px-2.5 py-1 text-xs font-medium ${item.quantity <= item.lowStockAt ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}
-                                                >
-                                                    {item.quantity <=
-                                                    item.lowStockAt
-                                                        ? 'Low stock'
-                                                        : 'In stock'}
-                                                </span>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                    {!filteredItems.length && (
-                                        <tr>
-                                            <td
-                                                colSpan={6}
-                                                className="px-5 py-10 text-center text-sm text-slate-500"
-                                            >
-                                                No inventory resources match
-                                                these filters.
-                                            </td>
-                                        </tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </section>
+                    <ResourceTable title="Stock resources" description="Quantity-based supplies and stock activity." rows={stocks} isAsset={false} onMove={(item) => { setTarget(item); setFormMode('movement'); setError(''); }} />
+                    <ResourceTable title="Tracked assets" description="Individually tracked equipment and their current locations." rows={assets} isAsset onMove={(item) => { setTarget(item); setFormMode('movement'); setError(''); }} />
 
-                    <section
-                        className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
-                        aria-labelledby="inventory-activity-title"
-                    >
-                        <div className="border-b border-slate-100 px-6 py-5">
-                            <h2
-                                id="inventory-activity-title"
-                                className="font-semibold text-[#17375C]"
-                            >
-                                Stock activity
-                            </h2>
-                            <p className="mt-1 text-xs text-slate-500">
-                                Recent resource registration, stock receipts,
-                                and stock issues.
-                            </p>
-                        </div>
-                        <div className="overflow-x-auto">
-                            <table className="w-full min-w-[1000px] text-left text-sm">
-                                <thead className="bg-slate-50 text-xs text-slate-500">
-                                    <tr>
-                                        {[
-                                            'Date',
-                                            'Activity',
-                                            'Resource',
-                                            'Institute / branch',
-                                            'Quantity',
-                                            'Recorded by',
-                                            'Note',
-                                        ].map((label) => (
-                                            <th
-                                                key={label}
-                                                className="px-5 py-3 font-medium whitespace-nowrap"
-                                            >
-                                                {label}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {filteredActivities.map((activity) => (
-                                        <tr key={activity.id}>
-                                            <td className="px-5 py-4 whitespace-nowrap text-slate-600">
-                                                {formatDate(activity.date)}
-                                            </td>
-                                            <td className="px-5 py-4">
-                                                <ActivityBadge
-                                                    action={activity.action}
-                                                />
-                                            </td>
-                                            <td className="px-5 py-4">
-                                                <p className="font-medium text-slate-800">
-                                                    {activity.itemName}
-                                                </p>
-                                                <p className="mt-1 font-mono text-[11px] text-slate-500">
-                                                    {activity.code}
-                                                </p>
-                                            </td>
-                                            <td className="px-5 py-4">
-                                                <p className="text-slate-700">
-                                                    {activity.institute}
-                                                </p>
-                                                <p className="mt-1 text-xs text-slate-500">
-                                                    {activity.branch}
-                                                </p>
-                                            </td>
-                                            <td className="px-5 py-4 whitespace-nowrap tabular-nums">
-                                                {activity.action ===
-                                                'stock_removed'
-                                                    ? '−'
-                                                    : '+'}
-                                                {activity.quantity}{' '}
-                                                {activity.unit}
-                                            </td>
-                                            <td className="px-5 py-4 whitespace-nowrap text-slate-600">
-                                                {activity.actor}
-                                            </td>
-                                            <td className="px-5 py-4 text-slate-600">
-                                                {activity.note}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                    {!filteredActivities.length && (
-                                        <tr>
-                                            <td
-                                                colSpan={7}
-                                                className="px-5 py-10 text-center text-sm text-slate-500"
-                                            >
-                                                No inventory activity matches
-                                                these filters.
-                                            </td>
-                                        </tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
+                    <section className={`${panelClass} overflow-hidden`} aria-labelledby="inventory-activity-title">
+                        <div className="border-b border-slate-100 px-5 py-4"><h2 id="inventory-activity-title" className="font-semibold text-[#17375C]">Inventory movement history</h2><p className="mt-1 text-xs text-slate-500">Receipts, issues, transfers, registrations, and retirements.</p></div>
+                        {loading ? <p role="status" className="p-6 text-sm text-slate-500">Loading inventory…</p> : inventory.movements.length === 0 ? <EmptyState>There are no inventory movements to show.</EmptyState> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Date', 'Type', 'Resource', 'Movement', 'From', 'To', 'Quantity', 'Reason', 'Recorded by'].map((label) => <th key={label} className="px-4 py-3 font-medium whitespace-nowrap">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{inventory.movements.map((movement) => <tr key={movement.id}><td className="px-4 py-3 whitespace-nowrap">{formatDate(movement.movement_date)}</td><td className="px-4 py-3 capitalize">{movement.kind}</td><td className="px-4 py-3"><p className="font-medium">{movement.item_name}</p><p className="font-mono text-[11px] text-slate-500">{movement.item_code}</p></td><td className="px-4 py-3 capitalize">{movement.movement_type.replaceAll('_', ' ')}</td><td className="px-4 py-3">{movement.source_branch ?? '—'}</td><td className="px-4 py-3">{movement.destination_branch ?? '—'}</td><td className="px-4 py-3 tabular-nums">{movement.quantity} {movement.unit}</td><td className="max-w-56 px-4 py-3 whitespace-normal">{movement.reason}</td><td className="px-4 py-3">{movement.recorded_by ?? '—'}</td></tr>)}</tbody></table></div>}
                     </section>
                 </div>
             </main>
+            {formMode && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) { setFormMode(null); setTarget(null); setError(''); } }}><section role="dialog" aria-modal="true" aria-labelledby="inventory-form-title" className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-7"><header className="flex items-start justify-between gap-3"><div><h2 id="inventory-form-title" className="text-lg font-semibold text-[#17375C]">{formMode === 'stock' ? 'Add stock resource' : formMode === 'asset' ? 'Register tracked asset' : `${target?.name} movement`}</h2><p className="mt-1 text-xs text-slate-500">{formMode === 'movement' ? 'Record a quantity change, transfer, or asset retirement.' : 'Complete the item details and branch location.'}</p></div><button type="button" onClick={() => { setFormMode(null); setTarget(null); setError(''); }} className="rounded-lg px-3 py-1 text-slate-500 hover:bg-slate-100">Close</button></header>
+                {error && <div className="mt-4"><StatusMessage variant="error">{error}</StatusMessage></div>}
+                <form onSubmit={submit} className="mt-5 grid gap-4 sm:grid-cols-2">
+                    {formMode === 'stock' && <>
+                        <FormInput name="item_code" label="Item code" required /> <FormInput name="item_name" label="Resource name" required />
+                        <FormSelectField name="branch_id" label="Branch" options={options.branches} required /> <FormSelectField name="stock_category_id" label="Category" options={options.stock_categories} />
+                        <FormInput name="unit" label="Unit (e.g. boxes, reams)" required /> <FormInput name="reorder_level" label="Low stock threshold" type="number" min="0" step="0.001" />
+                        <FormInput name="starting_quantity" label="Opening quantity" type="number" min="0.001" step="0.001" /> <FormInput name="unit_cost" label="Unit cost" type="number" min="0" step="0.01" />
+                        <FormTextarea name="notes" label="Notes" />
+                    </>}
+                    {formMode === 'asset' && <>
+                        <FormInput name="asset_code" label="Asset code" required /> <FormInput name="name" label="Asset name" required />
+                        <FormSelectField name="asset_category_id" label="Category" options={options.asset_categories} required /> <FormSelectField name="branch_id" label="Branch" options={options.branches} required />
+                        <FormInput name="unit" label="Unit" value="unit" required /> <FormInput name="purchase_cost" label="Purchase cost" type="number" min="0" step="0.01" required />
+                        <FormSelectField name="room_id" label="Room (optional)" options={options.rooms.map((room) => ({ id: room.id, name: `${options.branches.find((branch) => branch.id === room.branch_id)?.name ?? ''} · ${room.name}` }))} />
+                        <FormInput name="brand" label="Brand" /> <FormInput name="model" label="Model" /> <FormInput name="serial_number" label="Serial number" />
+                        <FormInput name="purchase_date" label="Purchase date" type="date" /> <FormInput name="warranty_expires_on" label="Warranty expires" type="date" />
+                        <FormInput name="condition" label="Condition" value="good" required /> <FormInput name="status" label="Status" value="active" required /> <FormTextarea name="notes" label="Notes" />
+                    </>}
+                    {formMode === 'movement' && target && (target.status === undefined ? <>
+                        <FormSelectField name="movement_type" label="Action" options={[{ id: 'add', name: 'Add stock' }, { id: 'remove', name: 'Remove stock' }, { id: 'transfer', name: 'Transfer to branch' }]} required />
+                        <FormInput name="quantity" label={`Quantity (${target.unit})`} type="number" min="0.001" step="0.001" required />
+                        <FormSelectField name="destination_branch_id" label="Destination branch (for transfer)" options={options.branches.filter((branch) => branch.id !== target.branch_id)} />
+                        <FormInput name="unit_cost" label="Unit cost (optional)" type="number" min="0" step="0.01" />
+                        <FormInput name="movement_date" label="Movement date" type="date" /> <FormInput name="reason" label="Reason" required /> <FormTextarea name="notes" label="Notes" />
+                    </> : <>
+                        <FormSelectField name="movement_type" label="Action" options={[{ id: 'transfer', name: 'Transfer to branch' }, { id: 'retire', name: 'Retire asset' }]} required />
+                        <FormSelectField name="destination_branch_id" label="Destination branch (for transfer)" options={options.branches.filter((branch) => branch.id !== target.branch_id)} />
+                        <FormInput name="movement_date" label="Movement date" type="date" /> <FormInput name="reason" label="Reason" required /> <FormTextarea name="notes" label="Notes" />
+                    </>)}
+                    <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" disabled={busy} onClick={() => { setFormMode(null); setTarget(null); setError(''); }} className="h-10 rounded-xl px-4 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button><button type="submit" disabled={busy} className="h-10 rounded-xl bg-[#17375C] px-5 text-sm font-semibold text-white disabled:opacity-60">{busy ? 'Saving…' : 'Save'}</button></div>
+                </form></section></div>}
         </AppLayout>
     );
 }
 
-/** Render a compact summary tile with optional low-stock emphasis. */
-function SummaryCard({
-    label,
-    value,
-    icon,
-    warning = false,
-}: {
-    label: string;
-    value: string;
-    icon: React.ReactNode;
-    warning?: boolean;
-}) {
-    return (
-        <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5">
-            <span
-                className={`rounded-xl p-3 ${warning ? 'bg-amber-50 text-amber-700' : 'bg-teal-50 text-teal-700'}`}
-            >
-                {icon}
-            </span>
-            <div>
-                <p className="text-xs text-slate-500">{label}</p>
-                <p className="mt-1 text-xl font-semibold text-[#17375C]">
-                    {value}
-                </p>
-            </div>
-        </div>
-    );
+function ResourceTable({ title, description, rows, isAsset, onMove }: { title: string; description: string; rows: ResourceItem[]; isAsset: boolean; onMove: (item: ResourceItem) => void }) {
+    return <section className={`${panelClass} overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h2 className="font-semibold text-[#17375C]">{title}</h2><p className="mt-1 text-xs text-slate-500">{description}</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{rows.length}</span></div>{rows.length === 0 ? <EmptyState>No matching {isAsset ? 'assets' : 'stock resources'} found.</EmptyState> : <div className="overflow-x-auto"><table className="w-full min-w-[780px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Resource', 'Category', 'Branch / location', isAsset ? 'Condition' : 'Quantity', isAsset ? 'Status' : 'Stock level', 'Action'].map((label) => <th key={label} className="px-4 py-3 font-medium whitespace-nowrap">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.map((item) => <tr key={item.id}><td className="px-4 py-3"><p className="font-medium text-[#17375C]">{item.name}</p><p className="font-mono text-[11px] text-slate-500">{item.code}</p></td><td className="px-4 py-3">{item.category}</td><td className="px-4 py-3">{item.branch}{item.room ? <span className="block text-xs text-slate-500">{item.room}</span> : null}</td><td className="px-4 py-3">{isAsset ? item.condition : `${item.quantity} ${item.unit}`}</td><td className="px-4 py-3">{isAsset ? item.status : <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.low_stock ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{item.low_stock ? 'Low stock' : 'In stock'}</span>}</td><td className="px-4 py-3"><button type="button" onClick={() => onMove(item)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-[#17375C] hover:bg-slate-50"><ArrowLeftRight size={14} />{isAsset ? 'Move / retire' : 'Adjust stock'}</button></td></tr>)}</tbody></table></div>}</section>;
 }
 
-/** Label the ledger event type without hiding the signed quantity from users. */
-function ActivityBadge({ action }: { action: InventoryActivity['action'] }) {
-    const style =
-        action === 'stock_removed'
-            ? 'bg-rose-50 text-rose-700'
-            : action === 'stock_added'
-              ? 'bg-emerald-50 text-emerald-700'
-              : 'bg-sky-50 text-sky-700';
-    const label =
-        action === 'stock_removed'
-            ? 'Stock removed'
-            : action === 'stock_added'
-              ? 'Stock added'
-              : 'New resource';
+function SummaryCard({ label, value, icon, warning = false }: { label: string; value: number; icon: React.ReactNode; warning?: boolean }) {
+    return <div className={`${panelClass} flex items-center gap-4 p-5`}><span className={`rounded-xl p-3 ${warning ? 'bg-amber-50 text-amber-700' : 'bg-teal-50 text-teal-700'}`}>{icon}</span><div><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-[#17375C]">{value}</p></div></div>;
+}
 
-    return (
-        <span
-            className={`rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap ${style}`}
-        >
-            {label}
-        </span>
-    );
+function FormInput({ name, label, type = 'text', required = false, value, min, step }: { name: string; label: string; type?: string; required?: boolean; value?: string; min?: string; step?: string }) {
+    return <label className="text-xs font-medium text-slate-600">{label}<input className={`${fieldClass} mt-1.5`} name={name} type={type} defaultValue={value} required={required} min={min} step={step} /></label>;
+}
+
+function FormSelectField({ name, label, options, required = false }: { name: string; label: string; options: Array<{ id: number | string; name: string }>; required?: boolean }) {
+    return <label className="text-xs font-medium text-slate-600">{label}<select className={`${fieldClass} mt-1.5`} name={name} required={required} defaultValue=""><option value="">Select {label.toLowerCase()}</option>{options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>;
+}
+
+function FormTextarea({ name, label }: { name: string; label: string }) {
+    return <label className="text-xs font-medium text-slate-600 sm:col-span-2">{label}<textarea className="mt-1.5 min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-teal-600" name={name} /></label>;
+}
+
+function EmptyState({ children }: { children: string }) {
+    return <p className="px-5 py-10 text-center text-sm text-slate-500">{children}</p>;
+}
+
+function compact(values: Record<string, FormDataEntryValue>): Record<string, FormDataEntryValue> {
+    return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
+}
+
+function apiMessage(error: unknown, fallback: string): string {
+    return error instanceof ApiRequestError ? error.message : fallback;
+}
+
+function formatDate(value: string): string {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(parsed);
 }
