@@ -6,30 +6,49 @@ use App\Models\Academy\Course;
 use App\Models\Academy\CoursePriceVersion;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /** Maintains approved default course fees while preserving each historical version. */
 class CourseFeeControlService
 {
-    /** @return LengthAwarePaginator<int, Course> */
+    /** Return compact search results, not the course's complete fee history. */
     public function searchCourses(?string $search, int $perPage = 20): LengthAwarePaginator
     {
-        return Course::query()
+        $today = CarbonImmutable::today();
+        $courses = DB::table('courses')
             ->when(filled($search), function ($query) use ($search): void {
                 $term = '%'.mb_strtolower(trim((string) $search)).'%';
                 $query->where(fn ($courses) => $courses
-                    ->whereRaw('LOWER(name) LIKE ?', [$term])
-                    ->orWhereRaw('LOWER(code) LIKE ?', [$term]));
-            })
-            ->with('institute:id,name')
-            ->with(['priceVersions' => fn ($prices) => $prices
-                ->whereNull('branch_id')
-                ->where('status', 'approved')
-                ->orderByDesc('effective_from')
-                ->orderByDesc('version_number')])
-            ->orderBy('name')
-            ->paginate(min(max($perPage, 1), 100));
+                    ->whereRaw('LOWER(courses.name) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(courses.code) LIKE ?', [$term]));
+            });
+
+        // Count without the display joins; the result query fetches one current fee per course.
+        $total = (clone $courses)->count();
+        $currentFeeId = DB::table('course_price_versions')->select('id')
+            ->whereColumn('course_id', 'courses.id')->whereNull('branch_id')->where('status', 'approved')
+            ->where('effective_from', '<=', $today->endOfDay()->toDateTimeString())
+            ->where(fn ($query) => $query->whereNull('effective_to')->orWhere('effective_to', '>=', $today->toDateString()))
+            ->orderByDesc('effective_from')->orderByDesc('version_number')->limit(1);
+
+        return $courses->leftJoin('institutes', 'institutes.id', '=', 'courses.institute_id')
+            ->leftJoin('course_price_versions as fee', fn (JoinClause $join) => $join->where('fee.id', '=', $currentFeeId))
+            ->select(['courses.id', 'courses.code', 'courses.name', 'courses.institute_id', 'institutes.name as institute_name',
+                'fee.id as fee_id', 'fee.version_number', 'fee.amount', 'fee.effective_from', 'fee.effective_to'])
+            ->orderBy('courses.name')->orderBy('courses.id')
+            ->paginate(min(max($perPage, 1), 100), total: $total)
+            ->through(fn ($row): array => [
+                'id' => (int) $row->id, 'code' => $row->code, 'name' => $row->name,
+                'institute' => $row->institute_name === null ? null : ['id' => (int) $row->institute_id, 'name' => $row->institute_name],
+                'price_versions' => $row->fee_id === null ? [] : [[
+                    'id' => (int) $row->fee_id, 'version_number' => (int) $row->version_number,
+                    'amount' => number_format((float) $row->amount, 2, '.', ''), 'branch_id' => null, 'status' => 'approved',
+                    'effective_from' => substr($row->effective_from, 0, 10),
+                    'effective_to' => $row->effective_to === null ? null : substr($row->effective_to, 0, 10),
+                ]],
+            ]);
     }
 
     public function updateDefaultFee(Course $course, string $amount, int $approvedBy): CoursePriceVersion

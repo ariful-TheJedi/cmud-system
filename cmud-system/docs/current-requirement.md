@@ -257,19 +257,32 @@ it looks cleaner) i hope u understannd
  - user can update a billing item without removing the old item price(every update of item price is recorded)
  - after making the api then implement it  with ui
 
-## Works Need to be done
-1. update the policy and business logic for enrollment in the backend system
- (make logic that make id auto, provide on input filed user can update it then submit the enrollment)
 
 
-2. Complete the setting portion
-   - profile
-   - usercontroll
-   - finance
-   - academy
+
+
+2. Complete the setting portion(pending...)
+
+# usercontroll page
+ - admin can assign different user differetn page
+ - page access could be limiter
+ - we can restrict api route as well the frontend route
+ - we need to scan all apit route(crud - which user got which access)
+
+
+
+
+
+# profile
+  - update email address
+  - name,pass, image etc...
+
+
 
 
 3. Bkash Payment integration
+  - make different folder or module that take phone no from the databse
+  - learn how to implement bkash gate way to verified trnajection id and pyment amaount
 
 4. Dashborad
 

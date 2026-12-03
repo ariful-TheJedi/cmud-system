@@ -4,7 +4,11 @@ use App\Models\Academy\Course;
 use App\Models\Academy\CoursePriceVersion;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
+use App\Modules\Finance\Services\CourseFeeControlService;
+use App\Modules\Institute\Services\Institute\InstituteBrandingService;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -92,4 +96,63 @@ it('rejects zero or malformed course fees', function (): void {
         ->putJson("/api/v1/academic-fees/courses/{$course->id}/fee", ['amount' => '0'])
         ->assertUnprocessable()
         ->assertJsonValidationErrors('amount');
+});
+
+it('returns only the current approved default fee instead of loading price history', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-03 12:00:00'));
+    $course = createFeeControlCourse('AFEE-CURRENT', 'Current Fee Course');
+    $prices = [
+        ['amount' => '5000.00', 'effective_from' => '2026-01-01', 'effective_to' => '2026-12-02', 'status' => 'approved'],
+        ['amount' => '6000.00', 'effective_from' => '2026-12-03', 'effective_to' => '2026-12-31', 'status' => 'approved'],
+        ['amount' => '7000.00', 'effective_from' => '2027-01-01', 'effective_to' => null, 'status' => 'approved'],
+        ['amount' => '8000.00', 'effective_from' => '2026-12-03', 'effective_to' => null, 'status' => 'draft'],
+    ];
+    foreach ($prices as $index => $price) {
+        $course->priceVersions()->create([...$price, 'version_number' => $index + 1]);
+    }
+    $response = $this->actingAs(createFeeControlUser())->getJson('/api/v1/academic-fees/courses?search=current')
+        ->assertOk()->assertJsonCount(1, 'data.0.price_versions')
+        ->assertJsonPath('data.0.price_versions.0.amount', '6000.00')
+        ->assertJsonPath('data.0.price_versions.0.effective_from', '2026-12-03')
+        ->assertJsonPath('data.0.price_versions.0.effective_to', '2026-12-31');
+    expect($response->json('data.0'))->not->toHaveKeys(['description', 'created_at', 'updated_at']);
+    expect($response->json('data.0.price_versions.0'))->not->toHaveKeys(['notes', 'approved_by', 'approved_at']);
+    expect($course->priceVersions()->count())->toBe(4);
+});
+
+it('keeps partial name and code searches case insensitive with stable pagination', function (): void {
+    $alpha = createFeeControlCourse('SEARCH-ALPHA', 'Alpha Medical Course');
+    $beta = $alpha->replicate();
+    $beta->fill(['code' => 'SEARCH-BETA', 'name' => 'Beta Medical Course'])->save();
+    $this->actingAs(createFeeControlUser())->getJson('/api/v1/academic-fees/courses?search=MEDIC&per_page=1&page=2')
+        ->assertOk()->assertJsonPath('total', 2)->assertJsonPath('current_page', 2)
+        ->assertJsonPath('last_page', 2)->assertJsonPath('data.0.id', $beta->id)
+        ->assertJsonPath('data.0.price_versions', []);
+    $this->getJson('/api/v1/academic-fees/courses?search=ch-alp')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $alpha->id);
+    $this->getJson('/api/v1/academic-fees/courses?search=no-match')->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('total', 0);
+});
+
+it('fetches matching courses and their current fees with two queries regardless of result count', function (): void {
+    $course = createFeeControlCourse('FAST-ONE', 'Fast Course One');
+    foreach (['Two', 'Three', 'Four'] as $name) {
+        $copy = $course->replicate();
+        $copy->fill(['code' => 'FAST-'.strtoupper($name), 'name' => 'Fast Course '.$name])->save();
+    }
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+    try {
+        $results = app(CourseFeeControlService::class)->searchCourses('fast', 100);
+        $queryCount = count(DB::getQueryLog());
+    } finally {
+        DB::disableQueryLog();
+    }
+    expect($results->total())->toBe(4);
+    expect($queryCount)->toBe(2);
+});
+
+it('skips page branding for JSON searches while keeping authentication', function (): void {
+    $this->mock(InstituteBrandingService::class)->shouldNotReceive('get');
+    $this->getJson('/api/v1/academic-fees/courses?search=fee')->assertUnauthorized();
+    createFeeControlCourse('AFEE-JSON', 'JSON Fee Course');
+    $this->actingAs(createFeeControlUser())->getJson('/api/v1/academic-fees/courses?search=json')->assertOk()->assertJsonCount(1, 'data');
 });

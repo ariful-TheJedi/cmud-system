@@ -190,6 +190,19 @@ For phone-based student identity lookup without enrollment, run `php artisan db:
 
 ## 7. Scenario linkage and fixed sample records
 
+### Shared student expense catalog (2026-12-03)
+
+- Entry point: `php artisan db:seed --class="Database\Seeders\Finance\StudentExpenseCatalogSeeder"`.
+- Purpose: populate `/finance/academic-control` through the real `GET /api/v1/academic-expenses` endpoint (scenario `SD-FIN-009`).
+- Tables: six `student_expense_types` and eight `student_expense_price_versions`; `institute_id`, `branch_id`, `course_id`, and `course_stage_id` are null for this shared catalog. The nullable-institute migration must already be applied.
+- Dependency: an active existing `core.operator@example.invalid` user is resolved as the sample approver. No user, institute, branch, bill, or payment is created by this seeder.
+- Stable codes: `DEV-EXP-EXAM`, `DEV-EXP-CERT`, `DEV-EXP-LAB`, `DEV-EXP-ID`, `DEV-EXP-TRANSCRIPT`, and `DEV-EXP-FILE`. Versions and dates are fixed and do not move on reruns.
+- Insertion order: resolve the approver, then insert missing types and their predefined prices in one transaction. Existing institute-owned records are outside this seeder's ownership.
+- Safety: local/testing only, no factories, no default `DatabaseSeeder` registration. Existing shared codes (including manually edited seeded records) are skipped in full, without updates or added price versions.
+- Expected clean-run deltas: +6 types, +8 prices (7 approved, 1 draft); rerun deltas: zero. Case-insensitive existing-code matches are skipped. The seeder reports inserted and skipped type/price counts.
+- Verification: isolated Pest tests for data shape, effective pricing, API output, reruns, preservation, missing dependencies, and environment guard; compare development database counts and price periods after execution.
+- Observed on 2026-12-03: local PostgreSQL first run inserted 6 types / 8 prices and updated 0; rerun inserted/updated 0. Original catalog rows and unrelated transaction counts were preserved. Shared catalog service returns 6 types / 8 prices. Dedicated Pest verification passed (6 tests, 44 assertions); details are recorded in `SD-FIN-009`.
+
 `SEED_SCENARIOS.md` is authoritative for scenarios. For each scenario, seeders must provide:
 
 1. Stable scenario ID (documentation), a real lookup key in each affected table, and the parent chain.

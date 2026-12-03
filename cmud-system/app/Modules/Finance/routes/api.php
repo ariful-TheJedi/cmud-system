@@ -4,6 +4,7 @@ use App\Modules\Finance\Controllers\InstituteBill\InstituteBillController;
 use App\Modules\Finance\Controllers\InstituteOtherBill\InstituteOtherBillController;
 use App\Modules\Finance\Controllers\CourseFeeControlController;
 use App\Modules\Finance\Controllers\StudentPaymentController;
+use App\Modules\Finance\Controllers\StudentExpenseControlController;
 use App\Http\Middleware\RequireBillingBranch;
 use Illuminate\Support\Facades\Route;
 
@@ -11,9 +12,22 @@ require __DIR__.'/../InstituteBillingControl/Routes/api.php';
 
 // Academic fee changes use the authenticated session user for approval history.
 Route::prefix('academic-fees')->name('academic-fees.')->middleware(['web', 'auth'])->group(function (): void {
-    Route::get('/courses', [CourseFeeControlController::class, 'index'])->name('courses.index');
+    // This is a JSON lookup; avoid page-branding schema queries while retaining session auth.
+    Route::get('/courses', [CourseFeeControlController::class, 'index'])
+        ->withoutMiddleware(\App\Http\Middleware\HandleInertiaRequests::class)->name('courses.index');
     Route::put('/courses/{course}/fee', [CourseFeeControlController::class, 'update'])->name('courses.fee.update');
 });
+
+// Shared student expense setup uses the same authenticated session as academic fee control.
+Route::prefix('academic-expenses')->name('academic-expenses.')->middleware(['web', 'auth'])
+    ->controller(StudentExpenseControlController::class)->group(function (): void {
+        Route::get('/', 'index')->name('index');
+        Route::post('/', 'store')->name('store');
+        Route::put('/{expenseType}', 'update')->whereNumber('expenseType')->name('update');
+        Route::post('/{expenseType}/prices', 'storePrice')->whereNumber('expenseType')->name('prices.store');
+        Route::put('/{expenseType}/prices/{price}', 'updatePrice')->whereNumber('expenseType')->whereNumber('price')->name('prices.update');
+        Route::post('/{expenseType}/prices/{price}/approve', 'approvePrice')->whereNumber('expenseType')->whereNumber('price')->name('prices.approve');
+    });
 
 // Student receipts remain session-authenticated and branch-scoped at the route and query layers.
 Route::middleware(['web', 'auth', RequireBillingBranch::class])->group(function (): void {

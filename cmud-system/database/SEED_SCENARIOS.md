@@ -55,6 +55,7 @@ For a new feature, add or update scenarios here rather than adding detailed scen
 | SD-FIN-006 | Finance | Institute expense and associated payment | Consistent bill/expense payment status | DB-verified |
 | SD-FIN-007 | Finance | Transfer between financial accounts | Transfer links and ledger totals are coherent | DB-verified |
 | SD-FIN-008 | Finance | Institute other income bill and payment | Income payment correctly belongs to bill | DB-verified |
+| SD-FIN-009 | Finance | Shared student expense catalog | Six types and eight price versions populate Academic Finance Control | DB-verified; API-tested in isolation |
 | SD-SEC-001 | Access | Authorized development user | Allowed action succeeds through actual permission checks | Seeded |
 | SD-SEC-002 | Access | Restricted development user | Unauthorized action denied by actual route policy | Seeded |
 | SD-SEC-003 | Auditing | Auditable state change | Genuine audit behavior recorded when implemented | Blocked: no audit writer |
@@ -325,6 +326,30 @@ The following examples define proposed inputs and outcomes, not verified busines
 - **Expected:** Appropriate actor, target, action and timestamp if auditing is implemented; otherwise keep application behavior **Pending** until an audit writer exists.
 
 ## 5. Repeatable scenario template for future features
+
+### SD-FIN-009 - Shared student expense catalog
+
+- **Feature / route:** `/finance/academic-control`, `GET /api/v1/academic-expenses`.
+- **Seeder:** `Database\Seeders\Finance\StudentExpenseCatalogSeeder` (standalone; local/testing only).
+- **Tables / dependency:** `student_expense_types`, `student_expense_price_versions`, and the existing active `core.operator@example.invalid` approver in `users`.
+- **Dataset:** Fictional BDT prices below. All type institute ownership and price branch/course/stage scopes are null.
+
+| Stable code | Expense type | Price versions |
+|---|---|---|
+| DEV-EXP-EXAM | Examination fee | v1: 800.00, approved from 2026-11-01, no end |
+| DEV-EXP-CERT | Certificate fee | v1: 500.00, approved 2026-11-01 through 2026-11-30; v2: 600.00, approved 2026-12-01 through 2026-12-31; v3: 650.00, approved from 2027-01-01, no end |
+| DEV-EXP-LAB | Lab materials | v1: 1200.00, draft from 2026-12-03, no end; no approver or approval timestamp |
+| DEV-EXP-ID | Replacement ID card | v1: 200.00, approved from 2026-11-01, no end |
+| DEV-EXP-TRANSCRIPT | Transcript fee | v1: 400.00, approved from 2026-12-01, no end |
+| DEV-EXP-FILE | Printed file pack (inactive) | v1: 150.00, approved from 2026-11-01, no end |
+
+- **Expected on 2026-12-03:** 6 types, 8 prices; 4 active types with current approved prices, 1 active draft-only type, 1 inactive type; certificate current price 600.00 and scheduled next price 650.00. Historical and scheduled labels follow the viewer's business date; the dates remain fixed on future reruns.
+- **Financial scope:** No student charges or receipts are generated; `student_expenses`, `student_other_payments`, and tuition records remain unchanged.
+- **Rerun behavior:** If a shared code already exists, skip its entire type and price history. Preserve manual edits and new versions; do not restore seed values or append missing seed versions to an existing item. Atomic insertion prevents incomplete new seed groups.
+- **Verify:** Run the seeder twice, compare all existing catalog rows and counts, check approved periods for overlaps, and inspect the authenticated catalog API. Open the page to review the type list and expandable price history; manual browser verification remains separate.
+- **Verification completed (2026-12-03):** Executed only this seeder on local PostgreSQL `127.0.0.1`, database `cmud_system`. First run inserted 6 types and 8 prices, updated 0; second run inserted/updated 0 and skipped all 6 types / 8 predefined prices. Full catalog row comparisons confirmed the original 4 institute-owned types and 10 prices were preserved and rerun content was identical. Total table counts are now 10 types / 18 prices; the shared catalog service returns 6 types / 8 prices. Approved shared price ranges do not overlap; user, bill, receipt, and tuition-payment counts are unchanged.
+- **Pest result:** `tests/Feature/Database/StudentExpenseCatalogSeederTest.php`: 6 passed, 44 assertions, isolated SQLite `:memory:`. Covers API visibility, amounts/scopes/approver relationships, active/current prices, no overlaps or student transactions, future rerun preservation of manual edits, case-insensitive code collisions, missing/inactive approver, production guard, and atomic rollback on a simulated price-insert failure. No factories are used.
+- **Status:** DB-verified locally and API-tested in isolation. Manual browser/UI verification was not performed; refresh `/finance/academic-control` to inspect the seeded examples.
 
 Copy this section when adding a scenario:
 

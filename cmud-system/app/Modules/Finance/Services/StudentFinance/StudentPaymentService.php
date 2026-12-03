@@ -179,7 +179,7 @@ class StudentPaymentService
 
             $item = StudentExpenseType::query()
                 ->whereKey($data['student_expense_type_id'])
-                ->where('institute_id', $enrollment->course->institute_id)
+                ->where(fn (Builder $query) => $query->whereNull('institute_id')->orWhere('institute_id', $enrollment->course->institute_id))
                 ->where('is_active', true)
                 ->first();
 
@@ -330,12 +330,12 @@ class StudentPaymentService
     private function expenseOptions(Enrollment $enrollment): array
     {
         return StudentExpenseType::query()
-            ->where('institute_id', $enrollment->course->institute_id)
+            ->where(fn (Builder $query) => $query->whereNull('institute_id')->orWhere('institute_id', $enrollment->course->institute_id))
             ->where('is_active', true)
             ->orderBy('name')
             ->get()
             ->map(function (StudentExpenseType $item) use ($enrollment): ?array {
-                $price = $this->findEffectivePrice($item, $enrollment, now()->toDateString());
+                $price = $this->findEffectivePrice($item, $enrollment, Carbon::now('Asia/Dhaka')->toDateString());
                 if ($price === null) {
                     return null;
                 }
