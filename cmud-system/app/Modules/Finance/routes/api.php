@@ -5,10 +5,21 @@ use App\Modules\Finance\Controllers\InstituteOtherBill\InstituteOtherBillControl
 use App\Modules\Finance\Controllers\CourseFeeControlController;
 use App\Modules\Finance\Controllers\StudentPaymentController;
 use App\Modules\Finance\Controllers\StudentExpenseControlController;
+use App\Modules\Finance\Controllers\FinancialAccountController;
 use App\Http\Middleware\RequireBillingBranch;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/../InstituteBillingControl/Routes/api.php';
+require __DIR__.'/../MobileBanking/Bkash/Routes/api.php';
+
+// Account details have their own endpoints; transfer workflows remain separate for future use.
+Route::prefix('financial-accounts')->name('financial-accounts.')->middleware(['web', 'auth'])
+    ->controller(FinancialAccountController::class)->group(function (): void {
+        Route::get('/', 'index')->name('index');
+        Route::post('/', 'store')->name('store');
+        Route::put('/{financialAccount}', 'update')->whereNumber('financialAccount')->name('update');
+        Route::delete('/{financialAccount}', 'destroy')->whereNumber('financialAccount')->name('destroy');
+    });
 
 // Academic fee changes use the authenticated session user for approval history.
 Route::prefix('academic-fees')->name('academic-fees.')->middleware(['web', 'auth'])->group(function (): void {

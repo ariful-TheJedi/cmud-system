@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Modules\Security\Services\UserControl;
+namespace App\Modules\UserAccessControl\Services\UserAccessControl;
 
 use App\Models\Institute\Stuff;
 use App\Models\Institute\Branch;

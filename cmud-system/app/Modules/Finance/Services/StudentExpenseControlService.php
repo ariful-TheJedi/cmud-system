@@ -9,13 +9,19 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-/** Shared expense items and effective-dated prices, without extra catalog layers. */
+/** Global student expense items and effective-dated prices. */
 class StudentExpenseControlService
 {
+    private const PRICE_VERSION_RELATIONS = [
+        'priceVersions.approver:id,name',
+        'priceVersions.branch:id,name',
+        'priceVersions.course:id,name',
+        'priceVersions.courseStage:id,name',
+    ];
+
     public function index(): array
     {
-        return StudentExpenseType::query()->whereNull('institute_id')
-            ->with(['priceVersions.approver:id,name'])->orderBy('name')->get()
+        return StudentExpenseType::query()->with(self::PRICE_VERSION_RELATIONS)->orderBy('name')->get()
             ->map(fn (StudentExpenseType $item): array => $this->itemData($item))->all();
     }
 
@@ -28,12 +34,12 @@ class StudentExpenseControlService
                 if ($id === null) {
                     $item->code = $this->nextCode();
                 }
-                $item->fill(['institute_id' => null, 'name' => $data['name'], 'description' => $data['description'] ?? null, 'is_active' => $data['is_active']])->save();
+                $item->fill(['name' => $data['name'], 'description' => $data['description'] ?? null, 'is_active' => $data['is_active']])->save();
                 if ($id === null) {
                     $this->writePrice($item, null, $data, $userId);
                 }
 
-                return $this->itemData($item->load('priceVersions.approver:id,name'));
+                return $this->itemData($item->load(self::PRICE_VERSION_RELATIONS));
             }, attempts: 3);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['code' => 'Could not allocate an expense code. Please retry.']);
@@ -72,7 +78,7 @@ class StudentExpenseControlService
             }
             $this->writePrice($item, $price, $data, $userId);
 
-            return $this->itemData($item->load('priceVersions.approver:id,name'));
+            return $this->itemData($item->load(self::PRICE_VERSION_RELATIONS));
         });
     }
 
@@ -85,14 +91,14 @@ class StudentExpenseControlService
             $this->assertDraft($price);
             $this->activatePrice($item, $price, $userId);
 
-            return $this->itemData($item->load('priceVersions.approver:id,name'));
+            return $this->itemData($item->load(self::PRICE_VERSION_RELATIONS));
         });
     }
 
     private function lockItem(int $id): StudentExpenseType
     {
         // Serializing mutations on the parent keeps version allocation and date boundaries consistent.
-        return StudentExpenseType::query()->whereNull('institute_id')->whereKey($id)->lockForUpdate()->firstOrFail();
+        return StudentExpenseType::query()->whereKey($id)->lockForUpdate()->firstOrFail();
     }
 
     private function assertActive(StudentExpenseType $item): void
@@ -155,6 +161,9 @@ class StudentExpenseControlService
                 'id' => $price->id, 'student_expense_type_id' => $item->id, 'version_number' => $price->version_number,
                 'amount' => (string) $price->amount, 'effective_from' => $price->effective_from->toDateString(),
                 'effective_to' => $price->effective_to?->toDateString(), 'status' => $price->status,
+                'branch_id' => $price->branch_id, 'branch_name' => $price->branch?->name,
+                'course_id' => $price->course_id, 'course_name' => $price->course?->name,
+                'course_stage_id' => $price->course_stage_id, 'course_stage_name' => $price->courseStage?->name,
                 'approved_by' => $price->approver?->name, 'approved_at' => $price->approved_at?->toIso8601String(), 'notes' => $price->notes ?? '',
             ])->all()];
     }

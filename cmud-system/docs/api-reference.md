@@ -208,7 +208,7 @@ The module route file exists at `app/Modules/Finance/routes/api.php`, but it cur
 
 ## Security & User Access
 
-The module route file exists at `app/Modules/Security/routes/api.php`, but it currently registers no routes. Authentication and authorization middleware used by other routes are framework/application infrastructure, not routes exposed by this module file.
+The user-management route file is registered from `app/Modules/UserAccessControl/routes/api.php`. Authentication and authorization middleware used by other routes are framework/application infrastructure, not routes exposed by this module file.
 
 ## Routes outside the API
 

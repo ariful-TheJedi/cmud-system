@@ -23,8 +23,14 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
 import type { Auth } from "@/types/auth";
-import BillingPagination from './components/billing-pagination';
 
 type Student = {
     id: number;
@@ -33,6 +39,11 @@ type Student = {
     phone?: string | null;
     email?: string | null;
 };
+
+/** Keep the internal student-code prefix out of billing UI labels. */
+function displayStudentId(studentCode?: string | null): string {
+    return studentCode?.replace(/^stu/i, "") ?? "";
+}
 type Enrollment = {
     id: number;
     enrollment_code: string;
@@ -56,6 +67,7 @@ type Payment = {
     status: string;
     payment_method?: string | null;
     transaction_reference?: string | null;
+    payer_phone?: string | null;
     notes?: string | null;
     recorded_by_name?: string | null;
     source?: "tuition" | "expense";
@@ -68,7 +80,7 @@ type ExpenseOption = {
     price: {
         id: number;
         amount: string;
-    };
+    } | null;
 };
 type PaymentOptions = {
     payment_methods: {
@@ -200,9 +212,8 @@ export default function StudentBillWorkspace() {
     );
     const [registerMeta, setRegisterMeta] = useState({
         current_page: 1,
-        last_page: 1,
         per_page: 15,
-        total: 0,
+        has_more: false,
     });
     const [registerPage, setRegisterPage] = useState(1);
     const [registerFilter, setRegisterFilter] = useState("");
@@ -583,7 +594,7 @@ export default function StudentBillWorkspace() {
         printWindow.document
             .write(`<!doctype html><html><head><meta charset="utf-8"><title>Payment receipt ${escapeHtml(payment.payment_number)}</title><style>
             *{box-sizing:border-box}body{margin:0;color:#111827;font:12px Arial,sans-serif}.receipt{width:100%;padding:32px 40px}.header{display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #17375c;padding-bottom:18px}.brand img{display:block;width:auto;height:48px;max-width:190px;object-fit:contain;object-position:left}.brand p{margin:5px 0 0;color:#64748b;font-size:11px}.header-title{text-align:right}.header-title h1{margin:0;color:#17375c;font-size:22px}.header-title p{margin:5px 0 0;color:#64748b;font-size:10px;font-weight:bold;letter-spacing:.16em;text-transform:uppercase}.content{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:24px}.label{margin:0 0 8px;color:#64748b;font-size:10px;font-weight:bold;letter-spacing:.14em;text-transform:uppercase}.student-name{margin:0;font-size:15px;font-weight:bold}.student-extra{margin:5px 0 0;color:#475569;font-size:11px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:0;padding:13px;border:1px solid #e2e8f0;border-radius:6px}.meta dt{color:#64748b;font-size:9px}.meta dd{margin:3px 0 0;font-size:11px;font-weight:bold;overflow-wrap:anywhere}.items{margin-top:26px}.items-heading{display:flex;justify-content:space-between;align-items:end;margin-bottom:8px}.items-heading h2{margin:0;font-size:14px}.items-heading span{color:#64748b;font-size:10px}table{width:100%;border-collapse:collapse;font-size:11px}th{border-top:1px solid #cbd5e1;border-bottom:1px solid #cbd5e1;background:#f8fafc;padding:9px 10px;text-align:left}td{border-bottom:1px solid #e2e8f0;padding:12px 10px}th:last-child,td:last-child{text-align:right}.signatures{display:flex;justify-content:space-between;gap:48px;margin-top:58px}.signature-block{width:220px;text-align:center}.signature-name{min-height:16px;font-size:11px;font-weight:bold}.signature-line{margin-top:28px;border-top:1px solid #94a3b8;padding-top:7px;color:#475569;font-size:10px}.footer{margin-top:28px;border-top:1px solid #e2e8f0;padding-top:9px;color:#64748b;font-size:9px;text-align:center}@page{size:A4;margin:14mm}@media print{.receipt{padding:0}.header,.content,.items,table,.signatures,.footer{break-inside:avoid}}
-            </style></head><body><main class="receipt"><header class="header"><div class="brand"><img src="${logoUrl}" alt="${escapeHtml(branding?.name ?? "CMUD")} logo"><p>${escapeHtml(receiptBranchOffice)}</p>${branchContact.map((value) => `<p>${value}</p>`).join("")}</div><div class="header-title"><h1>PAYMENT RECEIPT</h1><p>Student payment record</p></div></header><section class="content"><div><h2 class="label">Student</h2><p class="student-name">${escapeHtml(receiptStudent?.full_name ?? "Student")}</p><p class="student-extra">Student ID: ${escapeHtml(receiptStudent?.student_code ?? "")}</p><p class="student-extra">Course: ${escapeHtml(receiptCourseName ?? "—")}</p><p class="student-extra">Batch: ${escapeHtml(receiptBatchName ?? "—")}</p></div><dl class="meta">${receiptMetadata}</dl></section><section class="items"><div class="items-heading"><h2>${escapeHtml(payment.description)}</h2><span>Currency: BDT</span></div><table><thead><tr><th>#</th><th>Payment detail</th><th>Amount received</th></tr></thead><tbody><tr><td>1</td><td>${escapeHtml(payment.category)} payment</td><td>${escapeHtml(money(payment.amount))}</td></tr></tbody></table></section><section class="signatures"><div class="signature-block"><div class="signature-name">${escapeHtml(issuer)}</div><div class="signature-line">Issued by / Signature</div></div></section></main><script>window.addEventListener('load',function(){window.focus();window.print();});window.addEventListener('afterprint',function(){window.close();});</script></body></html>`);
+            </style></head><body><main class="receipt"><header class="header"><div class="brand"><img src="${logoUrl}" alt="${escapeHtml(branding?.name ?? "CMUD")} logo"><p>${escapeHtml(receiptBranchOffice)}</p>${branchContact.map((value) => `<p>${value}</p>`).join("")}</div><div class="header-title"><h1>PAYMENT RECEIPT</h1><p>Student payment record</p></div></header><section class="content"><div><h2 class="label">Student</h2><p class="student-name">${escapeHtml(receiptStudent?.full_name ?? "Student")}</p><p class="student-extra">Student ID: ${escapeHtml(displayStudentId(receiptStudent?.student_code))}</p><p class="student-extra">Course: ${escapeHtml(receiptCourseName ?? "—")}</p><p class="student-extra">Batch: ${escapeHtml(receiptBatchName ?? "—")}</p></div><dl class="meta">${receiptMetadata}</dl></section><section class="items"><div class="items-heading"><h2>${escapeHtml(payment.description)}</h2><span>Currency: BDT</span></div><table><thead><tr><th>#</th><th>Payment detail</th><th>Amount received</th></tr></thead><tbody><tr><td>1</td><td>${escapeHtml(payment.category)} payment</td><td>${escapeHtml(money(payment.amount))}</td></tr></tbody></table></section><section class="signatures"><div class="signature-block"><div class="signature-name">${escapeHtml(issuer)}</div><div class="signature-line">Issued by / Signature</div></div></section></main><script>window.addEventListener('load',function(){window.focus();window.print();});window.addEventListener('afterprint',function(){window.close();});</script></body></html>`);
         printWindow.document.close();
     }
 
@@ -721,9 +732,6 @@ export default function StudentBillWorkspace() {
                                     className="font-semibold text-[#17375C]"
                                 >
                                     Student payment records
-                                    <span className="ml-2 text-sm font-normal text-slate-400">
-                                        {registerMeta.total} records
-                                    </span>
                                 </h2>
                                 <p className="mt-1 text-xs text-slate-500">
                                     Individual tuition and expense payments in
@@ -769,8 +777,7 @@ export default function StudentBillWorkspace() {
                                                 </p>
                                                 <p className="mt-1 text-xs whitespace-nowrap text-slate-500">
                                                     {
-                                                        record.student
-                                                            .student_code
+                                                        displayStudentId(record.student.student_code)
                                                     }
                                                 </p>
                                             </td>
@@ -781,8 +788,9 @@ export default function StudentBillWorkspace() {
                                                 {money(record.amount)}
                                             </td>
                                             <td className="px-5 py-4 text-xs whitespace-nowrap">
-                                                {record.payment_method ??
-                                                    "Cash"}
+                                                {record.payment_method?.trim().toLowerCase() === "mobile banking"
+                                                    ? "bKash"
+                                                    : record.payment_method ?? "Cash"}
                                             </td>
                                             <td className="px-5 py-4">
                                                 <span
@@ -847,7 +855,13 @@ export default function StudentBillWorkspace() {
                                 </tbody>
                             </table>
                         </div>
-                        <BillingPagination page={registerMeta.current_page} lastPage={registerMeta.last_page} perPage={registerMeta.per_page} total={registerMeta.total} loading={loadingRegister} recordLabel="payment records" onPageChange={setRegisterPage} />
+                        <footer className="flex items-center justify-between border-t border-slate-100 px-5 py-4 text-xs text-slate-500 sm:px-6">
+                            <span>Page {registerMeta.current_page}</span>
+                            <div className="flex items-center gap-2">
+                                <button type="button" disabled={loadingRegister || registerMeta.current_page <= 1} onClick={() => setRegisterPage((page) => Math.max(1, page - 1))} className="rounded-lg border border-slate-200 px-3 py-2 disabled:opacity-40">Previous</button>
+                                <button type="button" disabled={loadingRegister || !registerMeta.has_more} onClick={() => setRegisterPage((page) => page + 1)} className="rounded-lg border border-slate-200 px-3 py-2 disabled:opacity-40">Next</button>
+                            </div>
+                        </footer>
                     </section>
                 </div>
             </main>
@@ -896,13 +910,21 @@ export default function StudentBillWorkspace() {
                                     {loadingEnrollment ? "Checking student…" : "Find student"}
                                 </button>
                             </label>
-                            {student && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{student.full_name} · {student.student_code}</p>}
+                            {student && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{student.full_name} · {displayStudentId(student.student_code)}</p>}
                             {enrollments.length > 0 && (
                                 <label className="block text-xs font-medium text-slate-600">Enrollment
-                                    <select required value={paymentEnrollmentId ?? ""} onChange={(event) => choosePaymentEnrollment(Number(event.target.value))} className={field}>
-                                        <option value="">Choose an enrollment</option>
-                                        {enrollments.map((item) => <option key={item.id} value={item.id}>{item.course?.name ?? item.enrollment_code} · {item.branch?.name} · {item.enrollment_code}</option>)}
-                                    </select>
+                                    <Select required value={paymentEnrollmentId ? String(paymentEnrollmentId) : undefined} onValueChange={(value) => choosePaymentEnrollment(Number(value))}>
+                                        <SelectTrigger className={`${field} w-full`}>
+                                            <SelectValue placeholder="Choose an enrolled course" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {enrollments.map((item) => (
+                                                <SelectItem key={item.id} value={String(item.id)}>
+                                                    {item.course?.name ?? item.enrollment_code}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </label>
                             )}
                             {student && enrollments.length === 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">No running enrollments are available for this student in your branch.</p>}
@@ -940,34 +962,35 @@ export default function StudentBillWorkspace() {
                             </div>
                             <label className="block text-xs font-medium text-slate-600">
                                 Payment method
-                                <select
+                                <Select
                                     required
-                                    value={paymentForm.method_id}
-                                    onChange={(event) => {
+                                    value={paymentForm.method_id || undefined}
+                                    onValueChange={(value) => {
                                         setPaymentForm({
                                             ...paymentForm,
-                                            method_id: event.target.value,
+                                            method_id: value,
                                             reference: "",
                                             payer_phone: "",
                                         });
                                         setBkashSelected(true);
                                     }}
-                                    className={field}
                                 >
-                                    <option value="">
-                                        Select a payment method
-                                    </option>
+                                    <SelectTrigger className={`${field} w-full`}>
+                                        <SelectValue placeholder="Select a payment method" />
+                                    </SelectTrigger>
+                                    <SelectContent>
                                     {paymentMethodChoices.map(
                                         (method) => (
-                                            <option
+                                            <SelectItem
                                                 key={method.id}
-                                                value={method.id}
+                                                value={String(method.id)}
                                             >
                                                 {method.name}
-                                            </option>
+                                            </SelectItem>
                                         ),
                                     )}
-                                </select>
+                                    </SelectContent>
+                                </Select>
                             </label>
                             {isTuitionBkashPayment && (
                                 <div className="space-y-3 rounded-xl border border-pink-200 bg-pink-50/70 p-4">
@@ -1128,23 +1151,30 @@ export default function StudentBillWorkspace() {
                                     {loadingEnrollment ? "Checking student…" : "Find student"}
                                 </button>
                             </label>
-                            {student && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{student.full_name} · {student.student_code}</p>}
+                            {student && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{student.full_name} · {displayStudentId(student.student_code)}</p>}
                             {enrollments.length > 0 && (
                                 <label className="block text-xs font-medium text-slate-600">Enrollment
-                                    <select required value={expenseEnrollmentId ?? ""} onChange={(event) => chooseExpenseEnrollment(Number(event.target.value))} className={field}>
-                                        <option value="">Choose an enrollment</option>
-                                        {enrollments.map((item) => <option key={item.id} value={item.id}>{item.course?.name ?? item.enrollment_code} · {item.branch?.name}</option>)}
-                                    </select>
+                                    <Select required value={expenseEnrollmentId ? String(expenseEnrollmentId) : undefined} onValueChange={(value) => chooseExpenseEnrollment(Number(value))}>
+                                        <SelectTrigger className={`${field} w-full`}>
+                                            <SelectValue placeholder="Choose an enrolled course" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {enrollments.map((item) => (
+                                                <SelectItem key={item.id} value={String(item.id)}>
+                                                    {item.course?.name ?? item.enrollment_code}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </label>
                             )}
                             {student && enrollments.length === 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">No running enrollments are available for this student in your branch.</p>}
                             <label className="block text-xs font-medium text-slate-600">
                                 Other expense item
-                                <select
+                                <Select
                                     required
-                                    value={expenseForm.type_id}
-                                    onChange={(event) => {
-                                        const typeId = event.target.value;
+                                    value={expenseForm.type_id || undefined}
+                                    onValueChange={(typeId) => {
                                         const option = expenseOptions.find((item) => String(item.id) === typeId);
                                         const price = option?.price;
                                         setExpenseForm({
@@ -1153,13 +1183,18 @@ export default function StudentBillWorkspace() {
                                             payment_amount: price ? Number(price.amount).toFixed(2) : "",
                                         });
                                     }}
-                                    className={field}
                                 >
-                                    <option value="">Choose an other expense item</option>
+                                    <SelectTrigger className={`${field} w-full`}>
+                                        <SelectValue placeholder="Choose an other expense item" />
+                                    </SelectTrigger>
+                                    <SelectContent>
                                     {expenseOptions.map((option) => (
-                                        <option key={option.id} value={option.id}>{option.name} · {money(option.price.amount)}</option>
+                                        <SelectItem key={option.id} value={String(option.id)} disabled={!option.price}>
+                                            {option.name} · {option.price ? money(option.price.amount) : "No current price"}
+                                        </SelectItem>
                                     ))}
-                                </select>
+                                    </SelectContent>
+                                </Select>
                             </label>
                             <div className="grid gap-4 sm:grid-cols-2">
                                 {!isBkashPayment && (
@@ -1190,25 +1225,30 @@ export default function StudentBillWorkspace() {
                             </div>
                             <label className="block text-xs font-medium text-slate-600">
                                 Payment method
-                                <select
+                                <Select
                                     required
-                                    value={expenseForm.payment_method_id}
-                                    onChange={(event) => {
+                                    value={expenseForm.payment_method_id || undefined}
+                                    onValueChange={(value) => {
                                         setExpenseForm({
                                             ...expenseForm,
-                                            payment_method_id: event.target.value,
+                                            payment_method_id: value,
                                             payment_reference: "",
                                             payer_phone: "",
                                         });
                                         setBkashSelected(true);
                                     }}
-                                    className={field}
                                 >
-                                    <option value="">Select a payment method</option>
+                                    <SelectTrigger className={`${field} w-full`}>
+                                        <SelectValue placeholder="Select a payment method" />
+                                    </SelectTrigger>
+                                    <SelectContent>
                                     {expensePaymentMethods.map((method) => (
-                                        <option key={method.id} value={method.id}>{method.name}</option>
+                                        <SelectItem key={method.id} value={String(method.id)}>
+                                            {method.name}
+                                        </SelectItem>
                                     ))}
-                                </select>
+                                    </SelectContent>
+                                </Select>
                             </label>
                             {isBkashPayment && (
                                 <div className="space-y-3 rounded-xl border border-pink-200 bg-pink-50/70 p-4">
@@ -1345,7 +1385,7 @@ export default function StudentBillWorkspace() {
                                             {student?.full_name}
                                         </h3>
                                         <p className="mt-1 text-sm text-slate-500">
-                                            {student?.student_code} ·{" "}
+                                            {displayStudentId(student?.student_code)} ·{" "}
                                             {selectedEnrollment?.course?.name}
                                         </p>
                                     </div>
@@ -1409,10 +1449,21 @@ export default function StudentBillWorkspace() {
                                                 Payment method
                                             </dt>
                                             <dd className="mt-1 text-sm font-medium">
-                                                {selectedPayment.payment_method ??
-                                                    "Cash"}
+                                                {selectedPayment.payment_method?.trim().toLowerCase() === "mobile banking"
+                                                    ? "bKash (Mobile Banking)"
+                                                    : selectedPayment.payment_method ?? "Cash"}
                                             </dd>
                                         </div>
+                                        {selectedPayment.payer_phone && (
+                                            <div>
+                                                <dt className="text-xs text-slate-500">
+                                                    Payer phone number
+                                                </dt>
+                                                <dd className="mt-1 text-sm font-medium">
+                                                    {selectedPayment.payer_phone}
+                                                </dd>
+                                            </div>
+                                        )}
                                         <div>
                                             <dt className="text-xs text-slate-500">
                                                 Issued by
@@ -1425,7 +1476,7 @@ export default function StudentBillWorkspace() {
                                         {selectedPayment.transaction_reference && (
                                             <div>
                                                 <dt className="text-xs text-slate-500">
-                                                    Reference
+                                                    Transaction ID
                                                 </dt>
                                                 <dd className="mt-1 text-sm font-medium">
                                                     {

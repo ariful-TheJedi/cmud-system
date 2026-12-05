@@ -244,7 +244,7 @@ export default function StudentExpenseCatalog({
                                                 {item.price_versions.length})
                                             </summary>
                                             <div className="mt-3 overflow-x-auto rounded-lg border border-slate-100">
-                                                <table className="w-full min-w-[680px] text-left text-sm">
+                                                <table className="w-full min-w-[900px] text-left text-sm">
                                                     <caption className="sr-only">
                                                         Price history for{' '}
                                                         {item.name}
@@ -254,9 +254,11 @@ export default function StudentExpenseCatalog({
                                                             {[
                                                                 'Version',
                                                                 'Price',
+                                                                'Scope',
                                                                 'Effective from',
                                                                 'Effective to',
                                                                 'Status',
+                                                                'Approved by',
                                                                 '',
                                                             ].map(
                                                                 (
@@ -307,6 +309,11 @@ export default function StudentExpenseCatalog({
                                                                         )}
                                                                     </td>
                                                                     <td className="px-3 py-3 text-slate-600">
+                                                                        {[price.branch_name, price.course_name, price.course_stage_name]
+                                                                            .filter(Boolean)
+                                                                            .join(' · ') || 'Global default'}
+                                                                    </td>
+                                                                    <td className="px-3 py-3 text-slate-600">
                                                                         {dateLabel(
                                                                             price.effective_from,
                                                                         )}
@@ -325,6 +332,9 @@ export default function StudentExpenseCatalog({
                                                                                 today,
                                                                             )}
                                                                         />
+                                                                    </td>
+                                                                    <td className="px-3 py-3 text-slate-600">
+                                                                        {price.approved_by ?? '—'}
                                                                     </td>
                                                                     <td className="px-3 py-3">
                                                                         {price.status ===

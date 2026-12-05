@@ -763,7 +763,7 @@ export default function InstituteSettings() {
                         </div>
                     ) : null}
                     {institute && !loading && !editing && !managingBranches && (
-                        <InstituteAccounts key={institute.id} instituteName={institute.name} />
+                        <InstituteAccounts key={institute.id} instituteId={institute.id} instituteName={institute.name} />
                     )}
                 </div>
             </main>

@@ -131,7 +131,8 @@ class CoreFinanceSeeder extends Seeder
         ], [
             'amount' => '2000.00',
             'effective_from' => '2025-01-01',
-            'effective_to' => null,
+            // This development-only rate ended in 2025; leave the sample visibly historical.
+            'effective_to' => '2025-12-31',
             'status' => 'approved',
             'approved_by' => $operatorId,
             'approved_at' => self::SEEDED_AT,

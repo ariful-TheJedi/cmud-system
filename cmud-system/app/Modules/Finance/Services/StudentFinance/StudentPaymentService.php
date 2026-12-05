@@ -4,7 +4,6 @@ namespace App\Modules\Finance\Services\StudentFinance;
 
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
-use App\Models\Finance\FinancialAccount;
 use App\Models\Finance\PaymentMethod;
 use App\Models\Finance\StudentExpense;
 use App\Models\Finance\StudentExpensePayment;
@@ -13,7 +12,7 @@ use App\Models\Finance\StudentExpenseType;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Security\User;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
@@ -24,7 +23,7 @@ use Illuminate\Validation\ValidationException;
 class StudentPaymentService
 {
     /** Return a merged, branch-filtered receipt register with server-side filters. */
-    public function register(array $filters, User $user): LengthAwarePaginator
+    public function register(array $filters, User $user): Paginator
     {
         $query = $this->registerQuery($user);
         $search = trim((string) ($filters['search'] ?? ''));
@@ -43,7 +42,8 @@ class StudentPaymentService
 
         return $query->orderByDesc('paid_at')
             ->orderByDesc('id')
-            ->paginate(min((int) ($filters['per_page'] ?? 15), 100));
+            // Simple pagination avoids a separate COUNT query for the register.
+            ->simplePaginate(min((int) ($filters['per_page'] ?? 15), 100));
     }
 
     /** Resolve a visible student, enrollment choices, methods, and effective bill prices. */
@@ -179,12 +179,11 @@ class StudentPaymentService
 
             $item = StudentExpenseType::query()
                 ->whereKey($data['student_expense_type_id'])
-                ->where(fn (Builder $query) => $query->whereNull('institute_id')->orWhere('institute_id', $enrollment->course->institute_id))
                 ->where('is_active', true)
                 ->first();
 
             if ($item === null) {
-                throw ValidationException::withMessages(['student_expense_type_id' => 'Choose an active student bill item for this institute.']);
+                throw ValidationException::withMessages(['student_expense_type_id' => 'Choose an active student bill item.']);
             }
 
             $price = $this->effectivePrice($item, $enrollment, Carbon::parse($data['paid_at'])->toDateString());
@@ -326,28 +325,27 @@ class StudentPaymentService
         return $enrollments->first();
     }
 
-    /** List active bill items only where an approved price is effective for this enrollment. */
+    /** List every active bill item and its current price, when one is effective. */
     private function expenseOptions(Enrollment $enrollment): array
     {
         return StudentExpenseType::query()
-            ->where(fn (Builder $query) => $query->whereNull('institute_id')->orWhere('institute_id', $enrollment->course->institute_id))
             ->where('is_active', true)
             ->orderBy('name')
             ->get()
-            ->map(function (StudentExpenseType $item) use ($enrollment): ?array {
+            ->map(function (StudentExpenseType $item) use ($enrollment): array {
                 $price = $this->findEffectivePrice($item, $enrollment, Carbon::now('Asia/Dhaka')->toDateString());
-                if ($price === null) {
-                    return null;
-                }
 
                 return [
                     'id' => $item->id,
                     'code' => $item->code,
                     'name' => $item->name,
                     'description' => $item->description,
-                    'price' => ['id' => $price->id, 'amount' => number_format($this->money($price->amount), 2, '.', '')],
+                    'price' => $price === null ? null : [
+                        'id' => $price->id,
+                        'amount' => number_format($this->money($price->amount), 2, '.', ''),
+                    ],
                 ];
-            })->filter()->values()->all();
+            })->values()->all();
     }
 
     private function effectivePrice(StudentExpenseType $item, Enrollment $enrollment, string $date): StudentExpensePriceVersion
@@ -375,7 +373,7 @@ class StudentPaymentService
             ->orderByDesc('effective_from')->orderByDesc('version_number')->first();
     }
 
-    /** Cash has no account; mobile payments use the branch's active bank account. */
+    /** Record cash as confirmed and mobile banking as pending manual verification. */
     private function paymentMethodStatus(Enrollment $enrollment, array $data, User $user): array
     {
         $method = PaymentMethod::query()
@@ -408,20 +406,9 @@ class StudentPaymentService
             return [$method, null, 'confirmed', ['method' => 'manual', 'at' => now(), 'by' => $user->getAuthIdentifier()]];
         }
 
-        $account = FinancialAccount::query()
-            ->where('institute_id', $enrollment->course->institute_id)
-            ->where('account_type', 'bank')
-            ->where('is_active', true)
-            ->where(fn (Builder $query) => $query->whereNull('branch_id')->orWhere('branch_id', $enrollment->branch_id))
-            ->orderByRaw('CASE WHEN branch_id IS NULL THEN 0 ELSE 1 END DESC')
-            ->orderBy('id')
-            ->first();
-
-        if ($account === null) {
-            throw ValidationException::withMessages(['payment_method_id' => 'Configure an active receiving bank account for this branch before accepting mobile banking payments.']);
-        }
-
-        return [$method, $account, 'pending', ['method' => null, 'at' => null, 'by' => null]];
+        // The payment gateway is not integrated yet, so no ledger account is needed to
+        // record the submitted bKash transaction details for later verification.
+        return [$method, null, 'pending', ['method' => null, 'at' => null, 'by' => null]];
     }
 
     /** Stable keyed receipt numbers provide a unique idempotency record without schema changes. */

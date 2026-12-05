@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Modules\Security\Requests\UserControl;
+namespace App\Modules\UserAccessControl\Requests\UserAccessControl;
 
 use App\Models\Security\User;
 use Illuminate\Foundation\Http\FormRequest;

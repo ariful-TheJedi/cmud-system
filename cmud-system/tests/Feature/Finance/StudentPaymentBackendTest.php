@@ -3,7 +3,6 @@
 use App\Models\Academy\Course;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
-use App\Models\Finance\FinancialAccount;
 use App\Models\Finance\PaymentMethod;
 use App\Models\Finance\StudentExpense;
 use App\Models\Finance\StudentExpensePayment;
@@ -33,7 +32,7 @@ function studentPaymentApiFixture(): array
     $enrollment->refresh();
     $cash = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'sp_cash', 'name' => 'Cash', 'is_active' => true]);
     $mobile = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'sp_mobile_banking', 'name' => 'Mobile Banking', 'requires_transaction_reference' => true, 'requires_sender_phone' => true, 'is_active' => true]);
-    $item = StudentExpenseType::query()->create(['institute_id' => $institute->id, 'code' => 'SPX-'.fake()->unique()->numerify('####'), 'name' => 'Examination Fee', 'is_active' => true]);
+    $item = StudentExpenseType::query()->forceCreate(['institute_id' => $institute->id, 'code' => 'SPX-'.fake()->unique()->numerify('####'), 'name' => 'Examination Fee', 'is_active' => true]);
     StudentExpensePriceVersion::query()->create(['student_expense_type_id' => $item->id, 'branch_id' => $branch->id, 'course_id' => $course->id, 'version_number' => 1, 'amount' => '200.00', 'effective_from' => '2020-01-01', 'status' => 'approved']);
 
     return compact('institute', 'branch', 'student', 'course', 'enrollment', 'user', 'cash', 'mobile', 'item');
@@ -49,22 +48,6 @@ function studentPaymentPayload(array $fixture, array $overrides = []): array
         'payment_method_id' => $fixture['cash']->id,
         'idempotency_key' => (string) Illuminate\Support\Str::uuid(),
     ], $overrides);
-}
-
-/** Add the receiving bank account required only for mobile banking receipts. */
-function studentPaymentReceivingAccount(array $fixture): FinancialAccount
-{
-    return FinancialAccount::query()->create([
-        'institute_id' => $fixture['institute']->id,
-        'branch_id' => $fixture['branch']->id,
-        'code' => 'SPBANK-'.fake()->unique()->numerify('####'),
-        'name' => 'Branch Mobile Payment Receiving Account',
-        'account_type' => 'bank',
-        'currency_code' => 'BDT',
-        'opening_balance' => '0.00',
-        'opening_balance_as_of' => now(),
-        'is_active' => true,
-    ]);
 }
 
 it('rejects tuition collection when the enrollment has no fixed course fee', function (): void {
@@ -88,6 +71,26 @@ it('rejects tuition collection when the enrollment has no fixed course fee', fun
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '1500.00']))
         ->assertUnprocessable();
     $this->assertDatabaseCount('student_tuition_payments', 0);
+});
+
+it('returns active bill items even when no price is currently effective', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $unpricedItem = StudentExpenseType::query()->forceCreate([
+        'institute_id' => $fixture['institute']->id,
+        'code' => 'SPX-UNPRICED-'.fake()->unique()->numerify('####'),
+        'name' => 'Unpriced Certificate Fee',
+        'is_active' => true,
+    ]);
+
+    $response = $this->actingAs($fixture['user'])
+        ->getJson('/api/v1/students/search?student_code='.$fixture['student']->student_code)
+        ->assertOk();
+
+    $response->assertJsonPath('data.enrollments.0.expense_items.0.name', 'Examination Fee');
+    $response->assertJsonPath('data.enrollments.0.expense_items.0.price.amount', '200.00');
+    $response->assertJsonPath('data.enrollments.0.expense_items.1.id', $unpricedItem->id);
+    $response->assertJsonPath('data.enrollments.0.expense_items.1.name', 'Unpriced Certificate Fee');
+    $response->assertJsonPath('data.enrollments.0.expense_items.1.price', null);
 });
 
 it('rejects an initial payment above the agreed course fee without creating a receipt or activating enrollment', function (string $amount): void {
@@ -117,7 +120,6 @@ it('caps cumulative payments at the discounted fee and preserves full-payment re
 
 it('reserves pending mobile payments in the limit and releases rejected payments', function (): void {
     $fixture = studentPaymentApiFixture();
-    studentPaymentReceivingAccount($fixture);
     $this->actingAs($fixture['user']);
     $mobile = studentPaymentPayload($fixture, [
         'amount' => '600.00', 'payment_method_id' => $fixture['mobile']->id,
@@ -208,17 +210,15 @@ it('keeps mobile banking receipts pending and enforces transaction and payer fie
         'payer_phone' => '01700000000',
     ];
 
-    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', $payload)->assertUnprocessable();
-    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', $verifiedDetails)
-        ->assertUnprocessable()->assertJsonValidationErrors('payment_method_id');
-    $account = studentPaymentReceivingAccount($fixture);
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', $payload)
+        ->assertUnprocessable()->assertJsonValidationErrors(['transaction_reference', 'payer_phone']);
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', $verifiedDetails)
         ->assertCreated()->assertJsonPath('data.status', 'pending');
 
     $payment = StudentTuitionPayment::query()->firstOrFail();
     expect($payment->verified_at)->toBeNull()
         ->and($payment->verified_by)->toBeNull()
-        ->and($payment->financial_account_id)->toBe($account->id);
+        ->and($payment->financial_account_id)->toBeNull();
 });
 
 it('creates other bill and payment atomically and replays the same receipt key', function (): void {
@@ -235,7 +235,7 @@ it('creates other bill and payment atomically and replays the same receipt key',
         ->and(StudentExpensePayment::query()->firstOrFail()->financial_account_id)->toBeNull();
 });
 
-it('requires the receiving account for bKash other-expense payments', function (): void {
+it('records bKash other-expense payments as pending without a receiving account', function (): void {
     $fixture = studentPaymentApiFixture();
     $payload = studentPaymentPayload($fixture, [
         'student_expense_type_id' => $fixture['item']->id,
@@ -246,13 +246,13 @@ it('requires the receiving account for bKash other-expense payments', function (
     ]);
 
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/other-expenses', $payload)
-        ->assertUnprocessable()->assertJsonValidationErrors('payment_method_id');
-
-    $account = studentPaymentReceivingAccount($fixture);
-    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/other-expenses', $payload)
         ->assertCreated()->assertJsonPath('data.payment.status', 'pending');
 
-    expect(StudentExpensePayment::query()->firstOrFail()->financial_account_id)->toBe($account->id);
+    $payment = StudentExpensePayment::query()->firstOrFail();
+    expect($payment->financial_account_id)->toBeNull()
+        ->and($payment->verified_at)->toBeNull()
+        ->and($payment->transaction_reference)->toBe('BK-EXP-123')
+        ->and($payment->payer_phone)->toBe('01700000000');
 });
 
 it('searches both receipt sources by name and payment date while applying branch scope before pagination', function (): void {
@@ -279,9 +279,9 @@ it('searches both receipt sources by name and payment date while applying branch
     ]);
 
     $this->actingAs($fixture['user'])->getJson('/api/v1/student-payments?search=Receipt%20Test&date='.now()->toDateString())
-        ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.total', 2);
+        ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.has_more', false);
     $this->actingAs($fixture['user'])->getJson('/api/v1/student-payments?search='.$fixture['student']->phone)
-        ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.total', 2);
+        ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.has_more', false);
     expect($tuitionPayment->exists)->toBeTrue();
 });
 

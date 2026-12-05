@@ -1,7 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-use App\Modules\Security\Controllers\UserControl\UserManagementController;
+use App\Modules\UserAccessControl\Controllers\UserAccessControl\UserManagementController;
 
 // User accounts are separate from employee profiles and link through stuff.user_id.
 Route::prefix('users')->name('users.')->controller(UserManagementController::class)->group(function (): void {

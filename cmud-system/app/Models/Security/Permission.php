@@ -3,15 +3,16 @@
 namespace App\Models\Security;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Permission extends Model
 {
-    protected $fillable = ['permission_group_id', 'name', 'guard_name', 'label', 'description'];
+    protected $fillable = ['name', 'guard_name', 'label', 'description'];
 
-    public function group(): BelongsTo
+    /** Users granted this permission. */
+    public function users(): BelongsToMany
     {
-        return $this->belongsTo(PermissionGroup::class, 'permission_group_id');
+        return $this->belongsToMany(User::class, 'user_permissions');
     }
 
 }

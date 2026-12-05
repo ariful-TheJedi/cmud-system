@@ -84,7 +84,6 @@ export function AppSidebar() {
                 <NavMain title="Settings" variant="settings" icon={Settings} className="mt-auto" items={[
                     { title: 'Profile', href: '/settings/profile', icon: Users },
                     { title: 'Institute', href: '/settings/institute', icon: Building2 },
-                    { title: 'Academy', href: '/settings/academy', icon: University },
                     { title: 'User Control', href: '/settings/user-control', icon: Users },
                 ]} />
             </SidebarContent>

@@ -1,13 +1,13 @@
 <?php
 
-namespace App\Modules\Security\Controllers\UserControl;
+namespace App\Modules\UserAccessControl\Controllers\UserAccessControl;
 
 use App\Http\Controllers\Controller;
 use App\Models\Security\User;
-use App\Modules\Security\Requests\UserControl\CreateUserRequest;
-use App\Modules\Security\Requests\UserControl\CreateUserFromStuffRequest;
-use App\Modules\Security\Requests\UserControl\UpdateUserRequest;
-use App\Modules\Security\Services\UserControl\UserManagementService;
+use App\Modules\UserAccessControl\Requests\UserAccessControl\CreateUserRequest;
+use App\Modules\UserAccessControl\Requests\UserAccessControl\CreateUserFromStuffRequest;
+use App\Modules\UserAccessControl\Requests\UserAccessControl\UpdateUserRequest;
+use App\Modules\UserAccessControl\Services\UserAccessControl\UserManagementService;
 use Illuminate\Http\JsonResponse;
 
 /** Handles HTTP responses for user account management. */

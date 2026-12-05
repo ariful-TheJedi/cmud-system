@@ -179,14 +179,16 @@ it('does not approve another expense types price', function (): void {
     $this->getJson('/api/v1/academic-expenses')->assertJsonCount(2, 'data');
 });
 
-it('shares catalog items across branches and bills the effective price without changing old bills', function (): void {
+it('lists and updates legacy institute-owned types while billing shared effective prices across branches', function (): void {
     // Billing options and catalog approvals must agree before midnight UTC in Bangladesh.
     $this->travelTo(CarbonImmutable::parse('2026-12-03 00:30:00', 'Asia/Dhaka'));
     $id = expenseControlCreate($this);
     $institute = Institute::query()->create(['code' => 'CAT-INST', 'name' => 'Catalog Test Institute', 'phone' => '01700000001', 'email' => 'catalog@example.invalid', 'address' => 'Test', 'is_active' => true]);
-    $legacy = StudentExpenseType::query()->create(['institute_id' => $institute->id, 'code' => 'LEGACY-FEE', 'name' => 'Legacy fee', 'is_active' => true]);
-    $this->getJson('/api/v1/academic-expenses')->assertJsonCount(1, 'data');
-    $this->putJson('/api/v1/academic-expenses/'.$legacy->id, ['name' => 'Changed', 'is_active' => false])->assertNotFound();
+    $legacy = StudentExpenseType::query()->forceCreate(['institute_id' => $institute->id, 'code' => 'LEGACY-FEE', 'name' => 'Legacy fee', 'is_active' => true]);
+    $this->getJson('/api/v1/academic-expenses')->assertJsonCount(2, 'data');
+    $this->putJson('/api/v1/academic-expenses/'.$legacy->id, ['name' => 'Changed', 'is_active' => false])
+        ->assertOk()->assertJsonPath('data.name', 'Changed');
+    $this->assertDatabaseHas('student_expense_types', ['id' => $legacy->id, 'institute_id' => $institute->id]);
     $course = Course::query()->create(['institute_id' => $institute->id, 'code' => 'CAT-COURSE', 'name' => 'Catalog Course', 'duration_months' => 12, 'completion_period_months' => 15, 'is_active' => true]);
     $cash = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'cat_cash', 'name' => 'Cash', 'is_active' => true]);
     $service = app(StudentPaymentService::class);

@@ -189,22 +189,23 @@ export default function UserControl() {
             <Head title="User Control | CMUD" />
             <main className="min-h-screen bg-[#F7F9FC] px-4 py-8 text-slate-800 sm:px-7 lg:px-10">
                 <div className="mx-auto max-w-5xl space-y-6">
-                    <header className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-7">
-                        <div>
-                            <div className="flex items-center gap-2 text-sm font-medium text-teal-700"><Users size={17} /> Security</div>
-                            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#17375C]">User Control</h1>
-                            <p className="mt-1 text-sm text-slate-500">Create sign-in accounts from existing employee records.</p>
+                    <header className="rounded-3xl bg-gradient-to-r from-[#102D52] to-[#176C7A] p-7 text-white shadow-sm sm:p-9">
+                        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2 text-xs font-semibold tracking-widest text-cyan-100 uppercase"><Users size={17} /> Security</div>
+                                <h1 className="mt-3 text-3xl font-semibold tracking-tight">User Control</h1>
+                                <p className="mt-2 text-sm text-cyan-50">Create sign-in accounts from existing employee records.</p>
+                            </div>
+                            <Button onClick={openCreateDialog} disabled={branches.length === 0 && employees.length === 0} className="bg-white text-[#17375C] hover:bg-cyan-50"><Plus size={16} /> Add user</Button>
                         </div>
-                        <Button onClick={openCreateDialog} disabled={branches.length === 0 && employees.length === 0} className="bg-[#17375C] hover:bg-[#254878]"><Plus size={16} /> Add user</Button>
+                        <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-3 border-t border-white/20 pt-4">
+                            <div className="flex items-baseline gap-2"><dd className="text-2xl font-semibold tabular-nums">{loading ? '—' : accounts.length}</dd><dt className="text-sm text-cyan-50">User accounts</dt></div>
+                            <div className="flex items-baseline gap-2"><dd className="text-2xl font-semibold tabular-nums">{loading ? '—' : employees.length}</dd><dt className="text-sm text-cyan-50">Employees eligible for an account</dt></div>
+                        </dl>
                     </header>
 
                     {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
                     {error && !dialogOpen && !editingAccount && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">Could not load user accounts: {error}</div>}
-
-                    <section className="grid gap-4 sm:grid-cols-2" aria-label="User account totals">
-                        <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm text-slate-500">User accounts</p><p className="mt-2 text-3xl font-semibold text-[#17375C]">{loading ? '—' : accounts.length}</p></article>
-                        <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm text-slate-500">Employees eligible for an account</p><p className="mt-2 text-3xl font-semibold text-[#17375C]">{loading ? '—' : employees.length}</p></article>
-                    </section>
 
                     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-labelledby="users-heading">
                         <header className="border-b border-slate-100 px-5 py-4"><h2 id="users-heading" className="font-semibold text-[#17375C]">User accounts</h2><p className="mt-1 text-xs text-slate-500">Login accounts currently registered in the system</p></header>

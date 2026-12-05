@@ -55,7 +55,14 @@ class Branch extends Model
         return $this->hasMany(StuffAssignment::class);
     }
 
-    public function users(): HasMany
+    /** Users explicitly assigned to this branch through the access-control pivot. */
+    public function users(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'user_branches');
+    }
+
+    /** Users still linked through the legacy single users.branch_id column. */
+    public function legacyUsers(): HasMany
     {
         return $this->hasMany(User::class);
     }

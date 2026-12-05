@@ -34,7 +34,7 @@ function enrollmentBillingFixture(): array
     $user = User::query()->create(['name' => 'Enrollment Cashier', 'email' => fake()->unique()->safeEmail(), 'password' => 'password', 'is_active' => true, 'branch_id' => $branch->id]);
     $method = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'EB-CASH-'.fake()->unique()->numerify('####'), 'name' => 'Cash', 'is_active' => true]);
     $account = FinancialAccount::query()->create(['institute_id' => $institute->id, 'branch_id' => $branch->id, 'code' => 'EB-ACC-'.fake()->unique()->numerify('####'), 'name' => 'Branch Cash Drawer', 'account_type' => 'cash', 'currency_code' => 'BDT', 'opening_balance' => '0.00', 'opening_balance_as_of' => now(), 'is_active' => true]);
-    $expenseType = StudentExpenseType::query()->create(['institute_id' => $institute->id, 'code' => 'EB-EX-'.fake()->unique()->numerify('####'), 'name' => 'Examination Fee', 'is_active' => true]);
+    $expenseType = StudentExpenseType::query()->forceCreate(['institute_id' => $institute->id, 'code' => 'EB-EX-'.fake()->unique()->numerify('####'), 'name' => 'Examination Fee', 'is_active' => true]);
     $price = StudentExpensePriceVersion::query()->create(['student_expense_type_id' => $expenseType->id, 'branch_id' => $branch->id, 'course_id' => $course->id, 'course_stage_id' => null, 'version_number' => 1, 'amount' => '200.00', 'effective_from' => '2020-01-01', 'status' => 'approved']);
 
     return compact('institute', 'branch', 'student', 'course', 'enrollment', 'tuition', 'user', 'method', 'account', 'expenseType', 'price');

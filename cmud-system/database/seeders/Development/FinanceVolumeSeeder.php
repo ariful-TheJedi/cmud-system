@@ -182,7 +182,8 @@ class FinanceVolumeSeeder extends Seeder
                 ], [
                     'amount' => $type['amount'],
                     'effective_from' => '2025-01-01',
-                    'effective_to' => null,
+                    // These development-only prices are historical samples, not open-ended current rates.
+                    'effective_to' => '2025-12-31',
                     'status' => 'approved',
                     'approved_by' => $operatorId,
                     'approved_at' => self::SEEDED_AT,

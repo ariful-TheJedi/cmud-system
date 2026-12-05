@@ -20,9 +20,8 @@ class StudentPaymentController extends Controller
             'data' => collect($payments->items())->map(fn ($row): array => $this->formatRegisterRow($row))->all(),
             'meta' => [
                 'current_page' => $payments->currentPage(),
-                'last_page' => $payments->lastPage(),
                 'per_page' => $payments->perPage(),
-                'total' => $payments->total(),
+                'has_more' => $payments->hasMorePages(),
             ],
         ]);
     }

@@ -37,13 +37,15 @@ class InventoryManagementService
             ->when(filled($filters['search'] ?? null), fn ($query) => $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', ['%'.mb_strtolower(trim($filters['search'])).'%'])->orWhereRaw('LOWER(asset_code) LIKE ?', ['%'.mb_strtolower(trim($filters['search'])).'%'])))
             ->orderBy('name')->get();
 
-        $stockMoves = StockMovement::query()->with(['stock:id,item_code,item_name,unit', 'sourceBranch:id,name', 'destinationBranch:id,name', 'recorder:id,name'])
+        $stockMoves = StockMovement::query()->with(['stock:id,branch_id,item_code,item_name,unit', 'sourceBranch:id,name', 'destinationBranch:id,name', 'recorder:id,name'])
             ->whereHas('stock', fn ($query) => $query->whereIn('branch_id', $branchIds))
             ->orderByDesc('movement_date')->limit(100)->get()->map(fn (StockMovement $move): array => [
                 'id' => 'stock-'.$move->id, 'kind' => 'stock', 'item_code' => $move->stock->item_code,
                 'item_name' => $move->stock->item_name, 'movement_type' => $move->movement_type,
                 'quantity' => $move->quantity, 'unit' => $move->stock->unit, 'reason' => $move->reason,
                 'source_branch_id' => $move->source_branch_id, 'destination_branch_id' => $move->destination_branch_id,
+                // Older ledger rows may not have source/destination branch IDs; use their stock item's branch.
+                'resource_branch_id' => $move->stock->branch_id,
                 'source_branch' => $move->sourceBranch?->name, 'destination_branch' => $move->destinationBranch?->name,
                 'recorded_by' => $move->recorder?->name, 'movement_date' => $move->movement_date,
             ]);
@@ -54,6 +56,8 @@ class InventoryManagementService
                 'item_name' => $move->asset->name, 'movement_type' => $move->movement_type,
                 'quantity' => 1, 'unit' => $move->asset->unit, 'reason' => $move->reason,
                 'source_branch_id' => $move->source_branch_id, 'destination_branch_id' => $move->destination_branch_id,
+                // Older asset movement rows without branch endpoints use the asset's current branch.
+                'resource_branch_id' => $move->asset->branch_id,
                 'source_branch' => $move->sourceBranch?->name, 'destination_branch' => $move->destinationBranch?->name,
                 'recorded_by' => $move->recorder?->name, 'movement_date' => $move->movement_date,
             ]);
@@ -62,7 +66,10 @@ class InventoryManagementService
             ->filter(function (array $movement) use ($filters, $movementSearch): bool {
                 $branchMatches = ! filled($filters['branch_id'] ?? null)
                     || (int) $movement['source_branch_id'] === (int) $filters['branch_id']
-                    || (int) $movement['destination_branch_id'] === (int) $filters['branch_id'];
+                    || (int) $movement['destination_branch_id'] === (int) $filters['branch_id']
+                    || ($movement['source_branch_id'] === null
+                        && $movement['destination_branch_id'] === null
+                        && (int) $movement['resource_branch_id'] === (int) $filters['branch_id']);
                 $searchable = mb_strtolower(implode(' ', [
                     $movement['item_name'], $movement['item_code'], $movement['reason'],
                     $movement['source_branch'] ?? '', $movement['destination_branch'] ?? '',

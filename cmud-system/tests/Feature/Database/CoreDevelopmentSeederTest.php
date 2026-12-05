@@ -31,6 +31,10 @@ it('seeds schema-supported core scenario records with valid foreign keys', funct
         ->and(DB::table('sessions')->count())->toBe(0)
         ->and(DB::table('password_reset_tokens')->count())->toBe(0);
 
+    expect(DB::table('student_expense_price_versions')->whereIn('student_expense_type_id',
+        DB::table('student_expense_types')->whereIn('code', ['DEV-STUDENT-OTHER-001', 'DEV-ACADEMIC-EXP-01', 'DEV-ACADEMIC-EXP-02', 'DEV-ACADEMIC-EXP-03'])->select('id'))
+        ->whereNull('effective_to')->exists())->toBeFalse();
+
     $expensePayment = DB::table('student_other_payments')
         ->where('payment_number', 'DEVCORE-SEXP-PAY-001')
         ->first();

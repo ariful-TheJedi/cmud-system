@@ -26,7 +26,8 @@ class StudentExpenseCatalogSeeder extends Seeder
         $counts = DB::transaction(function () use ($approverId): array {
             $counts = ['types' => 0, 'prices' => 0, 'skipped_types' => 0, 'skipped_prices' => 0];
             foreach ($this->items() as $item) {
-                $existing = DB::table('student_expense_types')->whereNull('institute_id')
+                // Treat codes as catalog-wide identifiers, including legacy institute-owned rows.
+                $existing = DB::table('student_expense_types')
                     ->whereRaw('LOWER(code) = ?', [strtolower($item['code'])])->exists();
                 if ($existing) {
                     // Skip the complete item so reruns never overwrite user edits or approved history.

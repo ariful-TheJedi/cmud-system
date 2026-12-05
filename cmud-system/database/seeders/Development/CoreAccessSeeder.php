@@ -23,13 +23,6 @@ class CoreAccessSeeder extends Seeder
 
     private function seedAccessFoundation(): void
     {
-        $operatorGroup = $this->saveRow('permission_groups', ['name' => 'CMUD Core Demo Operator'], [
-            'description' => 'Development-only group for the core seed scenarios.',
-        ]);
-        $restrictedGroup = $this->saveRow('permission_groups', ['name' => 'CMUD Core Demo Restricted'], [
-            'description' => 'Development-only restricted profile for pending access scenarios.',
-        ]);
-
         $this->seedUser('core.operator@example.invalid', [
             'name' => 'Demo Operator',
             'phone' => '+880000000001',
@@ -37,7 +30,7 @@ class CoreAccessSeeder extends Seeder
             'email_verified_at' => null,
             'is_active' => true,
             'is_super_admin' => false,
-            'permission_group_id' => $operatorGroup->id,
+            'branch_access_mode' => 'assigned',
         ]);
 
         $this->seedUser('core.restricted@example.invalid', [
@@ -47,7 +40,7 @@ class CoreAccessSeeder extends Seeder
             'email_verified_at' => null,
             'is_active' => true,
             'is_super_admin' => false,
-            'permission_group_id' => $restrictedGroup->id,
+            'branch_access_mode' => 'assigned',
         ]);
 
         // There are no implemented canonical permissions or protected module routes.

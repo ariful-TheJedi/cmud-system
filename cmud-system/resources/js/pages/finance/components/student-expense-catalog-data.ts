@@ -6,6 +6,12 @@ export type ExpensePrice = {
     effective_from: string;
     effective_to: string | null;
     status: 'draft' | 'approved';
+    branch_id: number | null;
+    branch_name: string | null;
+    course_id: number | null;
+    course_name: string | null;
+    course_stage_id: number | null;
+    course_stage_name: string | null;
     approved_by: string | null;
     approved_at: string | null;
     notes: string;
@@ -38,6 +44,9 @@ export function currentPrice(
         .filter(
             (price) =>
                 price.status === 'approved' &&
+                price.branch_id === null &&
+                price.course_id === null &&
+                price.course_stage_id === null &&
                 price.effective_from <= date &&
                 (!price.effective_to || price.effective_to >= date),
         )

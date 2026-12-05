@@ -271,6 +271,13 @@ it looks cleaner) i hope u understannd
 
 
 
+# Institude setting page
+1. Branch Management
+
+2. Institudete Infromation
+
+3. 
+
 
 
 # profile
@@ -278,15 +285,45 @@ it looks cleaner) i hope u understannd
   - name,pass, image etc...
 
 
+## insitude payment Method
+1. mobile banking
+  - Bkash
+  - Nagad
 
+2. Bank transfer
+   - references(transection id, ac no, holder name etc..)
+   - note
 
+3. Cash payment
+
+# mobile banking
 3. Bkash Payment integration
   - make different folder or module that take phone no from the databse
   - learn how to implement bkash gate way to verified trnajection id and pyment amaount
 
+# the development strategy for making mobile payment api integration
+ - a separate folder for mobile banking
+ - make a folder name bkash payment, this servide take a trxid, ammount ans return the varification status
+
+ payment request -> bakennd take request -> bakash api -> respose to system -> verify the payment with bkash response -> return a respose to ui -> send the data to system api -> system verify the payment then enrty to database -> return a success ro failurerespose.
+
+
+
+
 4. Dashborad
 
+
 5. Finicial Audit
+
+
+6. Uaser Access control module
+   
+   our module list where we apply user access control
+    - Academy
+    - Finance
+    - Security
+    - Institute 
+    - setting
 
 
 

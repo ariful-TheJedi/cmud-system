@@ -60,6 +60,39 @@ it('creates stock and records add and removal operations while rejecting negativ
         ->and(StockMovement::query()->count())->toBe(3);
 });
 
+it('shows legacy movements in their stock branch history when endpoint branch IDs are absent', function (): void {
+    $fixture = inventoryApiFixture();
+    $stock = Stock::query()->create([
+        'branch_id' => $fixture['branches'][0]->id,
+        'stock_category_id' => $fixture['stockCategory']->id,
+        'item_code' => 'LEGACY-01',
+        'item_name' => 'Legacy branch stock',
+        'unit' => 'boxes',
+        'quantity_on_hand' => 4,
+        'reorder_level' => 1,
+        'is_active' => true,
+    ]);
+    StockMovement::query()->create([
+        'stock_id' => $stock->id,
+        'movement_type' => 'opening_balance',
+        'quantity' => 4,
+        'unit_cost' => 10,
+        'reason' => 'Imported opening balance',
+        'movement_date' => now(),
+        // Legacy rows predate the source and destination branch tracking columns.
+        'source_branch_id' => null,
+        'destination_branch_id' => null,
+        'recorded_by' => $fixture['user']->id,
+        'transaction_key' => (string) Illuminate\Support\Str::uuid(),
+    ]);
+
+    $this->actingAs($fixture['user'])
+        ->getJson('/api/v1/inventory?branch_id='.$fixture['branches'][0]->id)
+        ->assertOk()
+        ->assertJsonCount(1, 'data.movements')
+        ->assertJsonPath('data.movements.0.item_code', 'LEGACY-01');
+});
+
 it('transfers stock between branches and returns the updated destination balance', function (): void {
     $fixture = inventoryApiFixture();
     $stock = Stock::query()->create([
