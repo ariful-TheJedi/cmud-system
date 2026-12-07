@@ -1,260 +1,475 @@
-import { Head } from '@inertiajs/react';
-import { KeyRound, LoaderCircle, Pencil, Plus, UserRound, Users } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import AppLayout from '@/layouts/app-layout';
-import { ApiRequestError, useApi } from '@/hooks/use-api';
-import type { BreadcrumbItem } from '@/types';
+import { Head, router } from '@inertiajs/react';
+import {
+    ArrowLeft,
+    ArrowRight,
+    CircleAlert,
+    CircleCheck,
+    CircleMinus,
+    Check,
+    ChevronLeft,
+    ChevronRight,
+    Eye,
+    EyeOff,
+    LoaderCircle,
+    LockKeyhole,
+    Plus,
+    Search,
+    ShieldCheck,
+    Users,
+} from 'lucide-react';
+import {
+    useEffect,
+    useRef,
+    useState,
+    type FormEvent,
+} from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import PermissionEditor from '@/components/user-access/permission-editor';
+import {
+    humanize,
+    type Module,
+    type PermissionPage,
+} from '@/components/user-access/permission-types';
+import { ApiRequestError, useApi } from '@/hooks/use-api';
+import AppLayout from '@/layouts/app-layout';
 
-type Employee = {
-    id: number;
-    full_name: string;
-    email: string;
-    phone: string | null;
-    designation: string | null;
-    stuff_code: string;
-    branch_id: number | null;
-    branch_name: string | null;
-    branch_assignment_count: number;
-    branch_is_active: boolean;
-};
-type Branch = { id: number; name: string; code: string; institute_id: number };
+type Branch = { id: number; name: string; code: string; is_active: boolean };
 type Account = {
     id: number;
     name: string;
     email: string;
-    phone: string | null;
     designation: string | null;
     is_active: boolean;
     is_super_admin: boolean;
-    branch_id: number | null;
-    branch: Branch | null;
+    branch_access_mode: 'assigned' | 'all';
+    branches: Branch[];
+    permissions_count: number;
+    can_manage_access: boolean;
 };
+type UserAccess = Account & {
+    branch_ids: number[];
+    permission_keys: string[];
+    access_version: string;
+    unmanaged_permissions: { key: string; guard: string }[];
+};
+type Catalog = {
+    modules: Record<Module, PermissionPage[]>;
+    permissions: { key: string; label: string; description?: string | null }[];
+    branches: Branch[];
+    missing_permission_keys: string[];
+};
+type Meta = { current_page: number; last_page: number; total: number };
 type Envelope<T> = { data: T; message?: string };
+type HistoryEntry = {
+    id: number;
+    description: string;
+    actor: { id: number; name: string } | null;
+    created_at: string;
+};
 
-const breadcrumbs: BreadcrumbItem[] = [
-    { title: 'Settings', href: '/settings/institute' },
-    { title: 'User Control', href: '/settings/user-control' },
-];
+const panel = 'rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900';
+const primary = 'bg-[#17375C] text-white hover:bg-[#254878]';
+const errorMessage = (error: unknown) =>
+    error instanceof ApiRequestError
+        ? (Object.values(error.errors ?? {}).flat()[0] ?? error.message)
+        : error instanceof Error
+          ? error.message
+          : 'The request could not be completed.';
+const initials = (name: string) =>
+    name.split(' ').filter(Boolean).map((part) => part[0]).slice(0, 2).join('');
+const needsSetup = (user: Account) =>
+    !user.is_super_admin && user.is_active &&
+    (user.permissions_count === 0 ||
+        (user.branch_access_mode === 'assigned' &&
+            !user.branches.some((branch) => branch.is_active)));
+const comparable = (user: UserAccess) => JSON.stringify([
+    user.designation?.trim() || null,
+    user.branch_access_mode,
+    [...(user.branch_access_mode === 'all' ? [] : user.branch_ids)].sort((a, b) => a - b),
+    [...user.permission_keys].sort(),
+]);
 
-function describeError(error: unknown): string {
-    if (error instanceof ApiRequestError) {
-        return error.errors ? Object.values(error.errors).flat()[0] ?? error.message : error.message;
-    }
+function Status({ user }: { user: Account }) {
+    const status = !user.is_active
+        ? {
+              label: 'Inactive',
+              Icon: CircleMinus,
+              tone: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300',
+          }
+        : user.is_super_admin
+          ? {
+                label: 'Super admin',
+                Icon: ShieldCheck,
+                tone: 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/70 dark:text-sky-200',
+            }
+          : needsSetup(user)
+            ? {
+                  label: 'Not Assigned',
+                  Icon: CircleAlert,
+                  tone: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/70 dark:text-amber-200',
+              }
+            : {
+                  label: 'Assigned',
+                  Icon: CircleCheck,
+                  tone: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200',
+              };
 
-    return error instanceof Error ? error.message : 'The request failed.';
+    return (
+        <span
+            aria-label={`Status: ${status.label}`}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold leading-none ${status.tone}`}
+        >
+            <status.Icon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>{status.label}</span>
+        </span>
+    );
 }
 
-/** Manage login accounts and create them from existing employee records. */
-export default function UserControl() {
+function PasswordField({
+    id,
+    label,
+    value,
+    visible,
+    onChange,
+    onToggle,
+}: {
+    id: string;
+    label: string;
+    value: string;
+    visible: boolean;
+    onChange: (value: string) => void;
+    onToggle: () => void;
+}) {
+    return (
+        <div className="space-y-2 text-sm font-medium">
+            <label htmlFor={id}>{label}</label>
+            <span className="relative block">
+                <Input
+                    id={id}
+                    required
+                    type={visible ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={value}
+                    onChange={(event) => onChange(event.target.value)}
+                    className="pr-10"
+                />
+                <button
+                    type="button"
+                    aria-label={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+                    aria-pressed={visible}
+                    className="absolute inset-y-0 right-0 grid w-10 place-items-center text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-teal-600 dark:hover:text-slate-200"
+                    onClick={onToggle}
+                >
+                    {visible ? (
+                        <EyeOff aria-hidden="true" className="size-4" />
+                    ) : (
+                        <Eye aria-hidden="true" className="size-4" />
+                    )}
+                </button>
+            </span>
+        </div>
+    );
+}
+
+/** API-connected design experiment for user access administration. */
+export default function ExperimentalAccess() {
     const { request } = useApi();
     const [accounts, setAccounts] = useState<Account[]>([]);
-    const [employees, setEmployees] = useState<Employee[]>([]);
-    const [branches, setBranches] = useState<Branch[]>([]);
+    const [catalog, setCatalog] = useState<Catalog | null>(null);
+    const [meta, setMeta] = useState<Meta>({ current_page: 1, last_page: 1, total: 0 });
+    const [filterCounts, setFilterCounts] = useState({ all: 0, setup: 0, inactive: 0 });
+    const [page, setPage] = useState(1);
+    const [search, setSearch] = useState('');
+    const [filter, setFilter] = useState<'all' | 'setup' | 'inactive'>('all');
+    const [reload, setReload] = useState(0);
     const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-    const [dialogOpen, setDialogOpen] = useState(false);
-    const [editingAccount, setEditingAccount] = useState<Account | null>(null);
-    const [editValues, setEditValues] = useState({ name: '', email: '', phone: '', designation: '', branchId: '', isActive: true, password: '', passwordConfirmation: '' });
-    const [stuffId, setStuffId] = useState('');
-    const [creationMode, setCreationMode] = useState<'employee' | 'standalone'>('employee');
-    const [branchId, setBranchId] = useState('');
-    const [newUser, setNewUser] = useState({ name: '', email: '', phone: '', designation: '' });
-    const [password, setPassword] = useState('');
-    const [passwordConfirmation, setPasswordConfirmation] = useState('');
-    const [isActive, setIsActive] = useState(true);
-    const [error, setError] = useState('');
+    const [catalogError, setCatalogError] = useState('');
+    const [directoryError, setDirectoryError] = useState('');
+    const [actionError, setActionError] = useState('');
     const [notice, setNotice] = useState('');
-
-    const loadData = useCallback(async (signal?: AbortSignal) => {
-        setLoading(true);
-        setError('');
-
-        try {
-            const [accountResponse, employeeResponse, branchResponse] = await Promise.all([
-                request<Envelope<Account[]>>('/users', { signal }),
-                request<Envelope<Employee[]>>('/users/eligible-employees', { signal }),
-                request<Envelope<Branch[]>>('/users/branches', { signal }),
-            ]);
-            setAccounts(accountResponse.data.data);
-            setEmployees(employeeResponse.data.data);
-            setBranches(branchResponse.data.data);
-        } catch (loadError) {
-            if (!signal?.aborted) setError(describeError(loadError));
-        } finally {
-            if (!signal?.aborted) setLoading(false);
-        }
-    }, [request]);
+    const [busy, setBusy] = useState<'create' | 'load' | 'save' | null>(null);
+    const [draft, setDraft] = useState<UserAccess | null>(null);
+    const [saved, setSaved] = useState<UserAccess | null>(null);
+    const [history, setHistory] = useState<HistoryEntry[]>([]);
+    const [historyError, setHistoryError] = useState('');
+    const [createOpen, setCreateOpen] = useState(false);
+    const [createError, setCreateError] = useState('');
+    const [newUser, setNewUser] = useState({ name: '', email: '', password: '', password_confirmation: '' });
+    const [passwordVisible, setPasswordVisible] = useState(false);
+    const [reviewOpen, setReviewOpen] = useState(false);
+    const [leaveOpen, setLeaveOpen] = useState(false);
+    const headingRef = useRef<HTMLHeadingElement>(null);
+    const dirty = Boolean(draft && saved && comparable(draft) !== comparable(saved));
+    const added = draft?.permission_keys.filter((key) => !saved?.permission_keys.includes(key)) ?? [];
+    const removed = saved?.permission_keys.filter((key) => !draft?.permission_keys.includes(key)) ?? [];
+    const branchNames = (ids: number[]) => ids.map((id) => catalog?.branches.find((branch) => branch.id === id)?.name ?? `Branch #${id}`).join(', ') || 'None';
+    const permissionLabel = (key: string) => catalog?.permissions.find((permission) => permission.key === key)?.label ?? humanize(key);
 
     useEffect(() => {
         const controller = new AbortController();
-        void loadData(controller.signal);
+        setCatalogError('');
+        request<Envelope<Catalog>>('/users/access-catalog', { signal: controller.signal })
+            .then((response) => setCatalog(response.data.data))
+            .catch((error: unknown) => { if (!controller.signal.aborted) setCatalogError(errorMessage(error)); });
         return () => controller.abort();
-    }, [loadData]);
+    }, [request, reload]);
 
-    function openCreateDialog() {
-        setStuffId('');
-        setCreationMode('employee');
-        setBranchId('');
-        setNewUser({ name: '', email: '', phone: '', designation: '' });
-        setPassword('');
-        setPasswordConfirmation('');
-        setIsActive(true);
-        setError('');
-        setNotice('');
-        setDialogOpen(true);
-    }
+    useEffect(() => {
+        const controller = new AbortController();
+        setLoading(true);
+        setDirectoryError('');
+        const timeout = window.setTimeout(() => {
+            request<{ data: Account[]; meta: Meta }>('/users', {
+                params: { search, filter, page, per_page: 12 }, signal: controller.signal,
+            }).then((response) => {
+                setAccounts(response.data.data);
+                setMeta(response.data.meta);
+                if (response.data.meta.total > 0 && page > response.data.meta.last_page) setPage(response.data.meta.last_page);
+            }).catch((error: unknown) => {
+                if (!controller.signal.aborted) {
+                    setAccounts([]);
+                    setMeta({ current_page: 1, last_page: 1, total: 0 });
+                    setDirectoryError(errorMessage(error));
+                }
+            }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+        }, 200);
+        return () => { window.clearTimeout(timeout); controller.abort(); };
+    }, [request, search, filter, page, reload]);
 
-    async function createAccount(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        setError('');
-
-        if (password !== passwordConfirmation) {
-            setError('Password confirmation does not match.');
-            return;
-        }
-
-        setSaving(true);
-        try {
-            const response = await request<Envelope<Account>>(creationMode === 'employee' ? '/users/from-employee' : '/users', {
-                method: 'POST',
-                data: creationMode === 'employee'
-                    ? { stuff_id: Number(stuffId), password, password_confirmation: passwordConfirmation, is_active: isActive }
-                    : { ...newUser, branch_id: Number(branchId), password, password_confirmation: passwordConfirmation, is_active: isActive },
+    useEffect(() => {
+        const controller = new AbortController();
+        const filters = ['all', 'setup', 'inactive'] as const;
+        Promise.all(filters.map((value) => request<{ meta: Meta }>('/users', {
+            params: { search, filter: value, per_page: 1 }, signal: controller.signal,
+        }))).then((responses) => {
+            setFilterCounts({
+                all: responses[0].data.meta.total,
+                setup: responses[1].data.meta.total,
+                inactive: responses[2].data.meta.total,
             });
-            setAccounts((current) => [...current, response.data.data].sort((a, b) => a.name.localeCompare(b.name)));
-            if (creationMode === 'employee') setEmployees((current) => current.filter((employee) => employee.id !== Number(stuffId)));
-            setDialogOpen(false);
-            setNotice(response.data.message ?? 'User account created.');
-        } catch (saveError) {
-            setError(describeError(saveError));
-        } finally {
-            setSaving(false);
-        }
-    }
+        }).catch(() => { /* The main directory request reports access or network errors. */ });
+        return () => controller.abort();
+    }, [request, search, reload]);
 
-    function openEditDialog(account: Account) {
-        setError('');
-        setEditValues({
-            name: account.name,
-            email: account.email,
-            phone: account.phone ?? '',
-            designation: account.designation ?? '',
-            branchId: account.branch_id ? String(account.branch_id) : '',
-            isActive: account.is_active,
-            password: '',
-            passwordConfirmation: '',
+    useEffect(() => { headingRef.current?.focus(); }, [draft?.id]);
+    useEffect(() => {
+        if (!dirty) return;
+        const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+        window.addEventListener('beforeunload', warn);
+        const remove = router.on('before', (event) => {
+            if (!window.confirm('You have unsaved access changes. Leave without saving?')) event.preventDefault();
         });
-        setEditingAccount(account);
+        return () => { window.removeEventListener('beforeunload', warn); remove(); };
+    }, [dirty]);
+
+    function update(changes: Partial<Pick<UserAccess, 'designation' | 'branch_access_mode' | 'branch_ids' | 'permission_keys'>>) {
+        setDraft((current) => current ? { ...current, ...changes } : current);
+        setActionError('');
     }
 
-    async function updateAccount(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        if (!editingAccount) return;
-        setError('');
-
-        if (editValues.password && editValues.password !== editValues.passwordConfirmation) {
-            setError('Password confirmation does not match.');
-            return;
-        }
-
-        setSaving(true);
+    async function edit(id: number) {
+        setBusy('load'); setActionError(''); setNotice('');
         try {
-            const { data } = await request<Envelope<Account>>(`/users/${editingAccount.id}`, {
-                method: 'PUT',
-                data: {
-                    name: editValues.name,
-                    email: editValues.email,
-                    phone: editValues.phone || null,
-                    designation: editValues.designation || null,
-                    branch_id: editingAccount.is_super_admin ? null : Number(editValues.branchId),
-                    is_active: editValues.isActive,
-                    ...(editValues.password ? { password: editValues.password, password_confirmation: editValues.passwordConfirmation } : {}),
+            const accessResponse = await request<Envelope<UserAccess>>(`/users/${id}/access`);
+            const access = accessResponse.data.data;
+            setSaved(access);
+            setDraft({ ...access, branch_ids: [...access.branch_ids], permission_keys: [...access.permission_keys] });
+            setHistoryError('');
+            try {
+                const historyResponse = await request<{ data: HistoryEntry[] }>(`/users/${id}/access-history`, { params: { per_page: 8 } });
+                setHistory(historyResponse.data.data);
+            } catch (error) {
+                setHistory([]);
+                setHistoryError(errorMessage(error));
+            }
+        } catch (error) { setActionError(errorMessage(error)); }
+        finally { setBusy(null); }
+    }
+
+    async function createUser(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault(); setBusy('create'); setCreateError('');
+        try {
+            const response = await request<Envelope<UserAccess>>('/users', {
+                method: 'POST', data: {
+                    name: newUser.name.trim(),
+                    email: newUser.email.trim(),
+                    password: newUser.password,
+                    password_confirmation: newUser.password_confirmation,
                 },
             });
-            setAccounts((current) => current.map((account) => account.id === data.data.id ? data.data : account));
-            setEditingAccount(null);
-            setNotice(data.message ?? 'User account updated.');
-        } catch (saveError) {
-            setError(describeError(saveError));
-        } finally {
-            setSaving(false);
-        }
+            setCreateOpen(false); setSearch(response.data.data.email); setFilter('all'); setPage(1); setReload((value) => value + 1);
+            setNotice(`${response.data.message ?? 'Account created.'} Open the new account to assign access.`);
+            setNewUser({ name: '', email: '', password: '', password_confirmation: '' });
+            setPasswordVisible(false);
+        } catch (error) { setCreateError(errorMessage(error)); }
+        finally { setBusy(null); }
     }
 
+    async function save() {
+        if (!draft || !saved) return;
+        setBusy('save'); setActionError('');
+        try {
+            await request<Envelope<UserAccess>>(`/users/${draft.id}/access`, {
+                method: 'PUT', data: {
+                    designation: draft.designation?.trim() || null,
+                    branch_access_mode: draft.branch_access_mode,
+                    branch_ids: draft.branch_access_mode === 'all' ? [] : draft.branch_ids,
+                    permission_keys: draft.permission_keys,
+                    access_version: saved.access_version,
+                },
+            });
+            setReviewOpen(false); setDraft(null); setSaved(null); setHistory([]);
+            setNotice(`Access saved for ${draft.name}.`); setReload((value) => value + 1);
+        } catch (error) {
+            setReviewOpen(false); setActionError(errorMessage(error));
+            if (error instanceof ApiRequestError && error.status === 409) setActionError(`${error.message} Reload the user before editing again.`);
+        } finally { setBusy(null); }
+    }
+
+    function closeEditor() {
+        if (dirty) { setLeaveOpen(true); return; }
+        setDraft(null); setSaved(null); setHistory([]); setHistoryError(''); setActionError('');
+    }
+
+    const summary = draft ? { ...draft, permissions_count: draft.permission_keys.length, branches: (catalog?.branches ?? []).filter((branch) => draft.branch_ids.includes(branch.id)) } : null;
+
     return (
-        <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title="User Control | CMUD" />
-            <main className="min-h-screen bg-[#F7F9FC] px-4 py-8 text-slate-800 sm:px-7 lg:px-10">
-                <div className="mx-auto max-w-5xl space-y-6">
-                    <header className="rounded-3xl bg-gradient-to-r from-[#102D52] to-[#176C7A] p-7 text-white shadow-sm sm:p-9">
-                        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="min-w-0">
-                                <div className="flex items-center gap-2 text-xs font-semibold tracking-widest text-cyan-100 uppercase"><Users size={17} /> Security</div>
-                                <h1 className="mt-3 text-3xl font-semibold tracking-tight">User Control</h1>
-                                <p className="mt-2 text-sm text-cyan-50">Create sign-in accounts from existing employee records.</p>
+        <AppLayout breadcrumbs={[{ title: 'Settings', href: '/settings/institute' }, { title: 'User Control', href: '/settings/user-control' }]}>
+            <Head title="User Control · User access" />
+            <main className="min-w-0 bg-slate-50/70 p-4 text-slate-800 md:p-7 dark:bg-slate-950 dark:text-slate-100">
+                <div className="mx-auto max-w-7xl space-y-5">
+                    {notice && <div role="status" className="flex items-start gap-2 rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm text-teal-900 dark:border-teal-900 dark:bg-teal-950 dark:text-teal-200"><Check className="mt-0.5 size-4 shrink-0" />{notice}</div>}
+                    {(catalogError || directoryError || actionError) && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200"><span>{actionError || catalogError || directoryError}</span>{(catalogError || directoryError) && <Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>Try again</Button>}</div>}
+                    {catalog && catalog.missing_permission_keys.length > 0 && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">The access catalog is incomplete: {catalog.missing_permission_keys.length} permissions are not registered. Some page access options are unavailable until the permission catalog is updated.</div>}
+
+                    {!draft ? <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                            <span className="rounded-md border border-dashed border-slate-300 px-2 py-1 font-medium dark:border-slate-700">User Control</span>
+                            <span>Live data · Changes save to the database</span>
+                        </div>
+                        <header className="flex flex-wrap items-center justify-between gap-4 pb-1">
+                            <div>
+                                <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">User access</h1>
+                                <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Create an account, then choose what that person can access.</p>
                             </div>
-                            <Button onClick={openCreateDialog} disabled={branches.length === 0 && employees.length === 0} className="bg-white text-[#17375C] hover:bg-cyan-50"><Plus size={16} /> Add user</Button>
-                        </div>
-                        <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-3 border-t border-white/20 pt-4">
-                            <div className="flex items-baseline gap-2"><dd className="text-2xl font-semibold tabular-nums">{loading ? '—' : accounts.length}</dd><dt className="text-sm text-cyan-50">User accounts</dt></div>
-                            <div className="flex items-baseline gap-2"><dd className="text-2xl font-semibold tabular-nums">{loading ? '—' : employees.length}</dd><dt className="text-sm text-cyan-50">Employees eligible for an account</dt></div>
-                        </dl>
-                    </header>
+                            <Button className={primary} disabled={!catalog || Boolean(busy)} onClick={() => { setCreateError(''); setNewUser({ name: '', email: '', password: '', password_confirmation: '' }); setPasswordVisible(false); setCreateOpen(true); }}><Plus className="size-4" />Create user</Button>
+                        </header>
 
-                    {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
-                    {error && !dialogOpen && !editingAccount && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">Could not load user accounts: {error}</div>}
-
-                    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-labelledby="users-heading">
-                        <header className="border-b border-slate-100 px-5 py-4"><h2 id="users-heading" className="font-semibold text-[#17375C]">User accounts</h2><p className="mt-1 text-xs text-slate-500">Login accounts currently registered in the system</p></header>
-                        <div className="overflow-x-auto">
-                            <table className="w-full min-w-[760px] text-left">
-                                <thead className="bg-slate-50 text-xs font-semibold text-slate-500"><tr><th className="px-5 py-3">User</th><th className="px-5 py-3">Branch</th><th className="px-5 py-3">Access</th><th className="px-5 py-3">Designation</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Action</th></tr></thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {accounts.map((account) => <tr key={account.id}><td className="px-5 py-4"><div className="flex items-center gap-3"><span className="grid size-9 place-items-center rounded-full bg-teal-50 text-teal-800"><UserRound size={17} /></span><div><p className="text-sm font-medium text-slate-800">{account.name}</p><p className="mt-0.5 text-xs text-slate-500">{account.email}</p></div></div></td><td className="px-5 py-4 text-sm text-slate-600">{account.branch?.name ?? (account.is_super_admin ? 'All branches' : 'Unassigned')}</td><td className="px-5 py-4 text-sm text-slate-600">{account.is_super_admin ? 'Super user · all branches' : 'Single branch'}</td><td className="px-5 py-4 text-sm text-slate-600">{account.designation || '—'}</td><td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${account.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{account.is_active ? 'Active' : 'Inactive'}</span></td><td className="px-5 py-4"><Button type="button" variant="outline" size="sm" onClick={() => openEditDialog(account)} aria-label={`Edit ${account.name}`}><Pencil size={14} /> Edit</Button></td></tr>)}
-                                    {!loading && accounts.length === 0 && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-slate-500">No user accounts found.</td></tr>}
-                                    {loading && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin" />Loading user accounts…</td></tr>}
-                                </tbody>
-                            </table>
+                        <section className={`${panel} overflow-hidden`} aria-label="User directory">
+                            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 p-4 dark:border-slate-800">
+                                <div className="flex flex-wrap gap-1" aria-label="Filter users">
+                                    {([{ id: 'all', label: 'All users' }, { id: 'setup', label: 'Not Assigned' }, { id: 'inactive', label: 'Inactive' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => { setFilter(item.id); setPage(1); }} className={`rounded-lg px-3 py-2 text-sm font-medium ${filter === item.id ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white' : 'text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-800'}`}>{item.label}<span className="ml-2 text-xs opacity-60">{filterCounts[item.id]}</span></button>)}
+                                </div>
+                                <div className="relative w-full sm:w-72"><Search className="absolute top-3 left-3 size-4 text-slate-400" /><Input aria-label="Search users" placeholder="Search name, email, designation…" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} className="pl-9" /></div>
+                            </div>
+                            {loading ? <div className="flex items-center justify-center gap-2 p-14 text-sm text-slate-500"><LoaderCircle className="size-4 animate-spin" />Loading users…</div> : accounts.length ? <>
+                                <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+                                    {accounts.map((user) => <article key={user.id} className="space-y-4 p-4">
+                                        <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="font-medium">{user.name}</p><p className="mt-1 truncate text-xs text-slate-500">{user.email}</p></div><Status user={user} /></div>
+                                        <dl className="grid grid-cols-2 gap-3 text-xs"><div><dt className="text-slate-400">Designation</dt><dd className="mt-1">{user.designation || 'Not assigned'}</dd></div><div><dt className="text-slate-400">Branch access</dt><dd className="mt-1">{user.branch_access_mode === 'all' ? 'All branches' : user.branches.map((branch) => branch.name).join(', ') || 'Not assigned'}</dd></div></dl>
+                                        <div className="flex items-center justify-between gap-2"><span className="text-xs text-slate-500">{user.permissions_count} permissions</span><Button variant="outline" size="sm" disabled={!user.can_manage_access || !catalog || Boolean(busy)} aria-label={`Manage access for ${user.name}`} onClick={() => void edit(user.id)}>{needsSetup(user) ? 'Set up access' : 'Manage access'}<ArrowRight className="size-3.5" /></Button></div>
+                                    </article>)}
+                                </div>
+                                <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[740px] text-left text-sm"><thead className="border-b border-slate-100 bg-slate-50/80 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400"><tr>{['User', 'Designation', 'Branch access', 'Status', ''].map((label, index) => <th key={index} scope="col" className="px-5 py-3 font-medium">{label || <span className="sr-only">Manage access</span>}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{accounts.map((user) => <tr key={user.id} className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/30"><td className="px-5 py-5"><div className="flex items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-semibold text-[#17375C] dark:bg-slate-800 dark:text-slate-200">{initials(user.name)}</span><div><p className="font-medium">{user.name}</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{user.email}</p></div></div></td><td className="px-5 py-5 text-slate-600 dark:text-slate-300">{user.designation || <span className="text-slate-400">Not assigned</span>}</td><td className="px-5 py-5"><p>{user.branch_access_mode === 'all' ? 'All branches' : user.branches.map((branch) => branch.name).join(', ') || <span className="text-slate-400">Not assigned</span>}</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{user.permissions_count} permissions</p></td><td className="px-5 py-5"><Status user={user} /></td><td className="px-5 py-5 text-right"><Button variant="outline" size="sm" disabled={!user.can_manage_access || !catalog || Boolean(busy)} aria-label={`${needsSetup(user) ? 'Set up' : 'Manage'} access for ${user.name}`} onClick={() => void edit(user.id)}>{needsSetup(user) ? 'Set up access' : 'Manage access'}<ArrowRight className="size-3.5" /></Button></td></tr>)}</tbody></table></div>
+                            </> : <div className="px-5 py-14 text-center"><Users className="mx-auto mb-3 size-7 text-slate-300" /><p className="text-sm font-medium">No users found</p><p className="mt-1 text-xs text-slate-500">Try a different name or filter.</p><Button variant="link" className="mt-2" onClick={() => { setSearch(''); setFilter('all'); setPage(1); }}>Clear filters</Button></div>}
+                            <footer className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-slate-800"><span>Showing {accounts.length} of {meta.total} users</span><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label="Previous page" disabled={page <= 1 || loading} onClick={() => setPage((current) => current - 1)}><ChevronLeft className="size-4" /></Button><Button variant="ghost" size="icon" aria-label="Next page" disabled={page >= meta.last_page || loading} onClick={() => setPage((current) => current + 1)}><ChevronRight className="size-4" /></Button></div></footer>
+                        </section>
+                        <p className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400"><LockKeyhole className="size-3.5 shrink-0" />Users manage their own personal profiles. You manage their designation and access.</p>
+                    </> : <>
+                        <header className="flex flex-wrap items-start justify-between gap-4"><div><Button variant="ghost" size="sm" className="-ml-2 mb-3 text-slate-500" onClick={closeEditor}><ArrowLeft className="size-4" />Back to users</Button><h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold outline-none">User access</h1><p className="mt-1 text-sm text-slate-500">Choose {draft.name.split(' ')[0]}’s designation, branches, and allowed permissions.</p></div><Status user={draft} /></header>
+                        {draft.is_super_admin && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Super-admin access is protected and cannot be edited here.</div>}
+                        <div className="grid gap-5 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+                            <div className="space-y-5">
+                                <section className={`${panel} p-5`}><div className="mb-5 flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-slate-100 font-semibold text-[#17375C] dark:bg-slate-800 dark:text-slate-200">{initials(draft.name)}</span><div><h2 className="font-semibold">{draft.name}</h2><p className="text-xs text-slate-500">{draft.email}</p></div></div><label className="block space-y-2 text-sm font-medium"><span>Designation</span><Input maxLength={100} value={draft.designation ?? ''} onChange={(event) => update({ designation: event.target.value })} placeholder="e.g. Academic coordinator" /></label>
+                                    <fieldset className="mt-5 space-y-3"><legend className="mb-2 text-sm font-medium">Branch scope</legend><label className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800"><input type="radio" name="branch-scope" checked={draft.branch_access_mode === 'assigned'} onChange={() => update({ branch_access_mode: 'assigned' })} /><span><span className="block font-medium">Selected branches</span><span className="text-xs text-slate-500">Limit access to assigned branches.</span></span></label><label className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800"><input type="radio" name="branch-scope" checked={draft.branch_access_mode === 'all'} onChange={() => update({ branch_access_mode: 'all', branch_ids: [] })} /><span><span className="block font-medium">All branches</span><span className="text-xs text-slate-500">Include current and future branches.</span></span></label></fieldset>
+                                    {draft.branch_access_mode === 'assigned' && <div className="mt-4 space-y-2">{(catalog?.branches ?? []).map((branch) => <label key={branch.id} className={`flex items-center gap-3 rounded-lg border p-3 text-sm ${branch.is_active ? 'border-slate-200 dark:border-slate-800' : 'border-slate-100 opacity-60 dark:border-slate-800'}`}><Checkbox checked={draft.branch_ids.includes(branch.id)} disabled={!branch.is_active && !draft.branch_ids.includes(branch.id)} onCheckedChange={(checked) => update({ branch_ids: checked ? [...draft.branch_ids, branch.id] : draft.branch_ids.filter((id) => id !== branch.id) })} /><span className="min-w-0 flex-1"><span className="block font-medium">{branch.name}</span><span className="text-xs text-slate-500">{branch.code}{branch.is_active ? '' : ' · inactive'}</span></span></label>)}{catalog?.branches.length === 0 && <p className="text-sm text-slate-500">No branches are configured.</p>}</div>}
+                                </section>
+                                <section className={`${panel} p-5`}><h2 className="font-semibold">Recent access history</h2>{historyError ? <p role="alert" className="mt-3 text-sm text-amber-700">{historyError}</p> : history.length ? <ol className="mt-4 space-y-4">{history.map((entry) => <li key={entry.id} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700"><p className="text-sm">{entry.description}</p><p className="mt-1 text-xs text-slate-500">{entry.actor?.name ?? 'System'} · {new Date(entry.created_at).toLocaleString()}</p></li>)}</ol> : <p className="mt-3 text-sm text-slate-500">No access changes have been recorded.</p>}</section>
+                            </div>
+                            <section className={`${panel} min-w-0 overflow-hidden`}><div className="border-b border-slate-200 p-5 dark:border-slate-800"><h2 className="font-semibold">Pages and permissions</h2><p className="mt-1 text-sm text-slate-500">Enable a page before selecting its actions.</p></div>{catalog && <PermissionEditor key={draft.id} permissions={draft.permission_keys} onChange={(permission_keys) => update({ permission_keys })} catalog={catalog.permissions} pagesByModule={catalog.modules} />}</section>
                         </div>
-                    </section>
+                        <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 p-4 shadow-lg backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"><p role="status" className="text-sm"><span className="font-medium">{dirty ? 'Unsaved changes' : 'No unsaved changes'}</span><span className="mt-1 block text-xs text-slate-500">{draft.permission_keys.length} permissions · {draft.branch_access_mode === 'all' ? 'All branches' : `${draft.branch_ids.length} branches`}{dirty ? ` · +${added.length} / −${removed.length}` : ''}</span></p><div className="flex gap-2"><Button variant="outline" onClick={closeEditor}>Cancel</Button><Button disabled={!dirty || Boolean(busy) || !draft.can_manage_access} className={primary} onClick={() => setReviewOpen(true)}><Check className="size-4" />Review and save</Button></div></footer>
+                    </>}
                 </div>
             </main>
 
-            {editingAccount && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setEditingAccount(null); }}>
-                <section role="dialog" aria-modal="true" aria-labelledby="edit-user-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-                    <header className="mb-5"><h2 id="edit-user-title" className="text-lg font-semibold text-[#17375C]">Update user account</h2><p className="mt-1 text-sm text-slate-500">Update the account details and branch access.</p></header>
-                    {error && <div role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</div>}
-                    <form onSubmit={updateAccount} className="space-y-4">
-                        <div className="grid gap-2"><Label htmlFor="edit-user-name">Full name</Label><Input id="edit-user-name" required maxLength={255} value={editValues.name} onChange={(event) => setEditValues({ ...editValues, name: event.target.value })} /></div>
-                        <div className="grid gap-2"><Label htmlFor="edit-user-email">Email</Label><Input id="edit-user-email" type="email" required maxLength={255} value={editValues.email} onChange={(event) => setEditValues({ ...editValues, email: event.target.value })} /></div>
-                        <div className="grid gap-2"><Label htmlFor="edit-user-phone">Phone (optional)</Label><Input id="edit-user-phone" maxLength={30} value={editValues.phone} onChange={(event) => setEditValues({ ...editValues, phone: event.target.value })} /></div>
-                        <div className="grid gap-2"><Label htmlFor="edit-user-designation">Designation (optional)</Label><Input id="edit-user-designation" maxLength={100} value={editValues.designation} onChange={(event) => setEditValues({ ...editValues, designation: event.target.value })} /></div>
-                        {editingAccount.is_super_admin ? <div className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900">Super user · access to all branches</div> : <div className="grid gap-2"><Label htmlFor="edit-user-branch">Assigned branch</Label><select id="edit-user-branch" required value={editValues.branchId} onChange={(event) => setEditValues({ ...editValues, branchId: event.target.value })} className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20"><option value="">Select a branch</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name} · {branch.code}</option>)}</select></div>}
-                        <div className="grid gap-2"><Label htmlFor="edit-user-status">Account status</Label><select id="edit-user-status" value={editValues.isActive ? 'active' : 'inactive'} onChange={(event) => setEditValues({ ...editValues, isActive: event.target.value === 'active' })} className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20"><option value="active">Active — can sign in</option><option value="inactive">Inactive — sign-in disabled</option></select></div>
-                        <div className="border-t border-slate-100 pt-4"><p className="mb-3 text-sm font-medium text-slate-700">Change password <span className="font-normal text-slate-500">(optional)</span></p><div className="space-y-3"><div className="grid gap-2"><Label htmlFor="edit-user-password">New password</Label><Input id="edit-user-password" type="password" minLength={8} autoComplete="new-password" value={editValues.password} onChange={(event) => setEditValues({ ...editValues, password: event.target.value })} placeholder="Leave blank to keep current password" /></div><div className="grid gap-2"><Label htmlFor="edit-user-password-confirmation">Confirm new password</Label><Input id="edit-user-password-confirmation" type="password" minLength={8} autoComplete="new-password" value={editValues.passwordConfirmation} onChange={(event) => setEditValues({ ...editValues, passwordConfirmation: event.target.value })} /></div></div></div>
-                        <footer className="flex justify-end gap-2 pt-2"><Button type="button" variant="outline" onClick={() => setEditingAccount(null)} disabled={saving}>Cancel</Button><Button type="submit" disabled={saving || !editValues.name || !editValues.email || (!editingAccount.is_super_admin && !editValues.branchId)} className="bg-[#17375C] hover:bg-[#254878]">{saving && <LoaderCircle className="size-4 animate-spin" />}Save changes</Button></footer>
+            <Dialog
+                open={createOpen}
+                onOpenChange={(open) => {
+                    if (busy === 'create') return;
+                    setCreateOpen(open);
+                    if (!open) {
+                        setNewUser({ name: '', email: '', password: '', password_confirmation: '' });
+                        setPasswordVisible(false);
+                        setCreateError('');
+                    }
+                }}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Create user</DialogTitle>
+                        <DialogDescription>
+                            Set the initial password now. Assign designation, branches, and permissions afterward.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={(event) => void createUser(event)} className="space-y-4">
+                        <fieldset disabled={busy === 'create'} className="space-y-4">
+                            <label className="block space-y-2 text-sm font-medium">
+                                <span>Full name</span>
+                                <Input autoFocus required maxLength={255} value={newUser.name} onChange={(event) => setNewUser({ ...newUser, name: event.target.value })} placeholder="e.g. Ayesha Khan" />
+                            </label>
+                            <label className="block space-y-2 text-sm font-medium">
+                                <span>Email address</span>
+                                <Input required type="email" maxLength={255} value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} placeholder="ayesha@example.com" />
+                            </label>
+                            <PasswordField
+                                id="new-user-password"
+                                label="Password"
+                                value={newUser.password}
+                                visible={passwordVisible}
+                                onChange={(password) => setNewUser({ ...newUser, password })}
+                                onToggle={() => setPasswordVisible((visible) => !visible)}
+                            />
+                            <PasswordField
+                                id="new-user-password-confirmation"
+                                label="Confirm password"
+                                value={newUser.password_confirmation}
+                                visible={passwordVisible}
+                                onChange={(password_confirmation) => setNewUser({ ...newUser, password_confirmation })}
+                                onToggle={() => setPasswordVisible((visible) => !visible)}
+                            />
+                        </fieldset>
+                        <p className="flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800">
+                            <ShieldCheck className="size-4 shrink-0" />
+                            The password is stored securely. Share it with the user through your chosen channel. New users start with no access.
+                        </p>
+                        {createError && <p role="alert" className="text-sm text-red-600">{createError}</p>}
+                        <DialogFooter>
+                            <Button type="button" variant="outline" disabled={busy === 'create'} onClick={() => { setCreateOpen(false); setNewUser({ name: '', email: '', password: '', password_confirmation: '' }); setPasswordVisible(false); setCreateError(''); }}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={busy === 'create'} className={primary}>
+                                {busy === 'create' && <LoaderCircle className="size-4 animate-spin" />}
+                                Create user
+                            </Button>
+                        </DialogFooter>
                     </form>
-                </section>
-            </div>}
+                </DialogContent>
+            </Dialog>
 
-            {dialogOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialogOpen(false); }}>
-                <section role="dialog" aria-modal="true" aria-labelledby="create-user-title" className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-                    <header className="mb-5"><h2 id="create-user-title" className="text-lg font-semibold text-[#17375C]">Create user account</h2><p className="mt-1 text-sm text-slate-500">Create a branch-scoped account from an employee record or enter new user details.</p></header>
-                    <div className="mb-4 grid gap-2"><Label htmlFor="creation-mode">Create user</Label><select id="creation-mode" value={creationMode} onChange={(event) => { setCreationMode(event.target.value as 'employee' | 'standalone'); setError(''); }} className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20"><option value="employee">From employee</option><option value="standalone">New user</option></select></div>
-                    {error && <div role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</div>}
-                    <form onSubmit={createAccount} className="space-y-4">
-                        {creationMode === 'employee' ? <><div className="grid min-w-0 gap-2"><Label htmlFor="employee">Employee</Label><select id="employee" required value={stuffId} onChange={(event) => setStuffId(event.target.value)} className="h-11 w-full min-w-0 max-w-full truncate rounded-lg border border-slate-300 bg-white px-3 pr-8 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20"><option value="">Select an employee</option>{employees.map((employee) => <option key={employee.id} value={employee.id} disabled={employee.branch_assignment_count !== 1 || !employee.branch_is_active}>{employee.full_name} · {employee.stuff_code}</option>)}</select></div><p className="text-xs text-slate-500">The account inherits the employee’s only active branch assignment. Employees with zero or multiple branches must be corrected in the employee record first.</p></> : <><div className="grid gap-2"><Label htmlFor="new-name">Full name</Label><Input id="new-name" required maxLength={255} value={newUser.name} onChange={(event) => setNewUser({ ...newUser, name: event.target.value })} /></div><div className="grid gap-2"><Label htmlFor="new-email">Email</Label><Input id="new-email" type="email" required maxLength={255} value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} /></div><div className="grid gap-2"><Label htmlFor="new-phone">Phone (optional)</Label><Input id="new-phone" maxLength={30} value={newUser.phone} onChange={(event) => setNewUser({ ...newUser, phone: event.target.value })} /></div><div className="grid gap-2"><Label htmlFor="new-designation">Designation (optional)</Label><Input id="new-designation" maxLength={100} value={newUser.designation} onChange={(event) => setNewUser({ ...newUser, designation: event.target.value })} /></div><div className="grid gap-2"><Label htmlFor="user-branch">Assigned branch</Label><select id="user-branch" required value={branchId} onChange={(event) => setBranchId(event.target.value)} className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20"><option value="">Select a branch</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name} · {branch.code}</option>)}</select></div></>}
-                        <div className="grid gap-2"><Label htmlFor="new-password">Initial password</Label><Input id="new-password" type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" /></div>
-                        <div className="grid gap-2"><Label htmlFor="password-confirmation">Confirm password</Label><Input id="password-confirmation" type="password" required minLength={8} autoComplete="new-password" value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} placeholder="Enter the password again" /></div>
-                        <div className="grid gap-2"><Label htmlFor="account-status">Account status</Label><select id="account-status" value={isActive ? 'active' : 'inactive'} onChange={(event) => setIsActive(event.target.value === 'active')} className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20"><option value="active">Active — can sign in</option><option value="inactive">Inactive — sign-in disabled</option></select></div>
-                        <p className="flex items-center gap-2 text-xs text-slate-500"><KeyRound size={14} /> Roles and permissions can be assigned later.</p>
-                        <footer className="flex justify-end gap-2 pt-2"><Button type="button" variant="outline" onClick={() => setDialogOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" disabled={saving || (creationMode === 'employee' ? !stuffId : !branchId || !newUser.name || !newUser.email)} className="bg-[#17375C] hover:bg-[#254878]">{saving && <LoaderCircle className="size-4 animate-spin" />}Create account</Button></footer>
-                    </form>
-                </section>
-            </div>}
+            <Dialog open={reviewOpen} onOpenChange={(open) => { if (busy !== 'save') setReviewOpen(open); }}><DialogContent className="max-h-[85svh] overflow-y-auto"><DialogHeader><DialogTitle>Save access for {draft?.name}?</DialogTitle><DialogDescription>Review these changes before saving them to the database.</DialogDescription></DialogHeader>{draft && saved && <div className="space-y-4 text-sm">{saved.designation !== draft.designation && <div><p className="font-medium">Designation</p><p className="mt-1 text-slate-500">{saved.designation || 'Not assigned'} → {draft.designation?.trim() || 'Not assigned'}</p></div>}<div><p className="font-medium">Branch access</p><p className="mt-1 text-slate-500">{saved.branch_access_mode === 'all' ? 'All branches' : branchNames(saved.branch_ids)} → {draft.branch_access_mode === 'all' ? 'All current and future branches' : branchNames(draft.branch_ids)}</p></div>{[{ label: 'Permissions to add', keys: added }, { label: 'Permissions to remove', keys: removed }].filter(({ keys }) => keys.length).map(({ label, keys }) => <div key={label}><p className="font-medium">{label} ({keys.length})</p><ul className="mt-2 max-h-40 space-y-2 overflow-y-auto rounded-lg bg-slate-50 p-3 dark:bg-slate-800">{keys.map((key) => <li key={key} className="text-xs"><span className="text-slate-400">{humanize(key.split('.').slice(0, -1).join('.'))} · </span>{permissionLabel(key)}</li>)}</ul></div>)}{summary && needsSetup(summary) && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Access setup is incomplete. You can save now and finish assigning branches or permissions later.</p>}{Boolean(draft.unmanaged_permissions.length) && <p className="text-xs text-slate-500">Existing permissions outside this catalog will be preserved.</p>}</div>}<DialogFooter><Button variant="outline" disabled={busy === 'save'} onClick={() => setReviewOpen(false)}>Keep editing</Button><Button className={primary} disabled={busy === 'save'} onClick={() => void save()}>{busy === 'save' && <LoaderCircle className="size-4 animate-spin" />}Confirm and save</Button></DialogFooter></DialogContent></Dialog>
+
+            <Dialog open={leaveOpen} onOpenChange={setLeaveOpen}><DialogContent><DialogHeader><DialogTitle>Discard unsaved changes?</DialogTitle><DialogDescription>Your edits to {draft?.name}’s access have not been saved.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setLeaveOpen(false)}>Keep editing</Button><Button variant="destructive" onClick={() => { setLeaveOpen(false); setDraft(null); setSaved(null); setHistory([]); setHistoryError(''); setActionError(''); }}>Discard changes</Button></DialogFooter></DialogContent></Dialog>
         </AppLayout>
     );
 }

@@ -5,11 +5,16 @@ namespace App\Models\Finance;
 use App\Models\Institute\Branch;
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class InstituteExpensePriceVersion extends Model
 {
+    use ScopesToAssignedBranches;
+
+    protected function branchScopeIncludesShared(): bool { return true; }
+
     protected $fillable = ['institute_expense_category_id', 'branch_id', 'version_number', 'amount', 'unit_name', 'effective_from', 'effective_to', 'status', 'approved_by', 'approved_at', 'notes'];
 
     protected function casts(): array

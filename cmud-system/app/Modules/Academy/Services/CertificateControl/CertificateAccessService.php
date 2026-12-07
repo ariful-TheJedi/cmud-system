@@ -7,6 +7,7 @@ use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -21,8 +22,7 @@ class CertificateAccessService
      */
     public function scopeEnrollments(Builder $query, User $user): Builder
     {
-        return $query->whereHas('course', fn (Builder $course) => $course->where('institute_id', $this->institute->id() ?? 0))
-            ->when(! $user->is_super_admin, fn (Builder $enrollment) => $enrollment->where('branch_id', $user->branch_id ?? 0));
+        return $query->whereHas('course', fn (Builder $course) => $course->where('institute_id', $this->institute->id() ?? 0));
     }
 
     public function enrollment(int $id, User $user, bool $lock = false): Enrollment

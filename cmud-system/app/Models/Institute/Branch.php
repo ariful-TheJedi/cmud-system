@@ -14,6 +14,7 @@ use App\Models\Finance\InstituteExpensePriceVersion;
 use App\Models\Finance\StudentExpense;
 use App\Models\Finance\StudentExpensePriceVersion;
 use App\Models\Security\User;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -21,6 +22,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Branch extends Model
 {
+    use ScopesToAssignedBranches;
+
+    protected function branchScopeColumn(): string { return 'id'; }
+
     protected $fillable = [
         'institute_id',
         'code',

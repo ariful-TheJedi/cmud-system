@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { update } from '@/routes/password';
+import AuthLayout from '@/layouts/auth-layout';
 
 type Props = {
     token: string;
@@ -15,7 +16,10 @@ type Props = {
 
 export default function ResetPassword({ token, email, passwordRules }: Props) {
     return (
-        <>
+        <AuthLayout
+            title="Set your password"
+            description="Choose a password for your account"
+        >
             <Head title="Reset password" />
 
             <Form
@@ -86,11 +90,6 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
                     </div>
                 )}
             </Form>
-        </>
+        </AuthLayout>
     );
 }
-
-ResetPassword.layout = {
-    title: 'Reset password',
-    description: 'Please enter your new password below',
-};

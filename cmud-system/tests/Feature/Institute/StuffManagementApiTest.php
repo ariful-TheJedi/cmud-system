@@ -5,6 +5,8 @@ use App\Models\Institute\Department;
 use App\Models\Institute\Institute;
 use App\Models\Institute\Stuff;
 use App\Models\Institute\StuffAssignment;
+use App\Models\Security\Permission;
+use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -13,6 +15,25 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function (): void {
+    $this->user = User::query()->create([
+        'name' => 'Staff API User',
+        'email' => 'staff-api-user@example.test',
+        'password' => 'staff-test-password',
+        'is_active' => true,
+        'is_super_admin' => false,
+    ]);
+    $staffPermissions = Permission::query()
+        ->where('guard_name', 'web')
+        ->whereIn('name', [
+            'institute.staff.view',
+            'institute.staff.create',
+            'institute.staff.update',
+            'institute.staff.download_nid',
+        ])
+        ->pluck('id');
+    $this->user->permissions()->sync($staffPermissions);
+    $this->actingAs($this->user);
+
     $this->institute = Institute::query()->create([
         'code' => 'STUFF-TEST',
         'name' => 'Stuff Test Institute',
@@ -45,6 +66,23 @@ beforeEach(function (): void {
         'joining_date' => '2026-01-05',
         'employment_status' => 'active',
     ]);
+});
+
+it('requires the assigned create and update permissions independently', function (): void {
+    $viewPermissionId = Permission::query()->where('name', 'institute.staff.view')->value('id');
+    $this->user->permissions()->sync([$viewPermissionId]);
+
+    $this->postJson('/api/v1/stuff', [])->assertForbidden();
+    $this->putJson('/api/v1/stuff/'.$this->stuff->id, [])->assertForbidden();
+
+    $createPermissionId = Permission::query()->where('name', 'institute.staff.create')->value('id');
+    $updatePermissionId = Permission::query()->where('name', 'institute.staff.update')->value('id');
+
+    $this->user->permissions()->sync([$viewPermissionId, $createPermissionId]);
+    $this->putJson('/api/v1/stuff/'.$this->stuff->id, [])->assertForbidden();
+
+    $this->user->permissions()->sync([$viewPermissionId, $updatePermissionId]);
+    $this->postJson('/api/v1/stuff', [])->assertForbidden();
 });
 
 it('returns stuff records with pagination and distinct branch totals', function (): void {
@@ -132,7 +170,7 @@ it('returns institute branch and department choices for the employee form', func
 
 it('validates required create fields and institute scoped stuff code uniqueness', function (): void {
     $this->postJson('/api/v1/stuff', [])->assertUnprocessable()->assertJsonValidationErrors([
-        'institute_id', 'stuff_code', 'full_name', 'phone', 'designation', 'joining_date', 'employment_status',
+        'stuff_code', 'full_name', 'phone', 'designation', 'joining_date', 'employment_status',
     ]);
 
     $this->postJson('/api/v1/stuff', [
@@ -146,21 +184,7 @@ it('validates required create fields and institute scoped stuff code uniqueness'
     ])->assertUnprocessable()->assertJsonValidationErrors('stuff_code');
 });
 
-it('rejects invalid stuff create input and assignments outside the institute', function (): void {
-    $otherInstitute = Institute::query()->create([
-        'code' => 'OTHER-TEST',
-        'name' => 'Other Institute',
-        'phone' => '01700000020',
-        'email' => 'other@example.test',
-        'address' => 'Other address',
-    ]);
-    $otherBranch = Branch::query()->create([
-        'institute_id' => $otherInstitute->id,
-        'code' => 'OTHER',
-        'name' => 'Other branch',
-        'phone' => '01700000021',
-        'address' => 'Other branch address',
-    ]);
+it('rejects invalid stuff create input and assignments to unknown branches', function (): void {
 
     $this->postJson('/api/v1/stuff', [
         'institute_id' => $this->institute->id,
@@ -182,7 +206,7 @@ it('rejects invalid stuff create input and assignments outside the institute', f
         'joining_date' => '2026-03-01',
         'employment_status' => 'active',
         'assignments' => [[
-            'branch_id' => $otherBranch->id,
+            'branch_id' => 999999,
             'department_id' => $this->department->id,
         ]],
     ])->assertUnprocessable()->assertJsonValidationErrors('assignments.0.branch_id');

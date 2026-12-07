@@ -5,12 +5,15 @@ namespace App\Models\Academy;
 use App\Enums\Academy\StudentStageStatus;
 use App\Models\Finance\StudentExpense;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesViaAssignedEnrollment;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class StudentStageRecord extends Model
 {
+    use ScopesViaAssignedEnrollment;
+
     protected $fillable = [
         'enrollment_id',
         'course_stage_id',

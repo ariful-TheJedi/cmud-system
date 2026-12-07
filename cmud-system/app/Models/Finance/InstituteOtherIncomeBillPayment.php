@@ -4,10 +4,21 @@ namespace App\Models\Finance;
 
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Support\Access\BranchAccess;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Auth;
 
 class InstituteOtherIncomeBillPayment extends Model
 {
+    protected static function booted(): void
+    {
+        static::addGlobalScope('assigned_branches', function ($query): void {
+            $user = Auth::user();
+            $ids = $user instanceof User ? BranchAccess::ids($user) : null;
+            if ($ids !== null) $query->whereHas('incomeBill');
+        });
+    }
+
     protected $table = 'institute_other_income_bill_payment';
 
     protected $fillable = [

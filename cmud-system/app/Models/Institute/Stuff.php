@@ -5,13 +5,24 @@ namespace App\Models\Institute;
 use App\Models\Academy\Teacher;
 use App\Models\Finance\InstituteExpense;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 
 class Stuff extends Model
 {
+    protected static function booted(): void
+    {
+        static::addGlobalScope('assigned_branches', function ($query): void {
+            $user = Auth::user();
+            $ids = $user instanceof User ? BranchAccess::ids($user) : null;
+            if ($ids !== null) $query->whereHas('stuffAssignments', fn ($assignments) => $assignments->whereIn('branch_id', $ids));
+        });
+    }
+
     protected $table = 'stuff';
 
     /** Hide raw storage locations while exposing URLs generated from the configured media disk. */

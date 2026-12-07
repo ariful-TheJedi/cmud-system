@@ -4,11 +4,14 @@ namespace App\Models\Institute;
 
 use App\Models\Finance\InstituteExpense;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Asset extends Model
 {
+    use ScopesToAssignedBranches;
+
     protected $fillable = [
         'asset_category_id',
         'branch_id',

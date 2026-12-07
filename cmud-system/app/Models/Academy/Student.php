@@ -9,6 +9,9 @@ use App\Models\Institute\Institute;
 use Database\Factories\Academy\StudentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -17,6 +20,28 @@ class Student extends Model
 {
     /** @use HasFactory<StudentFactory> */
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope('assigned_branches', function ($query): void {
+            $user = Auth::user();
+            if (! $user instanceof User) return;
+            $branchIds = BranchAccess::ids($user);
+            if ($branchIds === null) return;
+            $query->where(function ($scope) use ($branchIds): void {
+                $scope->whereIn('admission_branch_id', $branchIds)
+                    ->orWhereHas('enrollments', fn ($enrollments) => $enrollments->whereIn('branch_id', $branchIds));
+            });
+        });
+
+        static::saving(function (Student $student): void {
+            $user = Auth::user();
+            if ($user instanceof User && $student->admission_branch_id !== null
+                && ! BranchAccess::allows($user, (int) $student->admission_branch_id)) {
+                abort(403, 'This account is not assigned to the selected branch.');
+            }
+        });
+    }
 
     protected static function newFactory(): StudentFactory
     {

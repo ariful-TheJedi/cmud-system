@@ -81,7 +81,7 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
         ];
     }
 
-    /** Permissions assigned directly to this user. */
+    /** @return BelongsToMany<Permission, $this> Permissions assigned directly to this user. */
     public function permissions(): BelongsToMany
     {
         return $this->belongsToMany(Permission::class, 'user_permissions');
@@ -92,7 +92,7 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
         return $this->belongsTo(Branch::class);
     }
 
-    /** Branches this user is explicitly allowed to access when scope is assigned. */
+    /** @return BelongsToMany<Branch, $this> Branches allowed when scope is assigned. */
     public function branches(): BelongsToMany
     {
         return $this->belongsToMany(Branch::class, 'user_branches');

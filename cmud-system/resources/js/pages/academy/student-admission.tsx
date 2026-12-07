@@ -3,8 +3,8 @@ import AdmissionEnrollmentHeader from '@/components/academy/admission-enrollment
 import FormSelect from '@/components/academy/form-select';
 import SearchableFormSelect from '@/components/academy/searchable-form-select';
 import StatusMessage from '@/components/academy/status-message';
-import type { BreadcrumbItem } from '@/types';
-import { Head, Link } from '@inertiajs/react';
+import type { Auth, BreadcrumbItem } from '@/types';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { LoaderCircle, Plus, Trash2, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
@@ -59,6 +59,10 @@ function localToday(): string {
 }
 
 export default function StudentAdmission({ branches, medicalColleges }: Props) {
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const canAdmitStudent = auth.user.is_active === true && (
+        auth.user.is_super_admin === true || auth.permission_keys?.includes('academy.students.admit') === true
+    );
     const [form, setForm] = useState(initialForm);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [submitting, setSubmitting] = useState(false);
@@ -265,10 +269,10 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
 
                         <div className="flex flex-wrap items-center justify-end gap-3 pb-6">
                             <Link href="/academy/students" className="rounded-xl px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</Link>
-                            <button type="submit" disabled={submitting} className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#1B365D] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#254878] disabled:cursor-not-allowed disabled:opacity-60">
+                            {canAdmitStudent && <button type="submit" disabled={submitting} className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#1B365D] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#254878] disabled:cursor-not-allowed disabled:opacity-60">
                                 {submitting ? <LoaderCircle size={16} className="animate-spin" /> : <UserPlus size={16} />}
                                 {submitting ? 'Submitting…' : 'Submit'}
-                            </button>
+                            </button>}
                         </div>
                     </form>
                     {createdStudentPhone && <StatusMessage variant="success" title={successMessage || 'Student admitted successfully.'}><div className="flex flex-wrap items-center justify-between gap-3"><span>Phone: <strong className="font-mono">{createdStudentPhone}</strong></span><Link href="/academy/students" className="font-semibold underline">View student list</Link></div></StatusMessage>}

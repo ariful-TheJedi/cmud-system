@@ -325,6 +325,13 @@ it looks cleaner) i hope u understannd
     - Institute 
     - setting
 
+- making a permission list based on pages and module
+
+there are 4 parts for development the user accesscontrol
+  1. listing down all permission based on pages and module
+  2. make a module that handle the user accesscontrol(assign or reassign user access update the database)
+  3. each route check the user has permission then provide data
+  4. organize the ui so the ui provide the view based on the user access
 
 
 
@@ -333,8 +340,38 @@ it looks cleaner) i hope u understannd
 
 
 
+the userAccessControl page and backend only for super admin so protect all for usr access control module, also 
 
 
+the pages  ui should be updated based on user permission 
+
+Dashboard
+Academy- Students
+- Admission
+- Courses
+- Batches
+- Modules & subjects
+- Teachers
+- Exam Control
+- Certificates
+- Class routine
+
+Staff (shown as “Stuff” in the sidebar)
+Income- Student payment
+- Institute Other Bill
+- Academic Finance Control
+
+Expenditure- Institute bill
+- Institute Billing Control
+
+Inventory
+
+--------------------------- done
 
 
+Finance- Student revenue
+- Institute expenditure
 
+Settings- Profile
+- Institute
+- User Control (active superadmins only)

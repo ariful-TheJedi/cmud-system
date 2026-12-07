@@ -12,6 +12,7 @@ use App\Models\Finance\PaymentMethod;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Department;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +31,6 @@ class InstituteBillService
     public function list(array $filters, User $user): array
     {
         $query = $this->billQuery();
-        $this->applyBranchScope($query, $user);
         $this->applyFilters($query, $filters);
 
         $bills = $query
@@ -66,37 +66,38 @@ class InstituteBillService
     /** Return selectable billing items and locations for the bill creation form. */
     public function formOptions(User $user): array
     {
-        $branch = $user->is_super_admin ? null : Branch::query()->find($user->branch_id);
+        $branchIds = BranchAccess::ids($user);
+        $branch = $branchIds === null ? null : Branch::query()->whereKey($branchIds[0] ?? 0)->first();
         $instituteId = $branch?->institute_id;
 
         return [
             // Type names remain available to filter the bill register; generation uses billing_items only.
             'types' => InstituteExpenseType::query()
                 ->where('is_active', true)
-                ->when(! $user->is_super_admin, fn (Builder $query) => $query->where('institute_id', $instituteId ?? 0))
+                ->when($branchIds !== null, fn (Builder $query) => $query->where('institute_id', $instituteId ?? 0))
                 ->orderBy('name')
                 ->get(['id', 'name'])
                 ->toArray(),
             'branches' => Branch::query()
                 ->where('is_active', true)
-                ->when(! $user->is_super_admin, fn (Builder $query) => $query->whereKey($branch?->id ?? 0))
+                ->when($branchIds !== null, fn (Builder $query) => $query->whereIn('id', $branchIds))
                 ->orderBy('name')
                 ->get(['id', 'institute_id', 'name', 'code'])
                 ->toArray(),
             'departments' => Department::query()
                 ->where('is_active', true)
-                ->when(! $user->is_super_admin, fn (Builder $query) => $query->where('institute_id', $instituteId ?? 0))
+                ->when($branchIds !== null, fn (Builder $query) => $query->where('institute_id', $instituteId ?? 0))
                 ->orderBy('name')
                 ->get(['id', 'institute_id', 'name', 'code'])
                 ->toArray(),
             'cash_accounts' => FinancialAccount::query()
                 ->where('account_type', 'cash')
                 ->where('is_active', true)
-                ->when(! $user->is_super_admin, fn (Builder $query) => $query
+                ->when($branchIds !== null, fn (Builder $query) => $query
                     ->where('institute_id', $instituteId ?? 0)
                     ->where(fn (Builder $accountQuery) => $accountQuery
                         ->whereNull('branch_id')
-                        ->orWhere('branch_id', $branch?->id ?? 0)))
+                        ->orWhereIn('branch_id', $branchIds ?? [])))
                 ->orderBy('name')
                 ->get(['id', 'institute_id', 'branch_id', 'name', 'code'])
                 ->toArray(),
@@ -104,7 +105,7 @@ class InstituteBillService
                 ->whereNotNull('payee_name')
                 ->where('payee_name', '<>', '')
                 ->whereHas('expenseType', fn (Builder $query) => $query->where('is_active', true))
-                ->when(! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $branch?->id ?? 0))
+                ->when($branchIds !== null, fn (Builder $query) => $query->whereIn('branch_id', $branchIds))
                 ->select('payee_name')
                 ->distinct()
                 ->orderBy('payee_name')
@@ -116,7 +117,8 @@ class InstituteBillService
     /** Search active billable items and include their approved configured prices. */
     public function searchBillingItems(string $search, User $user): array
     {
-        $branch = $user->is_super_admin ? null : Branch::query()->find($user->branch_id);
+        $branchIds = BranchAccess::ids($user);
+        $branch = $branchIds === null ? null : Branch::query()->whereKey($branchIds[0] ?? 0)->first();
         $instituteId = $branch?->institute_id;
 
         return InstituteExpenseCategory::query()
@@ -126,16 +128,16 @@ class InstituteBillService
                     $query
                         ->select(['id', 'institute_expense_category_id', 'branch_id', 'amount', 'unit_name', 'effective_from', 'effective_to', 'status'])
                         ->where('status', 'approved')
-                        ->when(! $user->is_super_admin, fn (Builder $priceQuery) => $priceQuery
+                        ->when($branchIds !== null, fn (Builder $priceQuery) => $priceQuery
                             ->where(fn (Builder $scopeQuery) => $scopeQuery
                                 ->whereNull('branch_id')
-                                ->orWhere('branch_id', $branch?->id ?? 0)))
+                                ->orWhereIn('branch_id', $branchIds ?? [])))
                         ->orderByDesc('effective_from')
                         ->orderByDesc('id');
                 },
             ])
             ->where('is_active', true)
-            ->when(! $user->is_super_admin, fn (Builder $query) => $query->whereHas(
+            ->when($branchIds !== null, fn (Builder $query) => $query->whereHas(
                 'expenseType',
                 fn (Builder $typeQuery) => $typeQuery->where('institute_id', $instituteId ?? 0),
             ))
@@ -169,15 +171,20 @@ class InstituteBillService
     /** Create a pending bill and return it in the register and detail response shape. */
     public function create(array $data, User $recorder, InstituteBillNumberPolicy $numberPolicy): array
     {
-        // Super-user bills are institute-wide; regular users are constrained to their assigned branch.
+        // Super-admin bills remain institute-wide; assigned users can choose only an assigned branch.
+        $assignedBranchIds = BranchAccess::ids($recorder);
         if ($recorder->is_super_admin) {
             $data['branch_id'] = null;
-        } elseif ($recorder->branch_id !== null) {
-            $data['branch_id'] = (int) $recorder->branch_id;
+        } elseif ($assignedBranchIds !== null) {
+            $requestedBranchId = isset($data['branch_id']) ? (int) $data['branch_id'] : null;
+            if ($requestedBranchId === null && count($assignedBranchIds) === 1) $requestedBranchId = $assignedBranchIds[0];
+            if ($requestedBranchId === null || ! in_array($requestedBranchId, $assignedBranchIds, true)) {
+                throw ValidationException::withMessages(['branch_id' => 'Choose one of your assigned branches.']);
+            }
+            $data['branch_id'] = $requestedBranchId;
         } else {
-            throw ValidationException::withMessages([
-                'branch_id' => 'Assign this user to a branch before creating an institute bill.',
-            ]);
+            $data['branch_id'] = filled($data['branch_id'] ?? null) ? (int) $data['branch_id'] : null;
+            if ($data['branch_id'] !== null) Branch::query()->findOrFail($data['branch_id']);
         }
         $recordedBy = (int) $recorder->getAuthIdentifier();
 
@@ -470,27 +477,10 @@ class InstituteBillService
         }
     }
 
-    /** Restrict regular users to their assigned branch while superusers retain global visibility. */
-    private function applyBranchScope(Builder $query, User $user): void
-    {
-        if ($user->is_super_admin) {
-            return;
-        }
-
-        if ($user->branch_id === null) {
-            $query->whereRaw('1 = 0');
-
-            return;
-        }
-
-        $query->where('institute_expenses.branch_id', $user->branch_id);
-    }
-
     /** Hide bills outside a regular user's branch rather than revealing their existence. */
     private function assertBillBranchAccess(InstituteExpense $bill, User $user): void
     {
-        if (! $user->is_super_admin
-            && ($user->branch_id === null || (int) $bill->branch_id !== (int) $user->branch_id)) {
+        if (! BranchAccess::allows($user, $bill->branch_id === null ? null : (int) $bill->branch_id)) {
             abort(404, 'Bill not found.');
         }
     }

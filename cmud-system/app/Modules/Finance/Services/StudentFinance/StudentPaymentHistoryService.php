@@ -6,6 +6,7 @@ use App\Models\Academy\Student;
 use App\Models\Finance\StudentExpensePayment;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -88,7 +89,7 @@ class StudentPaymentHistoryService
         $query = StudentTuitionPayment::query()
             ->whereHas('enrollment', fn ($enrollment) => $enrollment
                 ->where('student_id', $student->id)
-                ->when(! $viewer->is_super_admin, fn ($query) => $query->where('branch_id', $viewer->branch_id)))
+                )
             ->with(['enrollment.course', 'paymentMethod']);
         $this->applyFilters($query, $filters, 'enrollment');
 
@@ -102,7 +103,7 @@ class StudentPaymentHistoryService
     {
         $query = StudentExpensePayment::query()
             ->whereHas('expense', fn ($expense) => $expense->where('student_id', $student->id)
-                ->when(! $viewer->is_super_admin, fn ($query) => $query->where('branch_id', $viewer->branch_id)))
+                )
             ->with(['expense.enrollment.course', 'expense.stageRecord.enrollment.course', 'paymentMethod']);
         $this->applyFilters($query, $filters, 'expense.enrollment', true);
 
@@ -229,7 +230,7 @@ class StudentPaymentHistoryService
     /** Hide a payment receipt unless its enrollment belongs to the viewer's branch. */
     private function assertBranchAccess(int $branchId, User $viewer): void
     {
-        if (! $viewer->is_super_admin && ($viewer->branch_id === null || $branchId !== (int) $viewer->branch_id)) {
+        if (! BranchAccess::allows($viewer, $branchId)) {
             abort(404, 'Student payment not found.');
         }
     }

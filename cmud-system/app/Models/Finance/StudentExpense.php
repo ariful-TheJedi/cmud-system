@@ -8,6 +8,7 @@ use App\Models\Academy\StudentStageRecord;
 use App\Models\Institute\Branch;
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -17,6 +18,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class StudentExpense extends Model
 {
+    use ScopesToAssignedBranches;
+
     protected $fillable = ['expense_number', 'student_id', 'enrollment_id', 'student_stage_record_id', 'branch_id', 'student_expense_type_id', 'student_expense_price_version_id', 'description', 'quantity', 'unit_amount', 'waiver_amount', 'waiver_reason', 'waiver_approved_by', 'waiver_approved_at', 'issued_on', 'due_on', 'status', 'cancelled_at', 'cancellation_reason', 'recorded_by', 'notes'];
 
     protected function casts(): array

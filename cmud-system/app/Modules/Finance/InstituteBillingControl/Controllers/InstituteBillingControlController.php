@@ -17,7 +17,20 @@ class InstituteBillingControlController extends Controller
 {
     public function index(Request $request, InstituteBillingControlService $control): JsonResponse
     {
-        return response()->json(['data' => $control->index($request->query('search'))]);
+        $data = $control->index($request->query('search'), $request->query());
+        $user = $request->user();
+        $keys = [
+            'finance.institute_billing_control.view',
+            'finance.institute_billing_categories.create',
+            'finance.institute_billing_items.create',
+            'finance.institute_billing_prices.create_version',
+        ];
+        $granted = $user->is_super_admin
+            ? $keys
+            : $user->permissions()->where('guard_name', 'web')->whereIn('name', $keys)->pluck('name')->all();
+        $data['user_access'] = array_replace(array_fill_keys($keys, false), array_fill_keys($granted, true));
+
+        return response()->json(['data' => $data]);
     }
 
     public function storeCategory(StoreInstituteBillingCategoryRequest $request, InstituteBillingControlService $control): JsonResponse

@@ -7,7 +7,6 @@ use App\Models\Academy\Course;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\ExamRecord;
 use App\Models\Academy\StudentStageRecord;
-use App\Models\Institute\Branch;
 use App\Models\Security\User;
 use App\Modules\Academy\Services\AcademicProgress\AcademicProgressService;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
@@ -26,19 +25,14 @@ class ExamControlService
     /** @return array<int, array<string, mixed>> */
     public function batches(?User $user, ?string $search = null): array
     {
-        $branchInstituteId = $user !== null && ! $user->is_super_admin
-            ? Branch::query()->whereKey($user->branch_id ?? 0)->value('institute_id')
-            : null;
         $courses = Course::query()
             ->where('institute_id', $this->instituteProfile->id() ?? 0)
-            ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('institute_id', $branchInstituteId ?? 0))
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'duration_months']);
 
         $batches = Batch::query()
             ->with(['course:id,name,duration_months', 'branch:id,name'])
             ->whereHas('course', fn (Builder $query) => $query->where('institute_id', $this->instituteProfile->id() ?? 0))
-            ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id ?? 0))
             ->when(filled($search), fn (Builder $query) => $query->where(function (Builder $searchQuery) use ($search): void {
                 $searchQuery->where('name', 'ilike', '%'.trim((string) $search).'%')
                     ->orWhere('code', 'ilike', '%'.trim((string) $search).'%');
@@ -285,12 +279,9 @@ class ExamControlService
             ->when(filled($filters['batch_id'] ?? null), function (Builder $query) use ($filters, $user): void {
                 $batchId = (int) $filters['batch_id'];
                 // Scope the chosen batch before applying its roster filter to prevent cross-branch access.
-                Batch::query()
-                    ->when($user !== null && ! $user->is_super_admin, fn (Builder $batchQuery) => $batchQuery->where('branch_id', $user->branch_id ?? 0))
-                    ->findOrFail($batchId);
+                Batch::query()->findOrFail($batchId);
                 $query->where('batch_id', $batchId);
             })
-            ->when($user !== null && ! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id ?? 0))
             ->whereHas('course.stages', fn (Builder $query) => $query->where('is_active', true)->where('requires_exam', true))
             ->when(filled($filters['student_id'] ?? null), fn (Builder $query) => $query->where('student_id', (int) $filters['student_id']))
             ->when(filled($filters['search'] ?? null), function (Builder $query) use ($filters): void {

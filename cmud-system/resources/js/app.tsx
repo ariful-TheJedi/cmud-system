@@ -21,16 +21,20 @@ import SubjectsPage from './pages/academy/management/subjects';
 import TeachersPage from './pages/academy/management/teachers';
 import InstituteSettings from './pages/settings/institute';
 import ClassRoutine from './pages/academy/class-routine';
-import UserControl from './pages/settings/user-control/index';
 import FinanceControl from './pages/settings/finance-control';
 import StuffPage from './pages/stuff';
 import Login from './pages/auth/login';
+import ForgotPassword from './pages/auth/forgot-password';
+import ResetPassword from './pages/auth/reset-password';
 import Inventory from './pages/inventory/index';
+import UserControl from './pages/settings/user-control/index';
 
 const appName = import.meta.env.VITE_APP_NAME || 'CMUD System';
 const pages = {
     stuff: StuffPage,
     'auth/login': Login,
+    'auth/forgot-password': ForgotPassword,
+    'auth/reset-password': ResetPassword,
     'errors/404': NotFound,
     dashboard: Dashboard,
     'security/settings/security': SecuritySettings,
@@ -54,9 +58,9 @@ const pages = {
     'academy/management/teachers': TeachersPage,
     'settings/institute': InstituteSettings,
     'academy/class-routine': ClassRoutine,
-    'settings/user-control/index': UserControl,
     'settings/finance-control': FinanceControl,
     'inventory/index': Inventory,
+    'settings/user-control/index': UserControl,
 };
 
 void createInertiaApp({

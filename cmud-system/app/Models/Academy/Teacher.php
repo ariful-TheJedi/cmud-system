@@ -7,6 +7,9 @@ use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Institute\Stuff;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -14,6 +17,15 @@ use Illuminate\Support\Facades\Storage;
 
 class Teacher extends Model
 {
+    protected static function booted(): void
+    {
+        static::addGlobalScope('assigned_branches', function ($query): void {
+            $user = Auth::user();
+            $ids = $user instanceof User ? BranchAccess::ids($user) : null;
+            if ($ids !== null) $query->whereHas('branches', fn ($branches) => $branches->whereIn('branches.id', $ids));
+        });
+    }
+
     protected $appends = ['photo_url'];
 
     protected $fillable = [

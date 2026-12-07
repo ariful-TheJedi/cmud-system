@@ -14,9 +14,11 @@ Route::middleware(['auth'])->group(function (): void {
     Route::patch('settings/profile', [ProfileController::class, 'update'])->name('profile.update');
 
     Route::inertia('settings/user-control', 'settings/user-control/index')
+        ->middleware(\App\Http\Middleware\RequireAccessAdministrator::class)
         ->name('settings.user-control');
 
     Route::inertia('settings/finance-control', 'settings/finance-control')
+        ->middleware('page-access:finance,academic-finance')
         ->name('settings.finance-control');
 });
 

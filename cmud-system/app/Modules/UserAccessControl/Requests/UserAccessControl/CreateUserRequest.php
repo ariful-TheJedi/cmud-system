@@ -2,28 +2,33 @@
 
 namespace App\Modules\UserAccessControl\Requests\UserAccessControl;
 
+use App\Concerns\PasswordValidationRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
-/** Validate standalone branch-scoped user account details. */
+/** Create a user with an admin-assigned password; access grants remain a separate workflow. */
 class CreateUserRequest extends FormRequest
 {
-    public function authorize(): bool
+    use PasswordValidationRules;
+
+    protected function prepareForValidation(): void
     {
-        return true;
+        $this->merge(['name' => is_string($this->name) ? trim($this->name) : $this->name, 'email' => is_string($this->email) ? mb_strtolower(trim($this->email)) : $this->email]);
     }
 
-    /** @return array<string, array<int, mixed>> */
+    public function authorize(): bool
+    {
+        return $this->user()->is_active && $this->user()->is_super_admin;
+    }
+
+    /** @return array<string, array<int, string|object>> */
     public function rules(): array
     {
         return [
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')],
-            'phone' => ['sometimes', 'nullable', 'string', 'max:30'],
-            'designation' => ['sometimes', 'nullable', 'string', 'max:100'],
-            'branch_id' => ['required', 'integer', Rule::exists('branches', 'id')->where('is_active', true)],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'is_active' => ['required', 'boolean'],
+            'password' => $this->passwordRules(),
+            ...array_fill_keys(['designation', 'branch_id', 'branch_ids', 'branch_access_mode', 'permission_ids', 'permission_keys', 'permissions', 'is_super_admin', 'is_active', 'photo', 'photo_path', 'phone', 'permission_group_id'], ['prohibited']),
         ];
     }
 }

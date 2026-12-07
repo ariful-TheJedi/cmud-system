@@ -5,6 +5,7 @@ namespace App\Modules\Academy\Policies;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use Illuminate\Validation\ValidationException;
 
 /** Shared invariants for creation, reassignment, and enrollment status changes. */
@@ -32,7 +33,7 @@ class EnrollmentIntegrityPolicy
     public function assertActorBranch(int $branchId): void
     {
         $actor = auth()->user();
-        if ($actor instanceof User && ! $actor->is_super_admin && (int) $actor->branch_id !== $branchId) {
+        if ($actor instanceof User && ! BranchAccess::allows($actor, $branchId)) {
             abort(403, 'You can only manage enrollments in your assigned branch.');
         }
     }

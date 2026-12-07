@@ -33,23 +33,28 @@ return new class extends Migration
         DB::table('users')->update(['permission_group_id' => null]);
         DB::table('permissions')->update(['permission_group_id' => null]);
 
-        // Keep these legacy columns as requested, but detach them from the table being removed.
-        $this->dropForeignKeysForColumn('users', 'permission_group_id');
-        $this->dropForeignKeysForColumn('permissions', 'permission_group_id');
-
-        Schema::drop('permission_groups');
+        // SQLite cannot drop named foreign keys with ALTER TABLE. Keep the now-unused,
+        // fully nulled legacy references there so the test schema remains valid; production
+        // drivers detach them and remove the obsolete group table as intended.
+        if (Schema::getConnection()->getDriverName() !== 'sqlite') {
+            $this->dropForeignKeysForColumn('users', 'permission_group_id');
+            $this->dropForeignKeysForColumn('permissions', 'permission_group_id');
+            Schema::drop('permission_groups');
+        }
     }
 
     /** Restore a minimal legacy group table and foreign keys for migration rollback. */
     public function down(): void
     {
-        Schema::create('permission_groups', function (Blueprint $table): void {
-            $table->id();
-            $table->string('name', 100)->unique();
-            $table->text('description')->nullable();
-            $table->timestamp('created_at');
-            $table->timestamp('updated_at');
-        });
+        if (! Schema::hasTable('permission_groups')) {
+            Schema::create('permission_groups', function (Blueprint $table): void {
+                $table->id();
+                $table->string('name', 100)->unique();
+                $table->text('description')->nullable();
+                $table->timestamp('created_at');
+                $table->timestamp('updated_at');
+            });
+        }
 
         // Recreate placeholder groups for any legacy IDs still stored on existing rows.
         $groupIds = DB::table('users')->whereNotNull('permission_group_id')->pluck('permission_group_id')
@@ -82,15 +87,17 @@ return new class extends Migration
             $table->foreignId('permission_group_id')->nullable(false)->change();
         });
 
-        Schema::table('users', function (Blueprint $table): void {
-            $table->foreign('permission_group_id', 'legacy_users_permission_group_fk')
-                ->references('id')->on('permission_groups')->restrictOnDelete();
-        });
+        if (Schema::getConnection()->getDriverName() !== 'sqlite') {
+            Schema::table('users', function (Blueprint $table): void {
+                $table->foreign('permission_group_id', 'legacy_users_permission_group_fk')
+                    ->references('id')->on('permission_groups')->restrictOnDelete();
+            });
 
-        Schema::table('permissions', function (Blueprint $table): void {
-            $table->foreign('permission_group_id', 'legacy_permissions_permission_group_fk')
-                ->references('id')->on('permission_groups')->restrictOnDelete();
-        });
+            Schema::table('permissions', function (Blueprint $table): void {
+                $table->foreign('permission_group_id', 'legacy_permissions_permission_group_fk')
+                    ->references('id')->on('permission_groups')->restrictOnDelete();
+            });
+        }
 
         Schema::dropIfExists('user_permissions');
     }

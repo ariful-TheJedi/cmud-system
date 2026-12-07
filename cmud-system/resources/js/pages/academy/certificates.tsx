@@ -1,8 +1,8 @@
 import AppLayout from '@/layouts/app-layout';
-import type { BreadcrumbItem } from '@/types';
+import type { Auth, BreadcrumbItem } from '@/types';
 import { ApiRequestError, useApi } from '@/hooks/use-api';
 import SearchableFormSelect from '@/components/academy/searchable-form-select';
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import {
     Award,
     CheckCircle2,
@@ -158,6 +158,16 @@ type Editor = {
     reissue?: Reissue;
 };
 
+const actionPermissions: Partial<Record<Action, string>> = {
+    issue: 'academy.certificates.issue',
+    deliver: 'academy.certificates.deliver',
+    reissue: 'academy.certificate_reissues.request',
+    review: 'academy.certificate_reissues.review',
+    decision: 'academy.certificate_reissues.decide',
+    reissue_issue: 'academy.certificate_reissues.issue',
+    reissue_deliver: 'academy.certificate_reissues.deliver',
+};
+
 const ROOT = '/certificate-control';
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Academic', href: '/academy/manage/courses' },
@@ -208,6 +218,11 @@ const actionTitle: Record<Action, string> = {
 /** API-backed certificate roster and explicit staff workflow actions. */
 export default function Certificates() {
     const { request } = useApi();
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const can = (permission: string) => auth.user.is_active === true && (
+        auth.user.is_super_admin === true || auth.permission_keys?.includes(permission) === true
+    );
+    const canAction = (action: Action) => action === 'preview' || Boolean(actionPermissions[action] && can(actionPermissions[action]!));
     const [rows, setRows] = useState<RosterRow[]>([]);
     const [meta, setMeta] = useState({
         current_page: 1,
@@ -777,7 +792,7 @@ export default function Certificates() {
                                                                 )
                                                             }
                                                         />
-                                                        {!certificate && (
+                                                        {!certificate && canAction('issue') && (
                                                             <ActionButton
                                                                 label="Issue"
                                                                 icon={FilePlus2}
@@ -792,7 +807,7 @@ export default function Certificates() {
                                                             />
                                                         )}
                                                         {certificate?.status ===
-                                                            'issued' && (
+                                                            'issued' && canAction('deliver') && (
                                                             <ActionButton
                                                                 label="Deliver"
                                                                 icon={
@@ -811,6 +826,7 @@ export default function Certificates() {
                                                         )}
                                                         {certificate?.status ===
                                                             'delivered' &&
+                                                            canAction('reissue') &&
                                                             latestReissue?.status !==
                                                                 'requested' &&
                                                             !latestReissue?.status.includes(
@@ -837,7 +853,7 @@ export default function Certificates() {
                                                                 />
                                                             )}
                                                         {latestReissue?.status ===
-                                                            'requested' && (
+                                                            'requested' && canAction('review') && (
                                                             <ActionButton
                                                                 label="Start review"
                                                                 icon={History}
@@ -855,7 +871,7 @@ export default function Certificates() {
                                                             />
                                                         )}
                                                         {latestReissue?.status ===
-                                                            'under_review' && (
+                                                            'under_review' && canAction('decision') && (
                                                             <ActionButton
                                                                 label="Approve / reject"
                                                                 icon={
@@ -875,7 +891,7 @@ export default function Certificates() {
                                                             />
                                                         )}
                                                         {latestReissue?.status ===
-                                                            'approved' && (
+                                                            'approved' && canAction('reissue_issue') && (
                                                             <ActionButton
                                                                 label="Record reissue"
                                                                 icon={RotateCcw}
@@ -893,7 +909,7 @@ export default function Certificates() {
                                                             />
                                                         )}
                                                         {latestReissue?.status ===
-                                                            'issued' && (
+                                                            'issued' && canAction('reissue_deliver') && (
                                                             <ActionButton
                                                                 label="Deliver reissue"
                                                                 icon={
@@ -1009,7 +1025,7 @@ export default function Certificates() {
                                                 }
                                             />
                                             {certificate.status ===
-                                                'delivered' && (
+                                                'delivered' && canAction('reissue') && (
                                                 <ActionButton
                                                     label="Request reissue"
                                                     icon={RotateCcw}
@@ -1463,7 +1479,7 @@ export default function Certificates() {
                                 >
                                     Cancel
                                 </button>
-                                <button
+                                {canAction(editor.action) && <button
                                     type="submit"
                                     disabled={
                                         saving ||
@@ -1480,7 +1496,7 @@ export default function Certificates() {
                                         />
                                     )}
                                     {actionTitle[editor.action]}
-                                </button>
+                                </button>}
                             </div>
                         </form>
                     )}

@@ -3,10 +3,33 @@
 namespace App\Models\Institute;
 
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class StockMovement extends Model
 {
+    protected static function booted(): void
+    {
+        static::addGlobalScope('assigned_branches', function ($query): void {
+            $user = Auth::user();
+            $ids = $user instanceof User ? BranchAccess::ids($user) : null;
+            if ($ids === null) return;
+            $query->whereHas('stock', fn ($stock) => $stock->whereIn('branch_id', $ids))
+                ->where(fn ($scope) => $scope->whereNull('source_branch_id')->orWhereIn('source_branch_id', $ids))
+                ->where(fn ($scope) => $scope->whereNull('destination_branch_id')->orWhereIn('destination_branch_id', $ids));
+        });
+
+        static::saving(function (StockMovement $movement): void {
+            $user = Auth::user();
+            if (! $user instanceof User) return;
+            foreach ([$movement->source_branch_id, $movement->destination_branch_id] as $branchId) {
+                if ($branchId !== null && ! BranchAccess::allows($user, (int) $branchId)) abort(403, 'This account is not assigned to the selected branch.');
+            }
+        });
+    }
+
     protected $fillable = [
         'stock_id',
         'movement_type',

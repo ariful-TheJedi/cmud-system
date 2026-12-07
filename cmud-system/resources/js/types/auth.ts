@@ -9,6 +9,7 @@ export type User = {
     avatar?: string;
     email_verified_at: string | null;
     is_super_admin?: boolean;
+    is_active?: boolean;
     
     two_factor_enabled?: boolean;
     
@@ -19,6 +20,8 @@ export type User = {
 
 export type Auth = {
     user: User;
+    page_access: string[];
+    permission_keys: string[];
 };
 
 

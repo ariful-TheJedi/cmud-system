@@ -49,17 +49,19 @@ Route::middleware(['web', 'auth', RequireBillingBranch::class])->group(function 
 });
 
 Route::prefix('institute-bills')->name('institute-bills.')->middleware(['web', 'auth', RequireBillingBranch::class])->group(function (): void {
-    Route::get('/options', [InstituteBillController::class, 'options'])->name('options');
-    Route::get('/billing-items', [InstituteBillController::class, 'billingItems'])->name('billing-items');
-    Route::get('/', [InstituteBillController::class, 'index'])->name('index');
+    Route::get('/options', [InstituteBillController::class, 'options'])->middleware('permission:finance.institute_bills.create')->name('options');
+    Route::get('/billing-items', [InstituteBillController::class, 'billingItems'])->middleware('permission:finance.institute_bills.create')->name('billing-items');
+    Route::get('/', [InstituteBillController::class, 'index'])->middleware('permission:finance.institute_bills.view')->name('index');
     // Bill creation runs through web session auth so the recorder always comes from the signed-in user.
-    Route::post('/', [InstituteBillController::class, 'store'])->name('store');
+    Route::post('/', [InstituteBillController::class, 'store'])->middleware('permission:finance.institute_bills.create')->name('store');
     Route::post('/{bill}/payments', [InstituteBillController::class, 'storeCashPayment'])
+        ->middleware('permission:finance.institute_bill_payments.create')
         ->whereNumber('bill')
         ->name('payments.store');
-    Route::get('/{bill}', [InstituteBillController::class, 'show'])->whereNumber('bill')->name('show');
+    Route::get('/{bill}', [InstituteBillController::class, 'show'])->middleware('permission:finance.institute_bills.view')->whereNumber('bill')->name('show');
     // Status changes use the authenticated session user for approval audit fields.
     Route::patch('/{bill}/status', [InstituteBillController::class, 'updateStatus'])
+        ->middleware('permission:finance.institute_bills.update_status')
         ->whereNumber('bill')
         ->name('status.update');
 });

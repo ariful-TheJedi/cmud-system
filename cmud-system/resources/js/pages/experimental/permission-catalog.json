@@ -1,0 +1,382 @@
+[
+    {
+        "key": "academy.courses.view",
+        "label": "View courses"
+    },
+    {
+        "key": "academy.courses.create",
+        "label": "Create a course"
+    },
+    {
+        "key": "academy.courses.update",
+        "label": "Update a course"
+    },
+    {
+        "key": "academy.courses.delete",
+        "label": "Delete a course"
+    },
+    {
+        "key": "academy.course_stages.view",
+        "label": "View stages"
+    },
+    {
+        "key": "academy.course_stages.create",
+        "label": "Create a stage"
+    },
+    {
+        "key": "academy.course_stages.update",
+        "label": "Update a stage"
+    },
+    {
+        "key": "academy.course_stages.delete",
+        "label": "Delete a stage"
+    },
+    {
+        "key": "academy.batches.view",
+        "label": "View batches"
+    },
+    {
+        "key": "academy.batches.create",
+        "label": "Create a batch"
+    },
+    {
+        "key": "academy.batches.update",
+        "label": "Update a batch"
+    },
+    {
+        "key": "academy.batches.delete",
+        "label": "Delete a batch"
+    },
+    {
+        "key": "academy.subjects.view",
+        "label": "View subjects"
+    },
+    {
+        "key": "academy.subjects.create",
+        "label": "Create a subject"
+    },
+    {
+        "key": "academy.subjects.update",
+        "label": "Update a subject"
+    },
+    {
+        "key": "academy.subjects.delete",
+        "label": "Delete a subject"
+    },
+    {
+        "key": "academy.teachers.view",
+        "label": "View teachers"
+    },
+    {
+        "key": "academy.teachers.create",
+        "label": "Create a teacher"
+    },
+    {
+        "key": "academy.teachers.update",
+        "label": "Update a teacher"
+    },
+    {
+        "key": "academy.teachers.delete",
+        "label": "Delete a teacher"
+    },
+    {
+        "key": "academy.students.view",
+        "label": "View student records"
+    },
+    {
+        "key": "academy.students.admit",
+        "label": "Admit a student"
+    },
+    {
+        "key": "academy.students.update",
+        "label": "Update a student"
+    },
+    {
+        "key": "academy.enrollments.view",
+        "label": "View enrollments and history"
+    },
+    {
+        "key": "academy.enrollments.create",
+        "label": "Create an enrollment"
+    },
+    {
+        "key": "academy.enrollments.update_assignment",
+        "label": "Update enrollment assignment"
+    },
+    {
+        "key": "academy.enrollments.transfer_batch",
+        "label": "Transfer enrollment to another batch"
+    },
+    {
+        "key": "academy.enrollments.update_status",
+        "label": "Update enrollment status"
+    },
+    {
+        "key": "academy.academic_progress.view",
+        "label": "View academic progress and eligibility"
+    },
+    {
+        "key": "academy.academic_progress.update_stage_status",
+        "label": "Update stage status"
+    },
+    {
+        "key": "academy.academic_progress.advance_stage",
+        "label": "Advance a stage"
+    },
+    {
+        "key": "academy.academic_progress.record_exam_attempt",
+        "label": "Record an exam attempt"
+    },
+    {
+        "key": "academy.academic_progress.complete_enrollment",
+        "label": "Complete an enrollment"
+    },
+    {
+        "key": "academy.academic_progress.request_exception",
+        "label": "Request an academic exception"
+    },
+    {
+        "key": "academy.academic_exceptions.decide",
+        "label": "Decide an academic exception"
+    },
+    {
+        "key": "academy.exams.view",
+        "label": "View exam candidates and batches"
+    },
+    {
+        "key": "academy.exams.update_status",
+        "label": "Update exam status"
+    },
+    {
+        "key": "academy.exam_results.publish",
+        "label": "Publish an exam result"
+    },
+    {
+        "key": "academy.certificates.view",
+        "label": "View certificates, eligibility, and passed-student roster"
+    },
+    {
+        "key": "academy.certificates.issue",
+        "label": "Issue a certificate"
+    },
+    {
+        "key": "academy.certificates.deliver",
+        "label": "Record certificate delivery"
+    },
+    {
+        "key": "academy.certificate_reissues.request",
+        "label": "Request a certificate reissue"
+    },
+    {
+        "key": "academy.certificate_reissues.view",
+        "label": "View a reissue request"
+    },
+    {
+        "key": "academy.certificate_reissues.review",
+        "label": "Review a reissue request"
+    },
+    {
+        "key": "academy.certificate_reissues.decide",
+        "label": "Decide a reissue request"
+    },
+    {
+        "key": "academy.certificate_reissues.issue",
+        "label": "Issue a reissued certificate"
+    },
+    {
+        "key": "academy.certificate_reissues.deliver",
+        "label": "Record reissued certificate delivery"
+    },
+    {
+        "key": "academy.student_communications.view",
+        "label": "View student communications"
+    },
+    {
+        "key": "academy.student_communications.create",
+        "label": "Create a communication"
+    },
+    {
+        "key": "academy.communication_groups.view",
+        "label": "View communication groups"
+    },
+    {
+        "key": "academy.communication_groups.join",
+        "label": "Join a communication group"
+    },
+    {
+        "key": "academy.communication_groups.leave",
+        "label": "Leave a communication group"
+    },
+    {
+        "key": "academy.student_notifications.view",
+        "label": "View notifications"
+    },
+    {
+        "key": "academy.student_notifications.create",
+        "label": "Create a notification"
+    },
+    {
+        "key": "academy.student_notifications.synchronize",
+        "label": "Synchronize notifications"
+    },
+    {
+        "key": "academy.student_notifications.mark_read",
+        "label": "Mark a notification as read"
+    },
+    {
+        "key": "finance.student_payments.view",
+        "label": "View payment history"
+    },
+    {
+        "key": "finance.student_tuition_payments.create",
+        "label": "Record tuition payment"
+    },
+    {
+        "key": "finance.student_other_payments.create",
+        "label": "Record other student payment"
+    },
+    {
+        "key": "finance.student_financial_summary.view",
+        "label": "View student financial summary"
+    },
+    {
+        "key": "finance.student_expense_types.view",
+        "label": "View types and prices"
+    },
+    {
+        "key": "finance.student_expense_types.create",
+        "label": "Create a type"
+    },
+    {
+        "key": "finance.student_expense_types.update",
+        "label": "Update a type"
+    },
+    {
+        "key": "finance.student_expense_prices.create",
+        "label": "Add a price version"
+    },
+    {
+        "key": "finance.student_expense_prices.update",
+        "label": "Update a price version"
+    },
+    {
+        "key": "finance.student_expense_prices.approve",
+        "label": "Approve a price version"
+    },
+    {
+        "key": "finance.academic_fees.view",
+        "label": "View course fees"
+    },
+    {
+        "key": "finance.academic_fees.update",
+        "label": "Update default course fee"
+    },
+    {
+        "key": "finance.institute_billing_control.view",
+        "label": "View categories, items, and price history"
+    },
+    {
+        "key": "finance.institute_billing_categories.create",
+        "label": "Create a category"
+    },
+    {
+        "key": "finance.institute_billing_items.create",
+        "label": "Create an item"
+    },
+    {
+        "key": "finance.institute_billing_prices.create_version",
+        "label": "Add a price version"
+    },
+    {
+        "key": "finance.institute_bills.view",
+        "label": "View bills"
+    },
+    {
+        "key": "finance.institute_bills.create",
+        "label": "Create a bill"
+    },
+    {
+        "key": "finance.institute_bill_payments.create",
+        "label": "Record a bill payment"
+    },
+    {
+        "key": "finance.institute_bills.update_status",
+        "label": "Update bill status"
+    },
+    {
+        "key": "finance.institute_other_bills.view",
+        "label": "View bills"
+    },
+    {
+        "key": "finance.institute_other_bills.create",
+        "label": "Create a bill"
+    },
+    {
+        "key": "finance.institute_other_bills.update",
+        "label": "Update a bill"
+    },
+    {
+        "key": "finance.institute_other_bills.delete",
+        "label": "Delete a bill"
+    },
+    {
+        "key": "finance.financial_accounts.view",
+        "label": "List accounts"
+    },
+    {
+        "key": "finance.financial_accounts.create",
+        "label": "Create an account"
+    },
+    {
+        "key": "finance.financial_accounts.update",
+        "label": "Update an account"
+    },
+    {
+        "key": "finance.financial_accounts.delete",
+        "label": "Delete an unused account"
+    },
+    {
+        "key": "institute.settings.view",
+        "label": "View institute settings and branches"
+    },
+    {
+        "key": "institute.settings.update",
+        "label": "Update institute details, branch settings, or logo"
+    },
+    {
+        "key": "institute.staff.view",
+        "label": "View staff directory and profiles"
+    },
+    {
+        "key": "institute.staff.create",
+        "label": "Create a staff record"
+    },
+    {
+        "key": "institute.staff.update",
+        "label": "Update a staff profile and assignments"
+    },
+    {
+        "key": "institute.staff.download_nid",
+        "label": "Download a staff NID document"
+    },
+    {
+        "key": "institute.inventory.view",
+        "label": "View inventory overview and movement history"
+    },
+    {
+        "key": "institute.inventory.stocks.create",
+        "label": "Create a stock item"
+    },
+    {
+        "key": "institute.inventory.stocks.move",
+        "label": "Record a stock movement"
+    },
+    {
+        "key": "institute.inventory.assets.create",
+        "label": "Register an asset"
+    },
+    {
+        "key": "institute.inventory.assets.move",
+        "label": "Record an asset movement"
+    }
+]

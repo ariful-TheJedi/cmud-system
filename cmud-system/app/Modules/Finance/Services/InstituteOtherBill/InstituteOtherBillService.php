@@ -5,6 +5,7 @@ namespace App\Modules\Finance\Services\InstituteOtherBill;
 use App\Models\Finance\InstituteIncomeBill;
 use App\Models\Institute\Branch;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -40,10 +41,7 @@ class InstituteOtherBillService
     /** Return paginated bills filtered by bill number and bill date. */
     public function list(array $filters, User $viewer): array
     {
-        $query = InstituteIncomeBill::query()->with('recorder:id,name')->when(
-            ! $viewer->is_super_admin,
-            fn (Builder $bills) => $bills->whereHas('recorder', fn (Builder $users) => $users->where('branch_id', $viewer->branch_id)),
-        );
+        $query = InstituteIncomeBill::query()->with('recorder:id,name');
 
         if (filled($filters['search'] ?? null)) {
             $query->where('bill_number', 'like', '%'.trim($filters['search']).'%');
@@ -186,7 +184,8 @@ class InstituteOtherBillService
     /** Hide bills created by users in another branch from branch employees. */
     private function authorizeBillScope(InstituteIncomeBill $bill, User $viewer): void
     {
-        if (! $viewer->is_super_admin && (int) $bill->recorder()->value('branch_id') !== (int) $viewer->branch_id) {
+        $visible = InstituteIncomeBill::query()->whereKey($bill->id)->exists();
+        if (! $visible) {
             abort(404, 'Institute other bill not found.');
         }
     }
@@ -200,7 +199,7 @@ class InstituteOtherBillService
 
         [, $mainBranch] = $this->mainOffice();
         $mainBranchId = $mainBranch?->id;
-        abort_unless($mainBranchId && (int) $user->branch_id === (int) $mainBranchId, 403, 'Institute Other Bills can only be issued by the main branch or a super admin.');
+        abort_unless($mainBranchId && BranchAccess::allows($user, (int) $mainBranchId), 403, 'Institute Other Bills can only be issued by the main branch or a super admin.');
     }
 
     /** Resolve the explicitly marked main branch consistently for invoice details and issuer access. */

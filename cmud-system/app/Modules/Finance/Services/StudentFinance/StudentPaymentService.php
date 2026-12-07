@@ -11,6 +11,7 @@ use App\Models\Finance\StudentExpensePriceVersion;
 use App\Models\Finance\StudentExpenseType;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -59,7 +60,6 @@ class StudentPaymentService
                     $query->orWhereRaw('LOWER(student_code) = ?', [$generatedId]);
                 }
             })
-            ->when(! $user->is_super_admin, fn (Builder $query) => $query->whereHas('enrollments', fn (Builder $scope) => $scope->where('branch_id', $user->branch_id)))
             ->first();
 
         if ($student === null) {
@@ -272,9 +272,8 @@ class StudentPaymentService
     /** Filter source rows before they are combined and paginated. */
     private function applyPaymentBranchScope(QueryBuilder $query, User $user, string $branchColumn): void
     {
-        if (! $user->is_super_admin) {
-            $query->where($branchColumn, $user->branch_id);
-        }
+        $branchIds = BranchAccess::ids($user);
+        if ($branchIds !== null) $query->whereIn($branchColumn, $branchIds);
     }
 
     /** Load enrollments separately so every option follows the same branch scope. */
@@ -283,7 +282,6 @@ class StudentPaymentService
         return $student->enrollments()
             ->whereIn('status', ['pending_payment', 'enrolled', 'ongoing'])
             ->where('tuition_original_amount', '>', 0)
-            ->when(! $user->is_super_admin, fn (Builder $query) => $query->where('branch_id', $user->branch_id))
             ->with(['course', 'batch', 'branch'])
             ->orderByDesc('enrollment_date')->get();
     }
@@ -293,7 +291,6 @@ class StudentPaymentService
     {
         $student = Student::query()
             ->where('student_code', $data['student_id'])
-            ->when(! $user->is_super_admin, fn (Builder $query) => $query->whereHas('enrollments', fn (Builder $scope) => $scope->where('branch_id', $user->branch_id)))
             // Use the same lock order as enrollment creation and status changes.
             ->lockForUpdate()
             ->first();
@@ -303,7 +300,6 @@ class StudentPaymentService
         }
 
         $query = $student->enrollments()
-            ->when(! $user->is_super_admin, fn (Builder $builder) => $builder->where('branch_id', $user->branch_id))
             ->whereIn('status', ['pending_payment', 'enrolled', 'ongoing'])
             ->where('tuition_original_amount', '>', 0)
             ->with(['course', 'branch']);

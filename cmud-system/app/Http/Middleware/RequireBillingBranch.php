@@ -3,6 +3,8 @@
 namespace App\Http\Middleware;
 
 use Closure;
+use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -13,8 +15,8 @@ class RequireBillingBranch
     {
         $user = $request->user();
 
-        // Branch-specific billing is unavailable to non-admin staff without an assigned branch.
-        if ($user !== null && ! $user->is_super_admin && $user->branch_id === null) {
+        // Billing needs a valid access-control assignment; the legacy users.branch_id is not authoritative.
+        if ($user instanceof User && BranchAccess::ids($user) !== null && BranchAccess::ids($user) === []) {
             abort(403, 'A branch assignment is required to access billing.');
         }
 

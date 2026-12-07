@@ -14,6 +14,7 @@ use App\Models\Institute\StockPriceVersion;
 use App\Models\Security\User;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -22,20 +23,31 @@ class InventoryManagementService
 {
     public function __construct(private readonly InstituteProfile $instituteProfile) {}
 
-    /** Return current resources, both ledgers, summary counts, and filter options. */
+    /** Return a combined page dataset with server-paginated resource lists and filter options. */
     public function overview(array $filters): array
     {
         $branchIds = Branch::query()->where('institute_id', $this->instituteProfile->id() ?? 0)->pluck('id');
-        $stocks = Stock::query()->with(['branch:id,name', 'stockCategory:id,name'])
+        $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 15)));
+        $stocksPage = max(1, (int) ($filters['stocks_page'] ?? 1));
+        $assetsPage = max(1, (int) ($filters['assets_page'] ?? 1));
+        $movementsPage = max(1, (int) ($filters['movements_page'] ?? 1));
+        $stockQuery = Stock::query()->with(['branch:id,name', 'stockCategory:id,name'])
             ->whereIn('branch_id', $branchIds)->where('is_active', true)
             ->when(filled($filters['branch_id'] ?? null), fn ($query) => $query->where('branch_id', $filters['branch_id']))
             ->when(filled($filters['search'] ?? null), fn ($query) => $query->where(fn ($q) => $q->whereRaw('LOWER(item_name) LIKE ?', ['%'.mb_strtolower(trim($filters['search'])).'%'])->orWhereRaw('LOWER(item_code) LIKE ?', ['%'.mb_strtolower(trim($filters['search'])).'%'])))
-            ->orderBy('item_name')->get();
-        $assets = Asset::query()->with(['branch:id,name', 'room:id,name', 'assetCategory:id,name'])
+            ->orderBy('item_name');
+        $stockTotal = (clone $stockQuery)->count();
+        $lowStockCount = (clone $stockQuery)->whereColumn('quantity_on_hand', '<=', 'reorder_level')->count();
+        $stocksPage = min($stocksPage, max(1, (int) ceil($stockTotal / $perPage)));
+        $stocks = $stockQuery->paginate($perPage, ['*'], 'stocks_page', $stocksPage);
+        $assetQuery = Asset::query()->with(['branch:id,name', 'room:id,name', 'assetCategory:id,name'])
             ->whereIn('branch_id', $branchIds)
             ->when(filled($filters['branch_id'] ?? null), fn ($query) => $query->where('branch_id', $filters['branch_id']))
             ->when(filled($filters['search'] ?? null), fn ($query) => $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', ['%'.mb_strtolower(trim($filters['search'])).'%'])->orWhereRaw('LOWER(asset_code) LIKE ?', ['%'.mb_strtolower(trim($filters['search'])).'%'])))
-            ->orderBy('name')->get();
+            ->orderBy('name');
+        $assetTotal = (clone $assetQuery)->count();
+        $assetsPage = min($assetsPage, max(1, (int) ceil($assetTotal / $perPage)));
+        $assets = $assetQuery->paginate($perPage, ['*'], 'assets_page', $assetsPage);
 
         $stockMoves = StockMovement::query()->with(['stock:id,branch_id,item_code,item_name,unit', 'sourceBranch:id,name', 'destinationBranch:id,name', 'recorder:id,name'])
             ->whereHas('stock', fn ($query) => $query->whereIn('branch_id', $branchIds))
@@ -62,7 +74,7 @@ class InventoryManagementService
                 'recorded_by' => $move->recorder?->name, 'movement_date' => $move->movement_date,
             ]);
         $movementSearch = mb_strtolower(trim((string) ($filters['search'] ?? '')));
-        $movements = $stockMoves->concat($assetMoves)
+        $movementRows = $stockMoves->concat($assetMoves)
             ->filter(function (array $movement) use ($filters, $movementSearch): bool {
                 $branchMatches = ! filled($filters['branch_id'] ?? null)
                     || (int) $movement['source_branch_id'] === (int) $filters['branch_id']
@@ -79,17 +91,46 @@ class InventoryManagementService
                 return $branchMatches && ($movementSearch === '' || str_contains($searchable, $movementSearch));
             })
             ->sortByDesc('movement_date')->take(100)->values();
+        $movementTotal = $movementRows->count();
+        $movements = $this->paginateCollection($movementRows, $perPage, $movementsPage);
 
         return [
-            'stocks' => $stocks->map(fn (Stock $stock): array => $this->stockData($stock))->values(),
-            'assets' => $assets->map(fn (Asset $asset): array => $this->assetData($asset))->values(),
-            'movements' => $movements,
+            'stocks' => $stocks->getCollection()->map(fn (Stock $stock): array => $this->stockData($stock))->values(),
+            'assets' => $assets->getCollection()->map(fn (Asset $asset): array => $this->assetData($asset))->values(),
+            'movements' => $movements['data'],
+            'pagination' => [
+                'stocks' => $this->paginationMeta($stocks->currentPage(), $stocks->perPage(), $stocks->total()),
+                'assets' => $this->paginationMeta($assets->currentPage(), $assets->perPage(), $assets->total()),
+                'movements' => $movements['meta'],
+            ],
             'summary' => [
-                'stock_items' => $stocks->count(), 'asset_count' => $assets->count(),
-                'low_stock_count' => $stocks->filter(fn (Stock $stock) => (float) $stock->quantity_on_hand <= (float) $stock->reorder_level)->count(),
-                'movement_count' => $movements->count(),
+                'stock_items' => $stockTotal, 'asset_count' => $assetTotal,
+                'low_stock_count' => $lowStockCount,
+                'movement_count' => $movementTotal,
             ],
             'branches' => Branch::query()->where('institute_id', $this->instituteProfile->id() ?? 0)->orderBy('name')->get(['id', 'name']),
+            'options' => $this->options(),
+        ];
+    }
+
+    /** @return array{data: Collection<int, array>, meta: array{current_page: int, last_page: int, per_page: int, total: int}} */
+    private function paginateCollection(Collection $items, int $perPage, int $page): array
+    {
+        $meta = $this->paginationMeta($page, $perPage, $items->count());
+        $currentPage = min($page, $meta['last_page']);
+        $meta['current_page'] = $currentPage;
+
+        return ['data' => $items->forPage($currentPage, $perPage)->values(), 'meta' => $meta];
+    }
+
+    /** @return array{current_page: int, last_page: int, per_page: int, total: int} */
+    private function paginationMeta(int $page, int $perPage, int $total): array
+    {
+        return [
+            'current_page' => $page,
+            'last_page' => max(1, (int) ceil($total / $perPage)),
+            'per_page' => $perPage,
+            'total' => $total,
         ];
     }
 

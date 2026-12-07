@@ -19,7 +19,23 @@ class InventoryController extends Controller
 {
     public function index(Request $request, InventoryManagementService $inventory): JsonResponse
     {
-        return response()->json(['data' => $inventory->overview($request->query())]);
+        $data = $inventory->overview($request->query());
+        $user = $request->user();
+        $permissionKeys = [
+            'institute.inventory.stocks.create',
+            'institute.inventory.stocks.move',
+            'institute.inventory.assets.create',
+            'institute.inventory.assets.move',
+        ];
+        $granted = $user->is_super_admin
+            ? $permissionKeys
+            : $user->permissions()->where('guard_name', 'web')->whereIn('name', $permissionKeys)->pluck('name')->all();
+        $data['user_access'] = array_fill_keys($permissionKeys, false);
+        foreach ($granted as $permissionKey) {
+            $data['user_access'][$permissionKey] = true;
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     public function options(InventoryManagementService $inventory): JsonResponse

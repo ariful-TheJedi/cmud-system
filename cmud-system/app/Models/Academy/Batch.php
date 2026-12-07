@@ -4,11 +4,14 @@ namespace App\Models\Academy;
 
 use App\Models\Institute\Branch;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Batch extends Model
 {
+    use ScopesToAssignedBranches;
+
     protected $fillable = [
         'course_id',
         'branch_id',

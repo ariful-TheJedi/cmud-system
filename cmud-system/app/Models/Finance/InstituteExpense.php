@@ -9,11 +9,14 @@ use App\Models\Institute\Department;
 use App\Models\Institute\Stuff;
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class InstituteExpense extends Model
 {
+    use ScopesToAssignedBranches;
+
     protected $fillable = ['expense_number', 'bill_name', 'branch_id', 'department_id', 'institute_expense_type_id', 'institute_expense_category_id', 'institute_expense_price_version_id', 'stuff_id', 'teacher_id', 'asset_id', 'payee_name', 'invoice_number', 'description', 'quantity', 'unit_amount', 'expense_date', 'service_period_from', 'service_period_to', 'due_on', 'bill_file_path', 'status', 'approved_by', 'approved_at', 'rejection_reason', 'cancelled_at', 'cancellation_reason', 'recorded_by', 'notes'];
 
     protected function casts(): array

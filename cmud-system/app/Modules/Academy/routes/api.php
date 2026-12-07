@@ -27,131 +27,134 @@ require __DIR__.'/CertificateControl.php';
  * and services.
  */
 
+// Every Academy API request uses the signed-in web session; action grants are enforced per route.
+Route::middleware(['web', 'auth'])->group(function (): void {
+
 // Manage course structures and the groups, subjects, and teachers that use them.
 Route::prefix('academy-catalog')->name('academy.catalog.')->controller(AcademyCatalogController::class)->group(function (): void {
     // Courses own the stages used to track enrollment progress.
-    Route::get('courses', 'courses')->name('courses.index');
-    Route::post('courses', 'storeCourse')->name('courses.store');
-    Route::get('courses/{course}', 'showCourse')->name('courses.show');
-    Route::put('courses/{course}', 'updateCourse')->name('courses.update');
-    Route::delete('courses/{course}', 'destroyCourse')->name('courses.destroy');
-    Route::get('courses/{course}/stages', 'stages')->name('courses.stages.index');
-    Route::post('courses/{course}/stages', 'storeStage')->name('courses.stages.store');
-    Route::get('courses/{course}/stages/{stage}', 'showStage')->name('courses.stages.show');
-    Route::put('courses/{course}/stages/{stage}', 'updateStage')->name('courses.stages.update');
-    Route::delete('courses/{course}/stages/{stage}', 'destroyStage')->name('courses.stages.destroy');
+    Route::get('courses', 'courses')->middleware('permission:academy.courses.view')->name('courses.index');
+    Route::post('courses', 'storeCourse')->middleware('permission:academy.courses.create')->name('courses.store');
+    Route::get('courses/{course}', 'showCourse')->middleware('permission:academy.courses.view')->name('courses.show');
+    Route::put('courses/{course}', 'updateCourse')->middleware('permission:academy.courses.update')->name('courses.update');
+    Route::delete('courses/{course}', 'destroyCourse')->middleware('permission:academy.courses.delete')->name('courses.destroy');
+    Route::get('courses/{course}/stages', 'stages')->middleware('permission:academy.course_stages.view')->name('courses.stages.index');
+    Route::post('courses/{course}/stages', 'storeStage')->middleware('permission:academy.course_stages.create')->name('courses.stages.store');
+    Route::get('courses/{course}/stages/{stage}', 'showStage')->middleware('permission:academy.course_stages.view')->name('courses.stages.show');
+    Route::put('courses/{course}/stages/{stage}', 'updateStage')->middleware('permission:academy.course_stages.update')->name('courses.stages.update');
+    Route::delete('courses/{course}/stages/{stage}', 'destroyStage')->middleware('permission:academy.course_stages.delete')->name('courses.stages.destroy');
 
     // Batches assign a course offering to a particular branch and schedule.
-    Route::get('batches', 'batches')->name('batches.index');
-    Route::post('batches', 'storeBatch')->name('batches.store');
-    Route::get('batches/{batch}', 'showBatch')->name('batches.show');
-    Route::put('batches/{batch}', 'updateBatch')->name('batches.update');
-    Route::delete('batches/{batch}', 'destroyBatch')->name('batches.destroy');
+    Route::get('batches', 'batches')->middleware('permission:academy.batches.view')->name('batches.index');
+    Route::post('batches', 'storeBatch')->middleware('permission:academy.batches.create')->name('batches.store');
+    Route::get('batches/{batch}', 'showBatch')->middleware('permission:academy.batches.view')->name('batches.show');
+    Route::put('batches/{batch}', 'updateBatch')->middleware('permission:academy.batches.update')->name('batches.update');
+    Route::delete('batches/{batch}', 'destroyBatch')->middleware('permission:academy.batches.delete')->name('batches.destroy');
 
     // Subjects and teachers are maintained independently from enrollment records.
-    Route::get('subjects', 'subjects')->name('subjects.index');
-    Route::post('subjects', 'storeSubject')->name('subjects.store');
-    Route::get('subjects/{subject}', 'showSubject')->name('subjects.show');
-    Route::put('subjects/{subject}', 'updateSubject')->name('subjects.update');
-    Route::delete('subjects/{subject}', 'destroySubject')->name('subjects.destroy');
+    Route::get('subjects', 'subjects')->middleware('permission:academy.subjects.view')->name('subjects.index');
+    Route::post('subjects', 'storeSubject')->middleware('permission:academy.subjects.create')->name('subjects.store');
+    Route::get('subjects/{subject}', 'showSubject')->middleware('permission:academy.subjects.view')->name('subjects.show');
+    Route::put('subjects/{subject}', 'updateSubject')->middleware('permission:academy.subjects.update')->name('subjects.update');
+    Route::delete('subjects/{subject}', 'destroySubject')->middleware('permission:academy.subjects.delete')->name('subjects.destroy');
 
-    Route::get('teachers', [TeacherManagementController::class, 'index'])->name('teachers.index');
-    Route::post('teachers', [TeacherManagementController::class, 'store'])->name('teachers.store');
-    Route::get('teachers/{teacher}', [TeacherManagementController::class, 'show'])->name('teachers.show');
-    Route::put('teachers/{teacher}', [TeacherManagementController::class, 'update'])->name('teachers.update');
-    Route::delete('teachers/{teacher}', [TeacherManagementController::class, 'destroy'])->name('teachers.destroy');
+    Route::get('teachers', [TeacherManagementController::class, 'index'])->middleware('permission:academy.teachers.view')->name('teachers.index');
+    Route::post('teachers', [TeacherManagementController::class, 'store'])->middleware('permission:academy.teachers.create')->name('teachers.store');
+    Route::get('teachers/{teacher}', [TeacherManagementController::class, 'show'])->middleware('permission:academy.teachers.view')->name('teachers.show');
+    Route::put('teachers/{teacher}', [TeacherManagementController::class, 'update'])->middleware('permission:academy.teachers.update')->name('teachers.update');
+    Route::delete('teachers/{teacher}', [TeacherManagementController::class, 'destroy'])->middleware('permission:academy.teachers.delete')->name('teachers.destroy');
 });
 
 // Student lookup and the separate academic, financial, certificate, and payment views.
 // Keep the static path above students/{studentCode} so it is not captured as a student code.
 Route::get('students/search', [StudentController::class, 'billingSearch'])
-    ->middleware(['web', 'auth', \App\Http\Middleware\RequireBillingBranch::class])->name('students.finance.search');
-Route::get('students', [StudentController::class, 'index'])->name('students.index');
-Route::get('students/{studentCode}', [StudentController::class, 'show'])->name('students.show');
+    ->middleware([\App\Http\Middleware\RequireBillingBranch::class, 'permission:finance.student_payments.view'])->name('students.finance.search');
+Route::get('students', [StudentController::class, 'index'])->middleware('permission:academy.students.view')->name('students.index');
+Route::get('students/{studentCode}', [StudentController::class, 'show'])->middleware('permission:academy.students.view')->name('students.show');
 Route::get('students/{studentCode}/enrollment-lookup', [StudentEnrollmentController::class, 'lookup'])
-    ->name('students.enrollments.lookup');
+    ->middleware('permission:academy.enrollments.view')->name('students.enrollments.lookup');
 Route::get('students/{studentCode}/academic', [StudentAcademicOverviewController::class, 'student'])
-    ->name('students.academic');
+    ->middleware('permission:academy.academic_progress.view')->name('students.academic');
 Route::get('students/{studentCode}/certificates', [CertificateOverviewController::class, 'student'])
-    ->name('students.certificates');
+    ->middleware('permission:academy.certificates.view')->name('students.certificates');
 Route::get('students/{studentCode}/financial-summary', [StudentFinancialOverviewController::class, 'student'])
-    ->middleware(['web', 'auth'])->name('students.financial-summary');
+    ->middleware('permission:finance.student_financial_summary.view')->name('students.financial-summary');
 Route::get('students/{studentCode}/payments', [StudentPaymentHistoryController::class, 'index'])
-    ->middleware(['web', 'auth'])->name('students.payments');
+    ->middleware('permission:finance.student_payments.view')->name('students.payments');
 Route::get('students/{studentCode}/payments/summary', [StudentPaymentHistoryController::class, 'summary'])
-    ->middleware(['web', 'auth'])->name('students.payments.summary');
+    ->middleware('permission:finance.student_payments.view')->name('students.payments.summary');
 Route::post('students/admissions', [StudentAdmissionController::class, 'store'])
-    ->name('students.admissions.store');
+    ->middleware('permission:academy.students.admit')->name('students.admissions.store');
 // Keep the singular path as a compatibility alias for existing admission clients.
 Route::post('student/admission', [StudentAdmissionController::class, 'store'])
-    ->name('student.admission.store');
+    ->middleware('permission:academy.students.admit')->name('student.admission.store');
 Route::post('students/{studentCode}/enrollments', [StudentEnrollmentController::class, 'store'])
-    ->middleware(['web', 'auth'])
+    ->middleware('permission:academy.enrollments.create')
     ->name('students.enrollments.store');
 
 // Enrollment assignment and status changes are recorded independently per enrollment.
 Route::patch('enrollments/{enrollment}/batch', [EnrollmentController::class, 'transferBatch'])
-    ->middleware(['web', 'auth'])
+    ->middleware('permission:academy.enrollments.transfer_batch')
     ->name('enrollments.batch.transfer');
 Route::put('enrollments/{enrollment}/assignment', [EnrollmentController::class, 'updateAssignment'])
-    ->middleware(['web', 'auth'])
+    ->middleware('permission:academy.enrollments.update_assignment')
     ->name('enrollments.assignment.update');
 Route::get('enrollments/{enrollment}/history', [EnrollmentController::class, 'history'])
-    ->name('enrollments.history');
+    ->middleware('permission:academy.enrollments.view')->name('enrollments.history');
 Route::patch('enrollments/{enrollment}/status', [EnrollmentController::class, 'updateStatus'])
-    ->middleware(['web', 'auth'])
+    ->middleware('permission:academy.enrollments.update_status')
     ->name('enrollments.status.update');
 Route::get('enrollments/{enrollment}/academic', [StudentAcademicOverviewController::class, 'enrollment'])
-    ->name('enrollments.academic');
+    ->middleware('permission:academy.academic_progress.view')->name('enrollments.academic');
 Route::get('enrollments/{enrollment}/financial-summary', [StudentFinancialOverviewController::class, 'enrollment'])
-    ->middleware(['web', 'auth'])->name('enrollments.financial-summary');
+    ->middleware('permission:finance.student_financial_summary.view')->name('enrollments.financial-summary');
 Route::get('enrollments/{enrollment}/certificates', [CertificateOverviewController::class, 'enrollment'])
-    ->name('enrollments.certificates');
+    ->middleware('permission:academy.certificates.view')->name('enrollments.certificates');
 Route::get('enrollments/{enrollment}/stage-certificates/eligibility', [CertificateManagementController::class, 'stageEligibility'])
-    ->name('enrollments.stage-certificates.eligibility');
+    ->middleware('permission:academy.certificates.view')->name('enrollments.stage-certificates.eligibility');
 Route::post('enrollments/{enrollment}/stages/{stageRecord}/certificates', [CertificateManagementController::class, 'issueForSemester'])
-    ->middleware(['web', 'auth'])
+    ->middleware('permission:academy.certificates.issue')
     ->name('enrollments.stages.certificates.store');
 Route::get('certificates/{certificate}', [CertificateOverviewController::class, 'show'])
-    ->name('certificates.show');
+    ->middleware('permission:academy.certificates.view')->name('certificates.show');
 // Payment keys use a source prefix, such as tuition-42 or expense-42, to identify the table.
 Route::get('student-payments/{paymentKey}', [StudentPaymentHistoryController::class, 'show'])
     ->where('paymentKey', '(tuition|expense)-[0-9]+')
-    ->middleware(['web', 'auth'])->name('student-payments.show');
+    ->middleware('permission:finance.student_payments.view')->name('student-payments.show');
 
 // Academic routes operate on the selected enrollment and its own stage records.
 Route::prefix('enrollments/{enrollment}')
     ->name('enrollments.academics.')
     ->controller(AcademicProgressController::class)
     ->group(function (): void {
-        Route::get('academic-progress', 'show')->name('show');
-        Route::patch('stages/{stageRecord}', 'updateStageStatus')->name('stages.status.update');
-        Route::post('stages/{stageRecord}/advance', 'advance')->name('stages.advance');
-        Route::get('stages/{stageRecord}/exam-eligibility', 'examEligibility')->name('stages.exam-eligibility');
-        Route::post('stages/{stageRecord}/exams', 'recordExamAttempt')->name('stages.exams.store');
-        Route::post('academic-exceptions', 'requestException')->name('exceptions.store');
-        Route::post('complete', 'complete')->name('complete');
-        Route::get('certificate-eligibility', 'certificateEligibility')->name('certificate-eligibility');
+        Route::get('academic-progress', 'show')->middleware('permission:academy.academic_progress.view')->name('show');
+        Route::patch('stages/{stageRecord}', 'updateStageStatus')->middleware('permission:academy.academic_progress.update_stage_status')->name('stages.status.update');
+        Route::post('stages/{stageRecord}/advance', 'advance')->middleware('permission:academy.academic_progress.advance_stage')->name('stages.advance');
+        Route::get('stages/{stageRecord}/exam-eligibility', 'examEligibility')->middleware('permission:academy.academic_progress.view')->name('stages.exam-eligibility');
+        Route::post('stages/{stageRecord}/exams', 'recordExamAttempt')->middleware('permission:academy.academic_progress.record_exam_attempt')->name('stages.exams.store');
+        Route::post('academic-exceptions', 'requestException')->middleware('permission:academy.academic_progress.request_exception')->name('exceptions.store');
+        Route::post('complete', 'complete')->middleware('permission:academy.academic_progress.complete_enrollment')->name('complete');
+        Route::get('certificate-eligibility', 'certificateEligibility')->middleware('permission:academy.certificates.view')->name('certificate-eligibility');
     });
 
 // Decisions and published results are addressed by their individual record IDs.
 Route::patch('academic-exceptions/{exception}/decision', [AcademicProgressController::class, 'decideException'])
-    ->name('academic-exceptions.decision');
+    ->middleware('permission:academy.academic_exceptions.decide')->name('academic-exceptions.decision');
 Route::patch('exam-records/{exam}/result', [AcademicProgressController::class, 'publishExamResult'])
-    ->name('exam-records.result.update');
+    ->middleware('permission:academy.exam_results.publish')->name('exam-records.result.update');
 
 // Record student contact history and membership in enrollment-related communication groups.
 Route::prefix('students/{studentCode}')
     ->name('students.communications.')
     ->controller(StudentCommunicationController::class)
     ->group(function (): void {
-        Route::get('communication-context', 'context')->name('context');
-        Route::get('communications', 'index')->name('index');
-        Route::post('communications', 'store')->name('store');
-        Route::get('communication-groups', 'availableGroups')->name('groups.available');
-        Route::get('communication-groups/memberships', 'memberships')->name('groups.memberships');
-        Route::post('communication-groups/{group}', 'joinGroup')->name('groups.join');
-        Route::delete('communication-groups/{group}', 'leaveGroup')->name('groups.leave');
+        Route::get('communication-context', 'context')->middleware('permission:academy.student_communications.view')->name('context');
+        Route::get('communications', 'index')->middleware('permission:academy.student_communications.view')->name('index');
+        Route::post('communications', 'store')->middleware('permission:academy.student_communications.create')->name('store');
+        Route::get('communication-groups', 'availableGroups')->middleware('permission:academy.communication_groups.view')->name('groups.available');
+        Route::get('communication-groups/memberships', 'memberships')->middleware('permission:academy.communication_groups.view')->name('groups.memberships');
+        Route::post('communication-groups/{group}', 'joinGroup')->middleware('permission:academy.communication_groups.join')->name('groups.join');
+        Route::delete('communication-groups/{group}', 'leaveGroup')->middleware('permission:academy.communication_groups.leave')->name('groups.leave');
     });
 
 // Student notifications can be created, synchronized, listed, and marked as read.
@@ -159,14 +162,16 @@ Route::prefix('students/{studentCode}/notifications')
     ->name('students.notifications.')
     ->controller(StudentNotificationController::class)
     ->group(function (): void {
-        Route::get('/', 'index')->name('index');
-        Route::post('/', 'store')->name('store');
-        Route::post('/synchronize', 'synchronize')->name('synchronize');
-        Route::patch('/{notification}/read', 'markRead')->name('read');
+        Route::get('/', 'index')->middleware('permission:academy.student_notifications.view')->name('index');
+        Route::post('/', 'store')->middleware('permission:academy.student_notifications.create')->name('store');
+        Route::post('/synchronize', 'synchronize')->middleware('permission:academy.student_notifications.synchronize')->name('synchronize');
+        Route::patch('/{notification}/read', 'markRead')->middleware('permission:academy.student_notifications.mark_read')->name('read');
     });
 
 // Retain the existing student profile edit paths for current clients.
 Route::get('student/{studentCode}/edit', [StudentUpdateController::class, 'edit'])
-    ->name('student.edit.show');
+    ->middleware('permission:academy.students.view')->name('student.edit.show');
 Route::put('student/{studentCode}/edit', [StudentUpdateController::class, 'update'])
-    ->name('student.edit.update');
+    ->middleware('permission:academy.students.update')->name('student.edit.update');
+
+});

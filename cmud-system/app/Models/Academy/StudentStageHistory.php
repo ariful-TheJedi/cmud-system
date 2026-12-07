@@ -4,10 +4,13 @@ namespace App\Models\Academy;
 
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesViaAssignedEnrollment;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class StudentStageHistory extends Model
 {
+    use ScopesViaAssignedEnrollment;
+
     protected $fillable = [
         'enrollment_id',
         'student_stage_record_id',

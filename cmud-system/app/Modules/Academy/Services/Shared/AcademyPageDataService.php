@@ -60,7 +60,6 @@ class AcademyPageDataService
         $branches = Branch::query()
             ->where('institute_id', $this->instituteProfile->id() ?? 0)
             ->where('is_active', true)
-            ->when(! auth()->user()?->is_super_admin, fn ($query) => $query->whereKey(auth()->user()?->branch_id))
             ->orderBy('name')
             ->get(['id', 'name']);
         $batches = Batch::query()

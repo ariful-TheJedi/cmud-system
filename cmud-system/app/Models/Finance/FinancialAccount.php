@@ -5,11 +5,16 @@ namespace App\Models\Finance;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class FinancialAccount extends Model
 {
+    use ScopesToAssignedBranches;
+
+    protected function branchScopeIncludesShared(): bool { return true; }
+
     protected $fillable = ['institute_id', 'branch_id', 'code', 'name', 'account_type', 'provider_name', 'account_holder_name', 'account_number', 'bank_branch_name', 'routing_number', 'currency_code', 'opening_balance', 'opening_balance_as_of', 'is_active', 'notes'];
     protected function casts(): array { return ['opening_balance' => 'decimal:2', 'opening_balance_as_of' => 'datetime', 'is_active' => 'boolean']; }
     public function institute(): BelongsTo { return $this->belongsTo(Institute::class); }

@@ -4,11 +4,22 @@ namespace App\Models\Finance;
 
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Support\Access\BranchAccess;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Auth;
 
 class InstituteIncomeBill extends Model
 {
+    protected static function booted(): void
+    {
+        static::addGlobalScope('assigned_branches', function ($query): void {
+            $user = Auth::user();
+            $ids = $user instanceof User ? BranchAccess::ids($user) : null;
+            if ($ids !== null) $query->whereHas('recorder.branches', fn ($branches) => $branches->whereIn('branches.id', $ids));
+        });
+    }
+
     protected $table = 'institute_income_bill';
 
     protected $fillable = [

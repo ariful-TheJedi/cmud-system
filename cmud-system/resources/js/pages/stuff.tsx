@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import { BriefcaseBusiness, Eye, Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
 import {
     Dialog,
@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { useApi, ApiRequestError } from '@/hooks/use-api';
 import AppLayout from '@/layouts/app-layout';
+import type { Auth } from '@/types';
 
 type StuffAssignment = {
     id: number;
@@ -200,6 +201,12 @@ function requestErrorMessage(error: unknown): string {
 
 export default function StuffPage() {
     const { request } = useApi();
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const isSuperAdmin = auth.user.is_super_admin === true && auth.user.is_active === true;
+    const can = (key: string) => isSuperAdmin || auth.permission_keys?.includes(key) === true;
+    const canCreate = can('institute.staff.create');
+    const canUpdate = can('institute.staff.update');
+    const canDownloadNid = can('institute.staff.download_nid');
     const [stuff, setStuff] = useState<StuffRow[]>([]);
     const [branchTotals, setBranchTotals] = useState<BranchTotal[]>([]);
     const [stuffOptions, setStuffOptions] = useState<InstituteOption[]>([]);
@@ -234,6 +241,11 @@ export default function StuffPage() {
 
     // Load form choices from the module API so assignments stay tied to the chosen institute.
     useEffect(() => {
+        if (!canCreate) {
+            setOptionsLoading(false);
+            return;
+        }
+
         const controller = new AbortController();
         setOptionsLoading(true);
         setOptionsError('');
@@ -254,7 +266,7 @@ export default function StuffPage() {
             });
 
         return () => controller.abort();
-    }, [request]);
+    }, [canCreate, request]);
 
     // Debounce free-text search so typing does not issue one request per keystroke.
     useEffect(() => {
@@ -461,7 +473,7 @@ export default function StuffPage() {
                                     Browse stuff profiles and branch assignments.
                                 </p>
                             </div>
-                            <button
+                            {canCreate && <button
                                 type="button"
                                 onClick={openCreate}
                                 disabled={optionsLoading}
@@ -469,7 +481,7 @@ export default function StuffPage() {
                             >
                                 <UserPlus size={17} aria-hidden="true" />
                                 Add new employee
-                            </button>
+                            </button>}
                         </div>
                         <div
                             aria-label="Stuff totals by branch"
@@ -648,7 +660,7 @@ export default function StuffPage() {
                                                     >
                                                         <Eye size={16} aria-hidden="true" />
                                                     </button>
-                                                    <button
+                                                    {canUpdate && <button
                                                         type="button"
                                                         onClick={() => openEdit(item)}
                                                         aria-label={`Update ${item.name}`}
@@ -656,7 +668,7 @@ export default function StuffPage() {
                                                         className="rounded-lg border border-teal-200 bg-teal-50 p-2 text-teal-800 transition hover:bg-teal-100"
                                                     >
                                                         <Pencil size={16} aria-hidden="true" />
-                                                    </button>
+                                                    </button>}
                                                 </div>
                                             </td>
                                         </tr>
@@ -825,7 +837,7 @@ export default function StuffPage() {
                                             <div>
                                                 <dt className="text-xs font-medium text-slate-500">NID document</dt>
                                                 <dd className="mt-1">
-                                                    {profile.nid_file_download_url ? (
+                                                    {canDownloadNid && profile.nid_file_download_url ? (
                                                         <a
                                                             href={profile.nid_file_download_url}
                                                             download
@@ -833,10 +845,12 @@ export default function StuffPage() {
                                                         >
                                                             Download NID document
                                                         </a>
-                                                    ) : (
+                                                    ) : canDownloadNid ? (
                                                         <span className="text-sm font-medium text-slate-600">
                                                             No NID document uploaded
                                                         </span>
+                                                    ) : (
+                                                        <span className="text-sm font-medium text-slate-500">Download permission required</span>
                                                     )}
                                                 </dd>
                                             </div>

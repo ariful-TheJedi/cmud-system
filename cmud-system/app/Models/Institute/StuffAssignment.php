@@ -3,10 +3,13 @@
 namespace App\Models\Institute;
 
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class StuffAssignment extends Model
 {
+    use ScopesToAssignedBranches;
+
     protected $fillable = [
         'stuff_id',
         'branch_id',

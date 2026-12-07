@@ -4,87 +4,49 @@ namespace App\Modules\UserAccessControl\Controllers\UserAccessControl;
 
 use App\Http\Controllers\Controller;
 use App\Models\Security\User;
-use App\Modules\UserAccessControl\Requests\UserAccessControl\CreateUserRequest;
 use App\Modules\UserAccessControl\Requests\UserAccessControl\CreateUserFromStuffRequest;
-use App\Modules\UserAccessControl\Requests\UserAccessControl\UpdateUserRequest;
+use App\Modules\UserAccessControl\Requests\UserAccessControl\CreateUserRequest;
+use App\Modules\UserAccessControl\Requests\UserAccessControl\ListUsersRequest;
+use App\Modules\UserAccessControl\Services\UserAccessControl\UserAccessService;
 use App\Modules\UserAccessControl\Services\UserAccessControl\UserManagementService;
 use Illuminate\Http\JsonResponse;
 
-/** Handles HTTP responses for user account management. */
 class UserManagementController extends Controller
 {
-    /** Return safe user account fields for the management screen. */
-    public function index(UserManagementService $users): JsonResponse
+    public function index(ListUsersRequest $request, UserAccessService $access): JsonResponse
     {
-        return response()->json(['data' => $users->accounts()]);
+        return response()->json($access->directory($request->validated()));
     }
 
-    /** Return employees that can be linked to a newly created account. */
     public function eligibleEmployees(UserManagementService $users): JsonResponse
     {
         return response()->json(['data' => $users->eligibleEmployees()]);
     }
 
-    /** Return active branch choices for assigning regular user scope. */
-    public function branches(UserManagementService $users): JsonResponse
+    public function store(CreateUserRequest $request, UserManagementService $users, UserAccessService $access): JsonResponse
     {
-        return response()->json(['data' => $users->branches()]);
+        $user = $users->createStandalone($request->user(), $request->validated(), ['ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+
+        return $this->created($user, $access);
     }
 
-    /** Create a standalone regular user assigned to exactly one branch. */
-    public function store(CreateUserRequest $request, UserManagementService $users): JsonResponse
+    public function storeFromEmployee(CreateUserFromStuffRequest $request, UserManagementService $users, UserAccessService $access): JsonResponse
     {
-        $user = $users->createStandalone($request->validated());
-
-        return response()->json([
-            'data' => $this->accountData($user),
-            'message' => 'Branch user account created successfully.',
-        ], 201);
-    }
-
-    /** Create an account from employee details and return safe account fields only. */
-    public function storeFromEmployee(
-        CreateUserFromStuffRequest $request,
-        UserManagementService $users,
-    ): JsonResponse {
         $user = $users->createFromEmployee(
+            $request->user(),
             (int) $request->validated('stuff_id'),
             $request->validated('password'),
-            (bool) $request->validated('is_active'),
+            ['ip_address' => $request->ip(), 'user_agent' => $request->userAgent()],
         );
 
+        return $this->created($user, $access);
+    }
+
+    private function created(User $user, UserAccessService $access): JsonResponse
+    {
         return response()->json([
-            'data' => $this->accountData($user),
-            'message' => 'User account created and linked to the employee.',
+            'data' => $access->details($user),
+            'message' => 'Account created with an assigned password and no access grants.',
         ], 201);
-    }
-
-    /** Update an account and return its safe display fields. */
-    public function update(UpdateUserRequest $request, User $user, UserManagementService $users): JsonResponse
-    {
-        $user = $users->update($user, $request->validated());
-
-        return response()->json([
-            'data' => $this->accountData($user),
-            'message' => 'User account updated successfully.',
-        ]);
-    }
-
-    /** Keep response fields consistent across account creation methods. */
-    private function accountData(User $user): array
-    {
-        $user->loadMissing('branch:id,name,code');
-
-        return [
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'phone' => $user->phone,
-            'designation' => $user->designation,
-            'branch_id' => $user->branch_id,
-            'branch' => $user->branch,
-            'is_active' => $user->is_active,
-            'is_super_admin' => $user->is_super_admin,
-        ];
     }
 }

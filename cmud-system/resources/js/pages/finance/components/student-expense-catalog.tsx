@@ -46,11 +46,13 @@ export default function StudentExpenseCatalog({
     setItems,
     editor,
     setEditor,
+    permissions,
 }: {
     items: ExpenseType[];
     setItems: Dispatch<SetStateAction<ExpenseType[]>>;
     editor: ExpenseCatalogEditor | null;
     setEditor: Dispatch<SetStateAction<ExpenseCatalogEditor | null>>;
+    permissions: { createType: boolean; updateType: boolean; createPrice: boolean; updatePrice: boolean; approvePrice: boolean };
 }) {
     const [selectedId, setSelectedId] = useState<number | null>(null);
     const [notice, setNotice] = useState('');
@@ -128,13 +130,13 @@ export default function StudentExpenseCatalog({
                             </p>
                         )}
                     </div>
-                    <button
+                    {permissions.createType && <button
                         type="button"
                         onClick={() => setEditor({ kind: 'item' })}
                         className={`${secondaryButton} mt-4 w-full`}
                     >
                         <CirclePlus size={15} /> Add expense type
-                    </button>
+                    </button>}
                 </aside>
                 <div
                     id="student-expense-prices"
@@ -206,7 +208,7 @@ export default function StudentExpenseCatalog({
                                                     {money(current.amount)}
                                                 </strong>
                                             )}
-                                            <button
+                                            {permissions.updateType && <button
                                                 type="button"
                                                 onClick={() =>
                                                     setEditor({
@@ -218,8 +220,8 @@ export default function StudentExpenseCatalog({
                                                 aria-label={`Edit ${item.name}`}
                                             >
                                                 <Pencil size={13} /> Edit
-                                            </button>
-                                            <button
+                                            </button>}
+                                            {permissions.createPrice && <button
                                                 type="button"
                                                 disabled={!item.is_active}
                                                 onClick={() =>
@@ -233,7 +235,7 @@ export default function StudentExpenseCatalog({
                                                 {current
                                                     ? 'Update price'
                                                     : 'Set price'}
-                                            </button>
+                                            </button>}
                                         </div>
                                     </div>
                                     {item.price_versions.length > 0 && (
@@ -340,7 +342,7 @@ export default function StudentExpenseCatalog({
                                                                         {price.status ===
                                                                         'draft' ? (
                                                                             <div className="flex items-center gap-3">
-                                                                                <button
+                                                                                {permissions.updatePrice && <button
                                                                                     type="button"
                                                                                     onClick={() =>
                                                                                         setEditor(
@@ -356,8 +358,8 @@ export default function StudentExpenseCatalog({
                                                                                 >
                                                                                     Edit
                                                                                     draft
-                                                                                </button>
-                                                                                <button
+                                                                                </button>}
+                                                                                {permissions.approvePrice && <button
                                                                                     type="button"
                                                                                     disabled={
                                                                                         !item.is_active
@@ -375,7 +377,7 @@ export default function StudentExpenseCatalog({
                                                                                     className="text-xs font-semibold text-teal-700 hover:underline disabled:opacity-50"
                                                                                 >
                                                                                     Approve
-                                                                                </button>
+                                                                                </button>}
                                                                             </div>
                                                                         ) : (
                                                                             <details>
@@ -424,6 +426,7 @@ export default function StudentExpenseCatalog({
                             key={`${editor.kind}-${editor.itemId ?? 'new'}-${'priceId' in editor ? editor.priceId : ''}`}
                             editor={editor}
                             items={items}
+                            permissions={permissions}
                             onSave={updateItem}
                             onCancel={() => setEditor(null)}
                         />
@@ -437,11 +440,13 @@ export default function StudentExpenseCatalog({
 function CatalogEditor({
     editor,
     items,
+    permissions,
     onSave,
     onCancel,
 }: {
     editor: ExpenseCatalogEditor;
     items: ExpenseType[];
+    permissions: { createType: boolean; updateType: boolean; createPrice: boolean; updatePrice: boolean; approvePrice: boolean };
     onSave: (item: ExpenseType, message: string) => void;
     onCancel: () => void;
 }) {
@@ -453,6 +458,11 @@ function CatalogEditor({
     const [saveAsDraft, setSaveAsDraft] = useState(price?.status === 'draft');
     const newItem = editor.kind === 'item' && !item;
     const priceForm = editor.kind === 'price' || newItem;
+    const canSave = editor.kind === 'approve'
+        ? permissions.approvePrice
+        : editor.kind === 'item'
+          ? (item ? permissions.updateType : permissions.createType)
+          : (price ? permissions.updatePrice : permissions.createPrice);
     const title =
         editor.kind === 'item'
             ? item
@@ -677,7 +687,7 @@ function CatalogEditor({
                     >
                         Cancel
                     </button>
-                    <button
+                    {canSave && <button
                         type="submit"
                         disabled={busy}
                         className={`${primaryButton} disabled:opacity-50`}
@@ -687,7 +697,7 @@ function CatalogEditor({
                             : editor.kind === 'approve'
                               ? 'Approve price'
                               : 'Save'}
-                    </button>
+                    </button>}
                 </DialogFooter>
             </form>
         </>

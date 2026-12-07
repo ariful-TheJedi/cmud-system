@@ -3,8 +3,12 @@
 namespace App\Http\Middleware;
 
 use App\Modules\Institute\Services\Institute\InstituteBrandingService;
+use App\Modules\UserAccessControl\Services\UserAccessControl\UserPageAccessService;
+use App\Modules\UserAccessControl\Services\UserAccessControl\AccessCatalogService;
+use App\Models\Security\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
+use Illuminate\Support\Facades\Schema;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -39,6 +43,15 @@ class HandleInertiaRequests extends Middleware
         $branding = app(InstituteBrandingService::class)->get();
         // Share the assigned branch so branch-specific documents can identify their office.
         $user = $request->user()?->loadMissing('branch:id,name,code');
+        $pageAccess = $user instanceof User
+            ? app(UserPageAccessService::class)->accessiblePaths($user)
+            : [];
+        $permissionKeys = [];
+        if ($user instanceof User && $user->is_active && Schema::hasTable('permissions') && Schema::hasTable('user_permissions')) {
+            $permissionKeys = $user->is_super_admin
+                ? app(AccessCatalogService::class)->managedKeys()
+                : $user->permissions()->where('guard_name', 'web')->pluck('name')->all();
+        }
         view()->share('branding', $branding);
 
         return [
@@ -47,6 +60,8 @@ class HandleInertiaRequests extends Middleware
             'name' => config('app.name'),
             'auth' => [
                 'user' => $user,
+                'page_access' => $pageAccess,
+                'permission_keys' => $permissionKeys,
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

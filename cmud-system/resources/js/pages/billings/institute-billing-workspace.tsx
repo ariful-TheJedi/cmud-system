@@ -126,6 +126,8 @@ type BillRegister = ApiEnvelope<BillingRecord[]> & {
         per_page: number;
         total: number;
     };
+    user_access: Record<string, boolean>;
+    options: BillOptions | null;
 };
 type BillOptions = {
     types: BillTypeOption[];
@@ -221,6 +223,8 @@ export default function InstituteBillingWorkspace() {
             ? currentUser.branch_id
             : null;
     const [records, setRecords] = useState<BillingRecord[]>([]);
+    const [userAccess, setUserAccess] = useState<Record<string, boolean>>({});
+    const can = (permission: string) => userAccess[permission] === true;
     const [options, setOptions] = useState<BillOptions>({
         types: [],
         branches: [],
@@ -262,27 +266,6 @@ export default function InstituteBillingWorkspace() {
     const [formError, setFormError] = useState('');
     const [notice, setNotice] = useState('');
     const [refreshKey, setRefreshKey] = useState(0);
-
-    // Form options come from active Finance types and the real institute locations.
-    useEffect(() => {
-        const controller = new AbortController();
-        setOptionsLoading(true);
-        request<ApiEnvelope<BillOptions>>('/institute-bills/options', {
-            signal: controller.signal,
-        })
-            .then(({ data }) => {
-                if (!controller.signal.aborted) setOptions(data.data);
-            })
-            .catch((error: unknown) => {
-                if (!controller.signal.aborted)
-                    setRequestError(requestErrorMessage(error));
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setOptionsLoading(false);
-            });
-
-        return () => controller.abort();
-    }, [request]);
 
     // Search active billing items on the server and cancel older requests as the query changes.
     useEffect(() => {
@@ -351,6 +334,9 @@ export default function InstituteBillingWorkspace() {
                 setRecords(data.data);
                 setLastPage(data.meta.last_page);
                 setTotalRecords(data.meta.total);
+                setUserAccess(data.user_access);
+                if (data.options) setOptions(data.options);
+                setOptionsLoading(false);
             })
             .catch((error: unknown) => {
                 if (!controller.signal.aborted) {
@@ -359,7 +345,10 @@ export default function InstituteBillingWorkspace() {
                 }
             })
             .finally(() => {
-                if (!controller.signal.aborted) setLoading(false);
+                if (!controller.signal.aborted) {
+                    setLoading(false);
+                    setOptionsLoading(false);
+                }
             });
 
         return () => controller.abort();
@@ -535,6 +524,7 @@ export default function InstituteBillingWorkspace() {
 
     async function submitBill(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (!can('finance.institute_bills.create')) return;
         setSaving(true);
         setFormError('');
 
@@ -558,7 +548,7 @@ export default function InstituteBillingWorkspace() {
                 due_date: form.dueDate || null,
                 status: form.status,
                 notes: form.notes.trim() || null,
-                ...(form.cashPayment
+                ...(can('finance.institute_bill_payments.create') && form.cashPayment
                     ? {
                           cash_payment: {
                               amount: form.cashPaymentAmount,
@@ -596,7 +586,7 @@ export default function InstituteBillingWorkspace() {
         status: ApprovalStatus,
         cancellationReason: string,
     ) {
-        if (selectedId === null) return;
+        if (selectedId === null || !can('finance.institute_bills.update_status')) return;
 
         setStatusSaving(true);
         setFormError('');
@@ -635,7 +625,7 @@ export default function InstituteBillingWorkspace() {
         amount: string,
         financialAccountId: string,
     ) {
-        if (selectedId === null) return;
+        if (selectedId === null || !can('finance.institute_bill_payments.create')) return;
 
         setPaymentSaving(true);
         setFormError('');
@@ -722,14 +712,14 @@ export default function InstituteBillingWorkspace() {
                                 print billing records.
                             </p>
                         </div>
-                        <button
+                        {can('finance.institute_bills.create') && <button
                             type="button"
                             onClick={openCreate}
                             disabled={optionsLoading}
                             className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#17375C] hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-60"
                         >
                             <Plus size={17} /> Create new bill
-                        </button>
+                        </button>}
                     </header>
 
                     {notice && (
@@ -1017,7 +1007,7 @@ export default function InstituteBillingWorkspace() {
                                                 </td>
                                                 <td className="no-print px-4 py-4">
                                                     <div className="flex items-center gap-2">
-                                                        {(currentUser.is_super_admin ===
+                                                        {can('finance.institute_bills.update_status') && (currentUser.is_super_admin ===
                                                             true ||
                                                             record.created_by_id ===
                                                                 currentUser.id) && (
@@ -1145,11 +1135,12 @@ export default function InstituteBillingWorkspace() {
                                     onClose={() => setDialog(null)}
                                     onPrint={printRecord}
                                     onUpdateStatus={() => openStatusEditor(selectedRecord)}
+                                    canUpdateStatus={can('finance.institute_bills.update_status')}
                                 />
                             )}
                         </>
                     )}
-                    {dialog === 'status' && selectedRecord && (
+                    {dialog === 'status' && selectedRecord && can('finance.institute_bills.update_status') && (
                         <BillStatusEditor
                             record={selectedRecord}
                             saving={statusSaving}
@@ -1158,7 +1149,7 @@ export default function InstituteBillingWorkspace() {
                             onCancel={() => setDialog(null)}
                         />
                     )}
-                    {dialog === 'payment' && selectedRecord && (
+                    {dialog === 'payment' && selectedRecord && can('finance.institute_bill_payments.create') && (
                         <BillCashPaymentEditor
                             record={selectedRecord}
                             accounts={selectedRecordCashAccounts}
@@ -1463,7 +1454,7 @@ export default function InstituteBillingWorkspace() {
                                     />
                                 </label>
                                 <section className="space-y-3 rounded-xl border border-slate-200 p-4 sm:col-span-2">
-                                    <label className="flex items-start gap-3 text-sm font-medium text-slate-700">
+                                    {can('finance.institute_bill_payments.create') && <label className="flex items-start gap-3 text-sm font-medium text-slate-700">
                                         <input
                                             type="checkbox"
                                             checked={form.cashPayment}
@@ -1501,8 +1492,8 @@ export default function InstituteBillingWorkspace() {
                                                 </span>
                                             )}
                                         </span>
-                                    </label>
-                                    {form.cashPayment && (
+                                    </label>}
+                                    {can('finance.institute_bill_payments.create') && form.cashPayment && (
                                         <div className="grid gap-4">
                                             <label className="text-xs font-medium text-slate-600">
                                                 Cash amount (BDT)
@@ -1636,7 +1627,7 @@ export default function InstituteBillingWorkspace() {
                                 >
                                     Cancel
                                 </button>
-                                <button
+                                {can('finance.institute_bills.create') && <button
                                     type="submit"
                                     disabled={
                                         saving ||
@@ -1657,7 +1648,7 @@ export default function InstituteBillingWorkspace() {
                                         <Plus size={16} />
                                     )}
                                     {saving ? 'Saving…' : 'Create bill'}
-                                </button>
+                                </button>}
                             </div>
                         </form>
                     )}
@@ -1905,11 +1896,13 @@ function BillDetails({
     onClose,
     onPrint,
     onUpdateStatus,
+    canUpdateStatus,
 }: {
     record: BillingRecord;
     onClose: () => void;
     onPrint: () => void;
     onUpdateStatus: () => void;
+    canUpdateStatus: boolean;
 }) {
     return (
         <div className="space-y-5">
@@ -1938,13 +1931,13 @@ function BillDetails({
                     <p className="text-xs font-medium text-slate-500">Approval status</p>
                     <p className="mt-1 text-sm font-semibold capitalize text-[#17375C]">{record.approval_status.replaceAll('_', ' ')}</p>
                 </div>
-                <button
+                {canUpdateStatus && <button
                     type="button"
                     onClick={onUpdateStatus}
                     className="inline-flex items-center gap-2 rounded-xl bg-[#17375C] px-3 py-2 text-sm font-semibold text-white hover:bg-[#254878]"
                 >
                     <Pencil size={15} /> Change status
-                </button>
+                </button>}
             </section>
             <dl className="grid gap-4 sm:grid-cols-2">
                 {[

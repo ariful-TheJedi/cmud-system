@@ -9,6 +9,7 @@ use App\Models\Finance\StudentExpense;
 use App\Models\Finance\StudentExpensePayment;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use Illuminate\Support\Carbon;
 
 class StudentFinancialOverviewService
@@ -38,9 +39,6 @@ class StudentFinancialOverviewService
     {
         $expensesByEnrollment = [];
         $expenses = $student->expenses()->with(['payments', 'stageRecord.enrollment']);
-        if ($viewer !== null && ! $viewer->is_super_admin) {
-            $expenses->where('branch_id', $viewer->branch_id);
-        }
         foreach ($expenses->get() as $expense) {
             $enrollmentId = $expense->enrollment_id ?? $expense->stageRecord?->enrollment_id;
             if ($enrollmentId !== null) {
@@ -73,11 +71,8 @@ class StudentFinancialOverviewService
         ];
 
         $enrollments = $student->enrollments()->with(['course:id,code,name', 'tuitionPayments']);
-        if ($viewer !== null && ! $viewer->is_super_admin) {
-            $enrollments->where('branch_id', $viewer->branch_id);
-        }
         $visibleEnrollments = $enrollments->orderByDesc('id')->get();
-        if ($viewer !== null && ! $viewer->is_super_admin && $visibleEnrollments->isEmpty()) {
+        if ($viewer !== null && BranchAccess::ids($viewer) !== null && $visibleEnrollments->isEmpty()) {
             abort(404, 'Student not found.');
         }
         foreach ($visibleEnrollments as $enrollment) {
@@ -197,7 +192,7 @@ class StudentFinancialOverviewService
     public function forEnrollment(Enrollment $enrollment, ?User $viewer = null): ?array
     {
         if ($viewer !== null && ! $viewer->is_super_admin
-            && ($viewer->branch_id === null || (int) $viewer->branch_id !== (int) $enrollment->branch_id)) {
+            && ! BranchAccess::allows($viewer, (int) $enrollment->branch_id)) {
             abort(404, 'Enrollment not found.');
         }
         $summary = collect($this->forStudent($enrollment->student)['enrollments'])

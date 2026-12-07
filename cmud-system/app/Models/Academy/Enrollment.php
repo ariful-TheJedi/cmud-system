@@ -10,12 +10,15 @@ use App\Models\Security\User;
 use Database\Factories\Academy\EnrollmentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 class Enrollment extends Model
 {
+    use ScopesToAssignedBranches;
+
     /** @use HasFactory<EnrollmentFactory> */
     use HasFactory;
 

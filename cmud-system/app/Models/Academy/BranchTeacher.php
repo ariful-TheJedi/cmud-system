@@ -4,10 +4,13 @@ namespace App\Models\Academy;
 
 use App\Models\Institute\Branch;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class BranchTeacher extends Model
 {
+    use ScopesToAssignedBranches;
+
     protected $table = 'branch_teacher';
 
     protected $fillable = [

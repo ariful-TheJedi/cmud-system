@@ -3,9 +3,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import StudentExpenseCatalog, { type ExpenseCatalogEditor } from '@/pages/finance/components/student-expense-catalog';
 import type { ExpenseType } from '@/pages/finance/components/student-expense-catalog-data';
 import { ApiRequestError, useApi } from '@/hooks/use-api';
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import { BookOpen, CirclePlus, LoaderCircle, Search, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import type { Auth } from '@/types/auth';
 
 type CourseFee = { id: number; amount: string; effective_from: string; effective_to: string | null; status: string; branch_id: number | null };
 type CourseRow = { id: number; code: string; name: string; institute?: { id: number; name: string } | null; price_versions?: CourseFee[] | null };
@@ -17,6 +18,10 @@ function currentDefaultFee(course: CourseRow): CourseFee | undefined {
 }
 
 export default function FinanceControl() {
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const can = (permission: string) => auth.user.is_active === true && (
+        auth.user.is_super_admin === true || auth.permission_keys?.includes(permission) === true
+    );
     const { request } = useApi();
     const [search, setSearch] = useState('');
     const [courses, setCourses] = useState<CourseRow[]>([]);
@@ -116,7 +121,7 @@ export default function FinanceControl() {
                             <p className="text-5xl leading-none font-bold tabular-nums">{expensesLoading ? '…' : expensesError ? '—' : expenseTypes.length}</p>
                             <p className="mt-1 text-sm font-medium text-cyan-50">Expense types</p>
                         </div>
-                        <button type="button" disabled={expensesLoading || !!expensesError} onClick={() => setExpenseEditor({ kind: 'item' })} aria-haspopup="dialog" className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-[#17375C] hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-60"><CirclePlus size={16} /> Add expense type</button>
+                        {can('finance.student_expense_types.create') && <button type="button" disabled={expensesLoading || !!expensesError} onClick={() => setExpenseEditor({ kind: 'item' })} aria-haspopup="dialog" className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-[#17375C] hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-60"><CirclePlus size={16} /> Add expense type</button>}
                     </header>
 
                     <section aria-labelledby="academic-fee-control-title" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
@@ -137,7 +142,7 @@ export default function FinanceControl() {
                                 const fee = currentDefaultFee(course);
                                 return <div key={course.id} className="flex flex-wrap items-center justify-between gap-4 py-5">
                                     <div className="min-w-0"><p className="truncate font-semibold text-[#17375C]">{course.name}</p><p className="mt-1 text-xs text-slate-500">{course.code}{course.institute?.name ? ` · ${course.institute.name}` : ''}</p><p className="mt-1 text-xs text-slate-500">Current default fee: {fee ? Number(fee.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Not set'}</p></div>
-                                    <button type="button" disabled={loading} onClick={(event) => { feeTriggerRef.current = event.currentTarget; setSelectedCourse(course); setFeeAmount(fee?.amount ?? ''); setFeeError(''); }} aria-haspopup="dialog" aria-label={`Update fee for ${course.name}`} className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 px-4 text-sm font-semibold text-[#17375C] hover:border-teal-600 hover:bg-teal-50 disabled:opacity-60">{fee ? 'Update fee' : 'Set fee'}</button>
+                                    {can('finance.academic_fees.update') && <button type="button" disabled={loading} onClick={(event) => { feeTriggerRef.current = event.currentTarget; setSelectedCourse(course); setFeeAmount(fee?.amount ?? ''); setFeeError(''); }} aria-haspopup="dialog" aria-label={`Update fee for ${course.name}`} className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 px-4 text-sm font-semibold text-[#17375C] hover:border-teal-600 hover:bg-teal-50 disabled:opacity-60">{fee ? 'Update fee' : 'Set fee'}</button>}
                                 </div>;
                             })}
                         </div>
@@ -145,7 +150,7 @@ export default function FinanceControl() {
 
                     {expensesLoading ? <p role="status" className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-500">Loading student expenses…</p>
                         : expensesError ? <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700"><p>{expensesError}</p><button type="button" onClick={() => setExpenseReload((value) => value + 1)} className="mt-3 font-semibold underline">Try again</button></div>
-                        : <StudentExpenseCatalog items={expenseTypes} setItems={setExpenseTypes} editor={expenseEditor} setEditor={setExpenseEditor} />}
+                        : <StudentExpenseCatalog items={expenseTypes} setItems={setExpenseTypes} editor={expenseEditor} setEditor={setExpenseEditor} permissions={{ createType: can('finance.student_expense_types.create'), updateType: can('finance.student_expense_types.update'), createPrice: can('finance.student_expense_prices.create'), updatePrice: can('finance.student_expense_prices.update'), approvePrice: can('finance.student_expense_prices.approve') }} />}
 
                 </div>
             </main>
@@ -164,7 +169,7 @@ export default function FinanceControl() {
                         <p className="text-sm text-slate-500">The new fee takes effect today. Previous fee history is retained.</p>
                         <DialogFooter>
                             <button type="button" disabled={savingCourseId !== null} onClick={() => setSelectedCourse(null)} className="h-10 rounded-lg px-4 text-sm text-slate-600 disabled:opacity-60">Cancel</button>
-                            <button type="submit" disabled={savingCourseId !== null} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#17375C] px-4 text-sm font-semibold text-white hover:bg-[#254878] disabled:opacity-60">{savingCourseId !== null && <LoaderCircle size={15} className="animate-spin" />}{savingCourseId !== null ? 'Saving…' : 'Save fee'}</button>
+                            {can('finance.academic_fees.update') && <button type="submit" disabled={savingCourseId !== null} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#17375C] px-4 text-sm font-semibold text-white hover:bg-[#254878] disabled:opacity-60">{savingCourseId !== null && <LoaderCircle size={15} className="animate-spin" />}{savingCourseId !== null ? 'Saving…' : 'Save fee'}</button>}
                         </DialogFooter>
                     </form>
                 </DialogContent>

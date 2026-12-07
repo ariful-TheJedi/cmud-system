@@ -5,11 +5,16 @@ namespace App\Models\Academy;
 use App\Models\Institute\Branch;
 use App\Models\Security\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CoursePriceVersion extends Model
 {
+    use ScopesToAssignedBranches;
+
+    protected function branchScopeIncludesShared(): bool { return true; }
+
     protected $fillable = [
         'course_id',
         'branch_id',

@@ -1,8 +1,8 @@
 import FormSelect from '@/components/academy/form-select';
 import AppLayout from '@/layouts/app-layout';
 import { apiRequest, catalogPageRequest } from '@/lib/catalog-api';
-import type { BreadcrumbItem } from '@/types';
-import { Head } from '@inertiajs/react';
+import type { Auth, BreadcrumbItem } from '@/types';
+import { Head, usePage } from '@inertiajs/react';
 import { BookOpen, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, Eye, GraduationCap, Layers3, LoaderCircle, MapPin, Pencil, Plus, Search, Settings2, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
@@ -77,6 +77,23 @@ function createForm(section: Section): FormState {
 }
 
 export default function CatalogPage({ section, branches }: ManagementPageProps & { section: Section }) {
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const can = (permission: string) => auth.user.is_active === true && (
+        auth.user.is_super_admin === true || auth.permission_keys?.includes(permission) === true
+    );
+    const sectionPermissions: Partial<Record<Section, { create: string; update: string; delete: string }>> = {
+        courses: { create: 'academy.courses.create', update: 'academy.courses.update', delete: 'academy.courses.delete' },
+        batches: { create: 'academy.batches.create', update: 'academy.batches.update', delete: 'academy.batches.delete' },
+        subjects: { create: 'academy.subjects.create', update: 'academy.subjects.update', delete: 'academy.subjects.delete' },
+        teachers: { create: 'academy.teachers.create', update: 'academy.teachers.update', delete: 'academy.teachers.delete' },
+    };
+    const canCreate = sectionPermissions[section] ? can(sectionPermissions[section]!.create) : true;
+    const canUpdate = sectionPermissions[section] ? can(sectionPermissions[section]!.update) : true;
+    const canDelete = sectionPermissions[section] ? can(sectionPermissions[section]!.delete) : true;
+    const canCreateStage = can('academy.course_stages.create');
+    const canUpdateStage = can('academy.course_stages.update');
+    const canCreateBatch = can('academy.batches.create');
+    const canDeleteBatch = can('academy.batches.delete');
     const title = sections.find((item) => item.key === section)!.label;
     const breadcrumbs: BreadcrumbItem[] = [
         { title: 'Academic management', href: '/academy/manage/courses' },
@@ -97,6 +114,19 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
     const [pendingCourseDelete, setPendingCourseDelete] = useState<{ id: number; label: string } | null>(null);
     const [pendingSubjectDelete, setPendingSubjectDelete] = useState<{ id: number; label: string } | null>(null);
     const [pendingBatchDelete, setPendingBatchDelete] = useState<{ id: number; courseId: number; label: string } | null>(null);
+    const editorStages = Array.isArray(editor?.form.stages)
+        ? editor.form.stages as Array<{ id?: number }>
+        : [];
+    const editorCanSubmit = editor
+        ? editor.section === 'courses'
+            ? can(editor.id === null ? 'academy.courses.create' : 'academy.courses.update')
+                && (editor.id === null
+                    ? editor.form.structure_type === 'single' || editorStages.length === 0 || can('academy.course_stages.create')
+                    : !editorStages.some((stage) => stage.id !== undefined) || can('academy.course_stages.update'))
+            : sectionPermissions[editor.section]
+                ? can(sectionPermissions[editor.section]![editor.id === null ? 'create' : 'update'])
+                : true
+        : false;
 
     // Fetch only the resource for the current page.
     const reload = useCallback(async (target: Section, page: number) => {
@@ -448,7 +478,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                             </div>
                             <p className="mt-2 max-w-xl text-sm text-cyan-50/85">Manage {title.toLowerCase()} and their academic records.</p>
                         </div>
-                        <button type="button" onClick={openCreate} className={`inline-flex h-11 items-center justify-center gap-2 self-start rounded-xl bg-white px-4 text-sm font-semibold text-[#153B5B] shadow-sm transition hover:bg-cyan-50 sm:self-center ${section === 'courses' ? 'sm:absolute sm:top-1/2 sm:right-8 sm:-translate-y-1/2' : ''}`}><Plus size={17} /> Add {section === 'courses' ? 'course' : sectionLabels[section]}</button>
+                        {canCreate && <button type="button" onClick={openCreate} className={`inline-flex h-11 items-center justify-center gap-2 self-start rounded-xl bg-white px-4 text-sm font-semibold text-[#153B5B] shadow-sm transition hover:bg-cyan-50 sm:self-center ${section === 'courses' ? 'sm:absolute sm:top-1/2 sm:right-8 sm:-translate-y-1/2' : ''}`}><Plus size={17} /> Add {section === 'courses' ? 'course' : sectionLabels[section]}</button>}
                     </header>
 
                     {error && <div role="alert" className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={16} /></button></div>}
@@ -465,7 +495,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                                 <thead className="bg-slate-50 text-[10px] font-bold tracking-[0.12em] text-slate-400 uppercase"><tr>{tableHeaders(section).map((title) => <th key={title} className="px-5 py-3">{title}</th>)}<th className="px-5 py-3 text-right">Actions</th></tr></thead>
                                 <tbody className="divide-y divide-slate-100">
                                     {loading ? <tr><td colSpan={6} className="px-5 py-14 text-center text-sm text-slate-500"><span className="inline-flex items-center gap-2"><LoaderCircle size={16} className="animate-spin" /> Loading records...</span></td></tr>
-                                        : currentRows.length ? currentRows.map((record) => <ManagementRow key={`${section}-${record.id}`} section={section} record={record} onView={() => void openView(record.id)} onEdit={() => void openEdit(record.id)} onDelete={() => section === 'courses' ? setPendingCourseDelete({ id: record.id, label: recordLabel(section, record) }) : void deleteRecord(record.id, recordLabel(section, record))} />)
+                                        : currentRows.length ? currentRows.map((record) => <ManagementRow key={`${section}-${record.id}`} section={section} record={record} canUpdate={canUpdate} canDelete={canDelete} onView={() => void openView(record.id)} onEdit={() => void openEdit(record.id)} onDelete={() => section === 'courses' ? setPendingCourseDelete({ id: record.id, label: recordLabel(section, record) }) : void deleteRecord(record.id, recordLabel(section, record))} />)
                                             : <tr><td colSpan={6} className="px-5 py-16 text-center"><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-400"><Layers3 size={20} /></span><p className="mt-3 text-sm font-semibold text-[#17375C]">No {sectionLabels[section]} records found</p><p className="mt-1 text-xs text-slate-500">Add a record to get started, or adjust your search.</p></td></tr>}
                                 </tbody>
                             </table>
@@ -485,10 +515,10 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                 </div>
             </main>
 
-            {editor && <EditorModal section={editor.section} id={editor.id} form={editor.form} branches={branches} courses={courseOptions} subjects={subjectOptions} saving={saving} error={error} onChange={changeField} onClose={() => setEditor(null)} onDelete={editor.id === null ? undefined : editor.section === 'courses' ? () => setPendingCourseDelete({ id: editor.id!, label: String(editor.form.name ?? 'this course') }) : editor.section === 'subjects' ? () => setPendingSubjectDelete({ id: editor.id!, label: String(editor.form.name ?? 'this module') }) : undefined} onDeleteBatch={(batch) => editor.id !== null && setPendingBatchDelete({ id: batch.id, courseId: editor.id, label: batch.name })} onAddCourseBatch={(courseId) => void addCourseBatch(courseId)} onSubmit={submit} />}
-            {pendingCourseDelete && <ConfirmationModal title="Delete course?" message={`Delete “${pendingCourseDelete.label}”? This cannot be undone.`} confirmLabel="Delete course" onCancel={() => setPendingCourseDelete(null)} onConfirm={() => { const target = pendingCourseDelete; setPendingCourseDelete(null); setEditor(null); void deleteRecord(target.id, target.label, false); }} />}
+            {editor && <EditorModal section={editor.section} id={editor.id} form={editor.form} branches={branches} courses={courseOptions} subjects={subjectOptions} saving={saving} error={error} canSubmit={editorCanSubmit} canCreateStage={canCreateStage} canCreateBatch={canCreateBatch} canDeleteBatch={canDeleteBatch} onChange={changeField} onClose={() => setEditor(null)} onDelete={editor.id === null || !canDelete ? undefined : editor.section === 'courses' ? () => setPendingCourseDelete({ id: editor.id!, label: String(editor.form.name ?? 'this course') }) : editor.section === 'subjects' ? () => setPendingSubjectDelete({ id: editor.id!, label: String(editor.form.name ?? 'this module') }) : undefined} onDeleteBatch={(batch) => editor.id !== null && setPendingBatchDelete({ id: batch.id, courseId: editor.id, label: batch.name })} onAddCourseBatch={(courseId) => void addCourseBatch(courseId)} onSubmit={submit} />}
+            {pendingCourseDelete && can('academy.courses.delete') && <ConfirmationModal title="Delete course?" message={`Delete “${pendingCourseDelete.label}”? This cannot be undone.`} confirmLabel="Delete course" onCancel={() => setPendingCourseDelete(null)} onConfirm={() => { const target = pendingCourseDelete; setPendingCourseDelete(null); setEditor(null); void deleteRecord(target.id, target.label, false); }} />}
             {pendingSubjectDelete && <ConfirmationModal title="Delete module?" message={`Delete “${pendingSubjectDelete.label}”? Modules assigned to courses, stages, or teachers cannot be deleted.`} confirmLabel="Delete module" onCancel={() => setPendingSubjectDelete(null)} onConfirm={() => { const target = pendingSubjectDelete; setPendingSubjectDelete(null); setEditor(null); void deleteRecord(target.id, target.label, false); }} />}
-            {pendingBatchDelete && <ConfirmationModal title="Delete batch?" message={`Delete “${pendingBatchDelete.label}”? This cannot be undone. Batches with enrollments or academic records cannot be deleted.`} confirmLabel="Delete batch" onCancel={() => setPendingBatchDelete(null)} onConfirm={() => void deleteCourseBatch()} />}
+            {pendingBatchDelete && canDeleteBatch && <ConfirmationModal title="Delete batch?" message={`Delete “${pendingBatchDelete.label}”? This cannot be undone. Batches with enrollments or academic records cannot be deleted.`} confirmLabel="Delete batch" onCancel={() => setPendingBatchDelete(null)} onConfirm={() => void deleteCourseBatch()} />}
             {viewRecord && <RecordDetailsModal section={viewRecord.section} record={viewRecord.record} onClose={() => setViewRecord(null)} />}
         </AppLayout>
     );
@@ -578,7 +608,7 @@ function subjectAssignmentLabels(subject: SubjectOption): string[] {
     return [...new Set([...courseLabels, ...stageLabels])];
 }
 
-function ManagementRow({ section, record, onView, onEdit, onDelete }: { section: Section; record: CourseRecord | BatchRecord | SubjectRecord | TeacherRecord; onView: () => void; onEdit: () => void; onDelete: () => void }) {
+function ManagementRow({ section, record, canUpdate, canDelete, onView, onEdit, onDelete }: { section: Section; record: CourseRecord | BatchRecord | SubjectRecord | TeacherRecord; canUpdate: boolean; canDelete: boolean; onView: () => void; onEdit: () => void; onDelete: () => void }) {
     const cells: ReactNode[] = [];
     if (section === 'courses') {
         const course = record as CourseRecord;
@@ -597,7 +627,7 @@ function ManagementRow({ section, record, onView, onEdit, onDelete }: { section:
     }
 
     const iconOnlyView = true;
-    return <tr className="transition hover:bg-slate-50/70">{cells.map((cell, index) => <td key={index} className="px-5 py-4">{cell}</td>)}<td className="px-5 py-4"><div className="flex justify-end gap-1"><button type="button" onClick={onView} aria-label="View record" title="View" className={`grid h-8 w-8 place-items-center rounded-lg text-[#087586] hover:bg-cyan-50 ${iconOnlyView ? '' : 'inline-flex gap-1 px-2 text-xs font-semibold'}`}><Eye size={14} />{!iconOnlyView && 'View'}</button><button type="button" onClick={onEdit} aria-label="Edit record" title="Edit" className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-cyan-50 hover:text-[#087586]"><Pencil size={15} /></button>{section !== 'courses' && section !== 'subjects' && <button type="button" onClick={onDelete} aria-label="Delete record" title="Delete" className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15} /></button>}</div></td></tr>;
+    return <tr className="transition hover:bg-slate-50/70">{cells.map((cell, index) => <td key={index} className="px-5 py-4">{cell}</td>)}<td className="px-5 py-4"><div className="flex justify-end gap-1"><button type="button" onClick={onView} aria-label="View record" title="View" className={`grid h-8 w-8 place-items-center rounded-lg text-[#087586] hover:bg-cyan-50 ${iconOnlyView ? '' : 'inline-flex gap-1 px-2 text-xs font-semibold'}`}><Eye size={14} />{!iconOnlyView && 'View'}</button>{canUpdate && <button type="button" onClick={onEdit} aria-label="Edit record" title="Edit" className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-cyan-50 hover:text-[#087586]"><Pencil size={15} /></button>}{canDelete && section !== 'courses' && section !== 'subjects' && <button type="button" onClick={onDelete} aria-label="Delete record" title="Delete" className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15} /></button>}</div></td></tr>;
 }
 
 /** Read-only detail dialog showing the selected record and its linked records. */
@@ -693,15 +723,15 @@ function CourseRelationships({ course }: { course: CourseRecord }) {
 }
 
 /** Lists every course batch in the edit dialog and exposes its confirmed delete action. */
-function CourseBatchManager({ courseId, batches, onDelete, onAddBatch }: { courseId: number; batches: BatchRecord[]; onDelete: (batch: BatchRecord) => void; onAddBatch: (courseId: number) => void }) {
+function CourseBatchManager({ courseId, batches, canCreateBatch, canDeleteBatch, onDelete, onAddBatch }: { courseId: number; batches: BatchRecord[]; canCreateBatch: boolean; canDeleteBatch: boolean; onDelete: (batch: BatchRecord) => void; onAddBatch: (courseId: number) => void }) {
     return <section aria-labelledby="course-batch-management-title" className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <header className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-3">
             <div><h3 id="course-batch-management-title" className="text-sm font-semibold text-[#17375C]">Course batches</h3><p className="mt-1 text-xs text-slate-500">Branches are assigned separately above; batches define each branch’s schedule and capacity.</p></div>
-            <div className="flex items-center gap-2"><span className="rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-[#087586]">{batches.length}</span><button type="button" onClick={() => onAddBatch(courseId)} className="rounded-lg bg-[#17375C] px-3 py-2 text-xs font-semibold text-white">Add batch / branch</button></div>
+            <div className="flex items-center gap-2"><span className="rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-[#087586]">{batches.length}</span>{canCreateBatch && <button type="button" onClick={() => onAddBatch(courseId)} className="rounded-lg bg-[#17375C] px-3 py-2 text-xs font-semibold text-white">Add batch / branch</button>}</div>
         </header>
         {batches.length ? <ul className="divide-y divide-slate-100">{batches.map((batch) => <li key={batch.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0"><p className="truncate text-sm font-medium text-slate-700">{batch.name}</p><p className="mt-1 text-xs text-slate-500">{batch.code} · {batch.status} · {batch.enrolled_students_count ?? 0} enrolled · {batch.capacity == null ? 'No capacity limit' : `Capacity ${batch.capacity}`}</p></div>
-            <button type="button" onClick={() => onDelete(batch)} aria-label={`Delete batch ${batch.name}`} title="Delete batch" className="grid h-9 w-9 place-items-center rounded-lg text-rose-600 hover:bg-rose-50"><Trash2 size={16} /></button>
+            {canDeleteBatch && <button type="button" onClick={() => onDelete(batch)} aria-label={`Delete batch ${batch.name}`} title="Delete batch" className="grid h-9 w-9 place-items-center rounded-lg text-rose-600 hover:bg-rose-50"><Trash2 size={16} /></button>}
         </li>)}</ul> : <p className="px-4 py-5 text-sm text-slate-500">No batches are assigned to this course.</p>}
     </section>;
 }
@@ -716,7 +746,7 @@ function TeacherSubjectAssignments({ teacher }: { teacher: TeacherRecord }) {
     </section>;
 }
 
-function EditorModal({ section, id, form, branches, courses, subjects, saving, error, onChange, onClose, onDelete, onDeleteBatch, onAddCourseBatch, onSubmit }: { section: Section; id: number | null; form: FormState; branches: BranchOption[]; courses: CourseRecord[]; subjects: SubjectRecord[]; saving: boolean; error: string; onChange: (name: string, value: unknown) => void; onClose: () => void; onDelete?: () => void; onDeleteBatch: (batch: BatchRecord) => void; onAddCourseBatch: (courseId: number) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+function EditorModal({ section, id, form, branches, courses, subjects, saving, error, canSubmit, canCreateStage, canCreateBatch, canDeleteBatch, onChange, onClose, onDelete, onDeleteBatch, onAddCourseBatch, onSubmit }: { section: Section; id: number | null; form: FormState; branches: BranchOption[]; courses: CourseRecord[]; subjects: SubjectRecord[]; saving: boolean; error: string; canSubmit: boolean; canCreateStage: boolean; canCreateBatch: boolean; canDeleteBatch: boolean; onChange: (name: string, value: unknown) => void; onClose: () => void; onDelete?: () => void; onDeleteBatch: (batch: BatchRecord) => void; onAddCourseBatch: (courseId: number) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
     const title = `${id ? 'Edit' : 'Add'} ${sectionLabels[section]}`;
     const [photoPreview, setPhotoPreview] = useState<string | null>(null);
     useEffect(() => {
@@ -764,8 +794,8 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
             <form onSubmit={onSubmit} className="space-y-5 p-6">
                 {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
                 {section === 'courses' && <>
-                    <CourseSetupForm form={form} branches={branches} subjects={subjects} select={select} input={input} onChange={onChange} toggleId={toggleId} />
-                    {id !== null && <CourseBatchManager courseId={id} batches={Array.isArray(form.batches) ? form.batches as BatchRecord[] : []} onDelete={onDeleteBatch} onAddBatch={onAddCourseBatch} />}
+                    <CourseSetupForm form={form} branches={branches} subjects={subjects} select={select} input={input} onChange={onChange} toggleId={toggleId} canAddStage={id === null && canCreateStage} />
+                    {id !== null && <CourseBatchManager courseId={id} batches={Array.isArray(form.batches) ? form.batches as BatchRecord[] : []} canCreateBatch={canCreateBatch} canDeleteBatch={canDeleteBatch} onDelete={onDeleteBatch} onAddBatch={onAddCourseBatch} />}
                 </>}
                 {section === 'batches' && <div className="grid gap-4 sm:grid-cols-2">
                     <div className="rounded-xl border border-cyan-100 bg-cyan-50/60 p-4 sm:col-span-2">{select('course_id', 'Assign batch to course', courses, true, (value) => { const nextCourse = courses.find((course) => course.id === Number(value)); const currentBranchId = Number(form.branch_id); if (id === null && (!nextCourse || !(nextCourse.branches ?? []).some((branch) => branch.id === currentBranchId))) onChange('branch_id', ''); })}<p className="mt-2 text-xs text-slate-600">This batch links the course to one branch. That branch then shows the course as available for enrollment.</p></div>{select('branch_id', 'Branch', batchBranches, true, undefined, id !== null || !selectedBatchCourse)}{input('code', 'Batch code', 'text', true)}{input('name', 'Batch name', 'text', true)}{input('admission_opens_on', 'Admission opens', 'date')}{input('admission_closes_on', 'Admission closes', 'date')}{input('starts_on', 'Starts on', 'date', true)}{input('expected_ends_on', 'Expected end date', 'date', true)}{input('actual_ends_on', 'Actual end date', 'date')}{input('capacity', 'Student capacity (blank means unlimited)', 'number', false, { min: '1' })}
@@ -798,14 +828,14 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
                     })}
                     <div className="sm:col-span-2"><BooleanField label="Teacher is active" checked={Boolean(form.is_active)} onChange={(checked) => onChange('is_active', checked)} /></div>
                 </div>}
-                <footer className="sticky bottom-0 flex justify-between gap-2 border-t border-slate-200 bg-[#F8FAFC] pt-4">{onDelete ? <button type="button" onClick={onDelete} className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-white px-4 py-2.5 text-sm font-semibold text-rose-600 hover:bg-rose-50"><Trash2 size={15} /> Delete {section === 'courses' ? 'course' : 'module'}</button> : <span /> }<div className="flex gap-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancel</button><button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-[#17375C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#254878] disabled:opacity-60">{saving && <LoaderCircle size={15} className="animate-spin" />}{saving ? 'Saving...' : id ? 'Save changes' : 'Create record'}</button></div></footer>
+                <footer className="sticky bottom-0 flex justify-between gap-2 border-t border-slate-200 bg-[#F8FAFC] pt-4">{onDelete ? <button type="button" onClick={onDelete} className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-white px-4 py-2.5 text-sm font-semibold text-rose-600 hover:bg-rose-50"><Trash2 size={15} /> Delete {section === 'courses' ? 'course' : 'module'}</button> : <span /> }<div className="flex gap-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>{canSubmit && <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-[#17375C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#254878] disabled:opacity-60">{saving && <LoaderCircle size={15} className="animate-spin" />}{saving ? 'Saving...' : id ? 'Save changes' : 'Create record'}</button>}</div></footer>
             </form>
         </section>
     </div>;
 }
 
 /** UI-only course structure builder; these draft fields are not persisted yet. */
-function CourseSetupForm({ form, branches, subjects, select, input, onChange, toggleId }: {
+function CourseSetupForm({ form, branches, subjects, select, input, onChange, toggleId, canAddStage }: {
     form: FormState;
     branches: BranchOption[];
     subjects: SubjectOption[];
@@ -813,6 +843,7 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
     input: (name: string, label: string, type?: string, required?: boolean, extra?: Record<string, string>) => ReactNode;
     onChange: (name: string, value: unknown) => void;
     toggleId: (field: string, idValue: number, checked: boolean) => void;
+    canAddStage: boolean;
 }) {
     const stages = Array.isArray(form.stages) ? form.stages as Array<{ name: string; duration: number; duration_unit: string; certificate_enabled?: boolean; subject_ids: number[] }> : [];
     const modules = subjects;
@@ -883,7 +914,7 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
                     <div className="sm:col-span-2"><CheckList title="Modules in this semester" options={modules} selected={stage.subject_ids} onToggle={(subjectId, checked) => setStage(index, { subject_ids: checked ? [...stage.subject_ids, subjectId] : stage.subject_ids.filter((id) => id !== subjectId) })} emptyText="No modules loaded. They can be assigned after the course is created." /></div>
                 </div>
             </section>)}
-            <button type="button" onClick={() => onChange('stages', [...stages, { name: `Semester ${stages.length + 1}`, duration: 1, duration_unit: 'months', certificate_enabled: false, subject_ids: [] }])} className="rounded-lg border border-dashed border-[#087586]/50 px-3 py-2 text-xs font-semibold text-[#087586]">+ Add semester</button>
+            {canAddStage && <button type="button" onClick={() => onChange('stages', [...stages, { name: `Semester ${stages.length + 1}`, duration: 1, duration_unit: 'months', certificate_enabled: false, subject_ids: [] }])} className="rounded-lg border border-dashed border-[#087586]/50 px-3 py-2 text-xs font-semibold text-[#087586]">+ Add semester</button>}
         </div> : <CheckList title="Course modules / subjects" options={modules} selected={Array.isArray(form.subject_ids) ? form.subject_ids as number[] : []} onToggle={(id, checked) => toggleId('subject_ids', id, checked)} emptyText="No modules loaded. They can be assigned after the course is created." />}
         <p className="rounded-lg bg-cyan-50 px-3 py-2 text-xs text-cyan-900">Module selection links existing modules to the course or semester. It does not create duplicate module records.</p>
         <BooleanField label="Course is active" checked={Boolean(form.is_active)} onChange={(checked) => onChange('is_active', checked)} />

@@ -5,7 +5,7 @@ import {
     StudentPaymentRecords,
     type StudentPaymentRecord,
 } from '@/pages/academy/students/components/student-payment-records';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import {
     ChevronDown,
     ChevronLeft,
@@ -18,6 +18,7 @@ import {
     X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { Auth } from '@/types';
 
 type Student = {
     id: number;
@@ -253,6 +254,12 @@ function paginationItems(currentPage: number, lastPage: number): Array<number | 
 }
 
 export default function Students() {
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const can = (permission: string) => auth.user.is_active === true && (
+        auth.user.is_super_admin === true || auth.permission_keys?.includes(permission) === true
+    );
+    const canAdmitStudent = can('academy.students.admit');
+    const canUpdateStudent = can('academy.students.update');
     const [students, setStudents] = useState<Student[]>([]);
     const [pagination, setPagination] = useState<StudentPage>({
         current_page: 1,
@@ -517,9 +524,9 @@ export default function Students() {
                             <h1 className="text-3xl font-semibold tracking-tight text-[#1B365D]">Student records</h1>
                             <p className="mt-2 text-sm text-slate-500">Search, review, and manage student admissions across courses and branches.</p>
                         </div>
-                        <Link href="/academy/students/admission" className="inline-flex h-11 items-center gap-2 self-start rounded-xl bg-[#1B365D] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#254878] sm:self-auto">
+                        {canAdmitStudent && <Link href="/academy/students/admission" className="inline-flex h-11 items-center gap-2 self-start rounded-xl bg-[#1B365D] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#254878] sm:self-auto">
                             <UserPlus size={16} /> New admission
-                        </Link>
+                        </Link>}
                     </header>
 
                     <div className="flex items-start gap-3 rounded-2xl border border-[#BFE4E8] bg-[#EFF9FA] px-4 py-3 text-sm text-[#365C65]">
@@ -606,7 +613,7 @@ export default function Students() {
                                         <td className="px-5 py-4 text-xs text-slate-500">{student.admitted}</td>
                                         <td className="px-5 py-4"><div className="flex items-center gap-1">
                                             <button type="button" onClick={() => setSelectedStudentCode(student.code)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#008295] opacity-80 transition hover:bg-[#EAF6F7] hover:opacity-100">View <span aria-hidden="true">↗</span></button>
-                                            <button type="button" onClick={() => setEditingStudentCode(student.code)} className="inline-flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1B365D] transition hover:bg-[#EDF1F7]">Update</button>
+                                            {canUpdateStudent && <button type="button" onClick={() => setEditingStudentCode(student.code)} className="inline-flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1B365D] transition hover:bg-[#EDF1F7]">Update</button>}
                                         </div></td>
                                     </tr>)}
                                 </tbody>
@@ -632,7 +639,7 @@ export default function Students() {
                 </div>
             </main>
             {selectedStudentCode && <StudentDetailModal student={studentDetails} loading={detailLoading} error={detailError} onClose={() => setSelectedStudentCode(null)} />}
-            {editingStudentCode && <StudentEditModal
+            {editingStudentCode && canUpdateStudent && <StudentEditModal
                 studentCode={editingStudentCode}
                 onClose={() => setEditingStudentCode(null)}
                 onUpdated={(updated) => {

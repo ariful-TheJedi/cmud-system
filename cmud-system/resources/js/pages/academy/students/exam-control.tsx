@@ -2,8 +2,8 @@ import AppLayout from '@/layouts/app-layout';
 import FormSelect from '@/components/academy/form-select';
 import SearchableFormSelect from '@/components/academy/searchable-form-select';
 import { ApiRequestError, useApi } from '@/hooks/use-api';
-import type { BreadcrumbItem } from '@/types';
-import { Head } from '@inertiajs/react';
+import type { Auth, BreadcrumbItem } from '@/types';
+import { Head, usePage } from '@inertiajs/react';
 import StatusMessage from '@/components/academy/status-message';
 import {
     Dialog,
@@ -247,6 +247,10 @@ const money = (value: number | string) =>
 /** Live exam roster and status workspace backed by Academy ExamControl endpoints. */
 export default function ExamControl() {
     const { request } = useApi();
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const canUpdateExamStatus = auth.user.is_active === true && (
+        auth.user.is_super_admin === true || auth.permission_keys?.includes('academy.exams.update_status') === true
+    );
     const [courses, setCourses] = useState<Course[]>([]);
     const [batches, setBatches] = useState<Batch[]>([]);
     const [selectedCourseId, setSelectedCourseId] = useState('');
@@ -860,7 +864,7 @@ export default function ExamControl() {
                                 <tbody className="divide-y divide-slate-100">
                                     {students.flatMap((student) =>
                                         student.stages.map((stage) => {
-                                            const canEdit = canEditStage(stage);
+                                            const canEdit = canUpdateExamStatus && canEditStage(stage);
                                             return (
                                                 <tr
                                                     key={`${student.enrollment_id}-${stage.stage.id}`}
@@ -1344,7 +1348,7 @@ export default function ExamControl() {
                                         >
                                             Cancel
                                         </button>
-                                        <button
+                                        {canUpdateExamStatus && <button
                                             type="submit"
                                             disabled={saving}
                                             className={primary}
@@ -1356,7 +1360,7 @@ export default function ExamControl() {
                                                 />
                                             )}
                                             {saving ? 'Saving…' : 'Save status'}
-                                        </button>
+                                        </button>}
                                     </div>
                                 </form>
                             </DialogContent>

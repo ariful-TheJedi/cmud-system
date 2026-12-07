@@ -8,6 +8,7 @@ use App\Models\Academy\CourseStage;
 use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
 use App\Modules\Academy\Services\AcademicProgress\AcademicProgressService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -61,11 +62,9 @@ class ExamStatusWorkflowService
         $stage = StudentStageRecord::query()
             ->whereKey($stage->id)
             ->where('enrollment_id', $enrollment->id)
-            ->when($user instanceof User && ! $user->is_super_admin, fn (Builder $query) =>
-                $query->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where('branch_id', $user->branch_id ?? 0)))
             ->firstOrFail();
         $enrollment->loadMissing(['student:id,student_code,full_name', 'course:id,code,name', 'batch:id,code,name']);
-        if ($user instanceof User && ! $user->is_super_admin && (int) $user->branch_id !== (int) $enrollment->branch_id) {
+        if ($user instanceof User && ! BranchAccess::allows($user, (int) $enrollment->branch_id)) {
             abort(404);
         }
 

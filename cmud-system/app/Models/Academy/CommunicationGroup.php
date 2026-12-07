@@ -5,11 +5,14 @@ namespace App\Models\Academy;
 use App\Models\Institute\Institute;
 use App\Models\Institute\Branch;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CommunicationGroup extends Model
 {
+    use ScopesToAssignedBranches;
+
     protected $fillable = [
         'institute_id',
         'branch_id',

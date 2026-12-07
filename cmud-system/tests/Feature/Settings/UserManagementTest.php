@@ -1,289 +1,325 @@
 <?php
 
 use App\Models\Institute\Branch;
-use App\Models\Institute\Department;
-use App\Models\Institute\Institute;
-use App\Models\Institute\Stuff;
-use App\Models\Institute\StuffAssignment;
+use App\Models\Security\AuditLog;
+use App\Models\Security\Permission;
 use App\Models\Security\User;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Modules\UserAccessControl\Services\UserAccessControl\UserAccessService;
+use App\Modules\UserAccessControl\Services\UserAccessControl\UserManagementService;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
-uses(TestCase::class, RefreshDatabase::class);
+uses(TestCase::class);
 
-/** Build an employee with one active branch assignment for account provisioning tests. */
-function makeEmployeeForUserManagement(array $overrides = []): Stuff
+beforeEach(function (): void {
+    // Run the real access migrations on an isolated connection, never the configured dev database.
+    config(['database.default' => 'user_access_test', 'database.connections.user_access_test' => ['driver' => 'sqlite', 'database' => ':memory:', 'foreign_key_constraints' => true]]);
+    (require database_path('migrations/2026_11_03_000003_create_user_access_foundation_tables.php'))->up();
+    Schema::table('users', function (Blueprint $table): void {
+        $table->unsignedBigInteger('branch_id')->nullable();
+        $table->string('photo_path')->nullable();
+    });
+    Schema::create('branches', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+        $table->string('code')->unique();
+        $table->boolean('is_active')->default(true);
+        $table->timestamps();
+    });
+    Schema::create('stuff', function (Blueprint $table): void {
+        $table->id();
+        $table->string('full_name');
+        $table->string('email')->nullable();
+        $table->string('stuff_code');
+        $table->unsignedBigInteger('user_id')->nullable();
+        $table->timestamps();
+    });
+    foreach (['2026_12_05_000000_add_multi_branch_access_to_users.php', '2026_12_05_000001_move_permissions_to_users.php', '2026_12_05_000002_populate_permission_catalog.php'] as $migration) {
+        (require database_path('migrations/'.$migration))->up();
+    }
+    Notification::fake();
+    $this->admin = User::query()->create(['name' => 'Access Administrator', 'email' => 'admin@example.test', 'password' => 'test-password', 'is_active' => true, 'is_super_admin' => true]);
+    $this->target = User::query()->create(['name' => 'Amina Rahman', 'email' => 'amina@example.test', 'phone' => '01700000001', 'photo_path' => 'avatars/amina.jpg', 'password' => 'original-password', 'is_active' => true, 'is_super_admin' => false]);
+    $this->target->forceFill(['photo_path' => 'avatars/amina.jpg'])->save();
+    $this->branch = Branch::query()->create(['name' => 'Dhaka', 'code' => 'DHK', 'is_active' => true]);
+    $this->secondBranch = Branch::query()->create(['name' => 'Sylhet', 'code' => 'SYL', 'is_active' => true]);
+});
+
+afterEach(function (): void {
+    AuditLog::flushEventListeners();
+    DB::purge('user_access_test');
+});
+
+function userAccessPayload(User $target, array $overrides = []): array
 {
-    $institute = Institute::query()->create([
-        'code' => fake()->unique()->bothify('USER-####'),
-        'name' => 'User Test Institute',
-        'phone' => '01700000001',
-        'email' => fake()->unique()->safeEmail(),
-        'address' => 'Test address',
-    ]);
-    $branch = Branch::query()->create([
-        'institute_id' => $institute->id,
-        'code' => fake()->unique()->bothify('BR-####'),
-        'name' => 'Main branch',
-        'phone' => '01700000004',
-        'address' => 'Main branch address',
-        'is_active' => true,
-    ]);
-    $department = Department::query()->create([
-        'institute_id' => $institute->id,
-        'code' => fake()->unique()->bothify('DP-####'),
-        'name' => 'General department',
-        'is_active' => true,
-    ]);
-
-    $stuff = Stuff::query()->create(array_merge([
-        'institute_id' => $institute->id,
-        'stuff_code' => 'EMP-'.fake()->unique()->numerify('####'),
-        'full_name' => 'Amina Rahman',
-        'phone' => '01700000002',
-        'email' => fake()->unique()->safeEmail(),
-        'designation' => 'Teacher',
-        'joining_date' => '2026-01-05',
-        'employment_status' => 'active',
-    ], $overrides));
-
-    StuffAssignment::query()->create([
-        'stuff_id' => $stuff->id,
-        'branch_id' => $branch->id,
-        'department_id' => $department->id,
-    ]);
-
-    return $stuff;
+    return array_replace(['designation' => null, 'branch_access_mode' => 'assigned', 'branch_ids' => [], 'permission_keys' => [], 'access_version' => app(UserAccessService::class)->details($target)['access_version']], $overrides);
 }
 
-it('lists user accounts without exposing passwords and includes branch scope', function (): void {
-    $employee = makeEmployeeForUserManagement();
-    $branchId = $employee->stuffAssignments()->value('branch_id');
-    User::query()->create([
-        'name' => 'Existing User',
-        'email' => 'existing@example.test',
-        'branch_id' => $branchId,
-        'password' => 'secure-password',
-    ]);
-
-    $this->getJson('/api/v1/users')
-        ->assertOk()
-        ->assertJsonPath('data.0.name', 'Existing User')
-        ->assertJsonPath('data.0.branch_id', $branchId)
-        ->assertJsonPath('data.0.branch.name', 'Main branch')
-        ->assertJsonMissingPath('data.0.password');
+it('requires authentication for the entire user management surface', function (): void {
+    foreach (['/users', '/users/access-catalog', '/users/branches', '/users/eligible-employees', '/users/'.$this->target->id.'/access', '/users/'.$this->target->id.'/access-history'] as $path) {
+        $this->getJson('/api/v1'.$path)->assertUnauthorized();
+    }
+    $this->postJson('/api/v1/users', [])->assertUnauthorized();
+    $this->postJson('/api/v1/users/from-employee', [])->assertUnauthorized();
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', [])->assertUnauthorized();
 });
 
-it('lists eligible employees with their unique branch assignment', function (): void {
-    $eligible = makeEmployeeForUserManagement();
-    $branchId = $eligible->stuffAssignments()->value('branch_id');
-    makeEmployeeForUserManagement(['email' => null]);
-    makeEmployeeForUserManagement([
-        'email' => 'linked@example.test',
-        'user_id' => User::query()->create([
-            'name' => 'Linked User',
-            'email' => 'linked@example.test',
-            'password' => 'secure-password',
-        ])->id,
-    ]);
-
-    $this->getJson('/api/v1/users/eligible-employees')
-        ->assertOk()
-        ->assertJsonCount(1, 'data')
-        ->assertJsonPath('data.0.id', $eligible->id)
-        ->assertJsonPath('data.0.branch_id', $branchId)
-        ->assertJsonPath('data.0.branch_assignment_count', 1);
+it('denies regular users and inactive super admins', function (): void {
+    $this->actingAs($this->target)->getJson('/api/v1/users')->assertForbidden();
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', [])->assertForbidden();
+    $this->admin->update(['is_active' => false]);
+    $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertForbidden();
+    $this->postJson('/api/v1/users', [])->assertForbidden();
 });
 
-it('returns active branch choices for standalone account creation', function (): void {
-    $employee = makeEmployeeForUserManagement();
-    $branchId = $employee->stuffAssignments()->value('branch_id');
-
-    $this->getJson('/api/v1/users/branches')
-        ->assertOk()
-        ->assertJsonPath('data.0.id', $branchId)
-        ->assertJsonPath('data.0.name', 'Main branch');
+it('returns the database-backed hierarchy with all documented permissions exactly once', function (): void {
+    $response = $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertOk()->assertJsonCount(95, 'data.permissions')->assertJsonCount(0, 'data.missing_permission_keys');
+    $keys = collect($response->json('data.modules'))->flatten(1)->flatMap(fn (array $page) => collect($page['categories'])->pluck('keys')->flatten())->all();
+    expect(count($keys))->toBe(95)->and(count(array_unique($keys)))->toBe(95);
+    $this->assertDatabaseCount('user_permissions', 0);
 });
 
-it('creates an employee account and inherits the employee branch', function (): void {
-    $employee = makeEmployeeForUserManagement();
-    $branchId = $employee->stuffAssignments()->value('branch_id');
-
-    $response = $this->postJson('/api/v1/users/from-employee', [
-        'stuff_id' => $employee->id,
-        'password' => 'initial-password',
-        'password_confirmation' => 'initial-password',
-        'is_active' => false,
-    ]);
-
-    $response->assertCreated()
-        ->assertJsonPath('data.name', 'Amina Rahman')
-        ->assertJsonPath('data.email', $employee->email)
-        ->assertJsonPath('data.branch_id', $branchId)
-        ->assertJsonPath('data.is_active', false)
-        ->assertJsonMissingPath('data.password');
-
-    $userId = $response->json('data.id');
-    expect(Hash::check('initial-password', User::query()->findOrFail($userId)->password))->toBeTrue();
-    $this->assertDatabaseHas('stuff', ['id' => $employee->id, 'user_id' => $userId]);
-    $this->assertDatabaseHas('users', ['id' => $userId, 'branch_id' => $branchId]);
+it('marks a page unavailable when its required catalog permission has not been registered', function (): void {
+    Permission::query()->where('name', 'academy.courses.view')->delete();
+    $response = $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertOk();
+    $course = collect($response->json('data.modules.academy'))->firstWhere('id', 'courses');
+    expect($course['accessKeys'])->toBe([])->and($response->json('data.missing_permission_keys'))->toContain('academy.courses.view');
 });
 
-it('requires valid credentials and prevents duplicate employee accounts', function (): void {
-    $employee = makeEmployeeForUserManagement();
-
-    $this->postJson('/api/v1/users/from-employee', [])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['stuff_id', 'password', 'is_active']);
-
-    $this->postJson('/api/v1/users/from-employee', [
-        'stuff_id' => $employee->id,
-        'password' => 'short',
-        'password_confirmation' => 'different',
-        'is_active' => true,
-    ])->assertUnprocessable()->assertJsonValidationErrors(['password']);
-
-    User::query()->create([
-        'name' => 'Existing User',
-        'email' => $employee->email,
-        'password' => 'secure-password',
-    ]);
-    $this->postJson('/api/v1/users/from-employee', [
-        'stuff_id' => $employee->id,
-        'password' => 'initial-password',
-        'password_confirmation' => 'initial-password',
-        'is_active' => true,
-    ])->assertUnprocessable()->assertJsonValidationErrors(['stuff_id']);
-});
-
-it('requires an employee to have exactly one active branch before account creation', function (): void {
-    $employee = makeEmployeeForUserManagement();
-    $secondBranch = Branch::query()->create([
-        'institute_id' => $employee->institute_id,
-        'code' => fake()->unique()->bothify('BR-####'),
-        'name' => 'Second branch',
-        'phone' => '01700000005',
-        'address' => 'Second branch address',
-        'is_active' => true,
-    ]);
-    $secondDepartment = Department::query()->create([
-        'institute_id' => $employee->institute_id,
-        'code' => fake()->unique()->bothify('DP-####'),
-        'name' => 'Second department',
-        'is_active' => true,
-    ]);
-    StuffAssignment::query()->create([
-        'stuff_id' => $employee->id,
-        'branch_id' => $secondBranch->id,
-        'department_id' => $secondDepartment->id,
-    ]);
-
-    $this->postJson('/api/v1/users/from-employee', [
-        'stuff_id' => $employee->id,
-        'password' => 'initial-password',
-        'password_confirmation' => 'initial-password',
-        'is_active' => true,
-    ])->assertUnprocessable()->assertJsonValidationErrors(['stuff_id']);
-});
-
-it('creates a standalone regular user assigned to one active branch', function (): void {
-    $employee = makeEmployeeForUserManagement();
-    $branchId = $employee->stuffAssignments()->value('branch_id');
-
-    $this->postJson('/api/v1/users', [
-        'name' => 'Standalone User',
-        'email' => 'standalone@example.test',
-        'branch_id' => $branchId,
-        'password' => 'initial-password',
-        'password_confirmation' => 'initial-password',
-        'is_active' => true,
+it('creates a regular account with an assigned password and no access', function (): void {
+    $password = 'Assigned-password-123!';
+    $response = $this->actingAs($this->admin)->postJson('/api/v1/users', [
+        'name' => ' New User ', 'email' => 'NEW@example.test',
+        'password' => $password, 'password_confirmation' => $password,
     ])->assertCreated()
-        ->assertJsonPath('data.name', 'Standalone User')
-        ->assertJsonPath('data.branch_id', $branchId)
-        ->assertJsonPath('data.is_super_admin', false);
-
-    $this->assertDatabaseHas('users', [
-        'email' => 'standalone@example.test',
-        'branch_id' => $branchId,
-        'is_super_admin' => false,
-    ]);
+        ->assertJsonPath('data.name', 'New User')->assertJsonPath('data.email', 'new@example.test')->assertJsonPath('data.designation', null)->assertJsonPath('data.branch_access_mode', 'assigned')
+        ->assertJsonCount(0, 'data.branch_ids')->assertJsonCount(0, 'data.permission_keys')->assertJsonPath('data.is_super_admin', false)
+        ->assertJsonMissingPath('data.password')->assertJsonMissingPath('data.remember_token');
+    $user = User::query()->findOrFail($response->json('data.id'));
+    expect($user->branch_id)->toBeNull()->and($user->email_verified_at)->toBeNull()->and(Hash::check($password, $user->password))->toBeTrue();
+    Notification::assertNothingSent();
+    $this->assertDatabaseHas('audit_logs', ['subject_id' => $user->id, 'actor_user_id' => $this->admin->id, 'action' => 'user_access.created']);
 });
 
-it('requires an active branch for standalone user accounts', function (): void {
-    $this->postJson('/api/v1/users', [
-        'name' => 'No Branch User',
-        'email' => 'no-branch@example.test',
-        'password' => 'initial-password',
-        'password_confirmation' => 'initial-password',
-        'is_active' => true,
-    ])->assertUnprocessable()->assertJsonValidationErrors(['branch_id']);
+it('creates an employee account with an assigned password and sends no email', function (): void {
+    $stuffId = DB::table('stuff')->insertGetId(['full_name' => 'Employee Account', 'email' => 'employee@example.test', 'stuff_code' => 'EMP-002']);
+    $password = 'Assigned-password-123!';
+    $response = $this->actingAs($this->admin)->postJson('/api/v1/users/from-employee', [
+        'stuff_id' => $stuffId, 'password' => $password, 'password_confirmation' => $password,
+    ])->assertCreated()->assertJsonMissingPath('password_setup_sent');
+    $user = User::query()->findOrFail($response->json('data.id'));
+    expect(Hash::check($password, $user->password))->toBeTrue();
+    Notification::assertNothingSent();
 });
 
-it('updates a regular user profile, branch, status, and optional password', function (): void {
-    $employee = makeEmployeeForUserManagement();
-    $currentBranchId = $employee->stuffAssignments()->value('branch_id');
-    $newBranch = Branch::query()->create([
-        'institute_id' => $employee->institute_id,
-        'code' => fake()->unique()->bothify('BR-####'),
-        'name' => 'Updated branch',
-        'phone' => '01700000006',
-        'address' => 'Updated branch address',
-        'is_active' => true,
-    ]);
-    $user = User::query()->create([
-        'name' => 'Old Name',
-        'email' => 'old@example.test',
-        'branch_id' => $currentBranchId,
-        'password' => 'old-password',
-    ]);
-
-    $this->putJson('/api/v1/users/'.$user->id, [
-        'name' => 'Updated Name',
-        'email' => 'updated@example.test',
-        'phone' => '01711112222',
-        'designation' => 'Manager',
-        'branch_id' => $newBranch->id,
-        'is_active' => false,
-        'password' => 'new-password',
-        'password_confirmation' => 'new-password',
-    ])->assertOk()
-        ->assertJsonPath('data.name', 'Updated Name')
-        ->assertJsonPath('data.branch_id', $newBranch->id)
-        ->assertJsonPath('data.branch.name', 'Updated branch')
-        ->assertJsonPath('data.is_active', false);
-
-    expect(Hash::check('new-password', $user->refresh()->password))->toBeTrue();
-    $this->assertDatabaseHas('users', [
-        'id' => $user->id,
-        'email' => 'updated@example.test',
-        'branch_id' => $newBranch->id,
-        'is_active' => false,
-    ]);
+it('requires password confirmation when creating a standalone account', function (): void {
+    $this->actingAs($this->admin)->postJson('/api/v1/users', [
+        'name' => 'Password Setup', 'email' => 'setup@example.test',
+        'password' => 'Assigned-password-123!', 'password_confirmation' => 'different-password',
+    ])->assertUnprocessable()->assertJsonValidationErrors('password');
+    $this->assertDatabaseMissing('users', ['email' => 'setup@example.test']);
 });
 
-it('preserves super-user all-branch access when profile information is updated', function (): void {
-    $user = User::query()->create([
-        'name' => 'Super User',
-        'email' => 'super@example.test',
-        'is_super_admin' => true,
-        'branch_id' => null,
-        'password' => 'secure-password',
-    ]);
+it('rejects duplicate emails and creation-time access or privilege injection', function (): void {
+    $password = 'Assigned-password-123!';
+    $this->actingAs($this->admin)->postJson('/api/v1/users', ['name' => 'Duplicate', 'email' => 'AMINA@example.test', 'password' => $password, 'password_confirmation' => $password])->assertUnprocessable()->assertJsonValidationErrors('email');
+    $this->postJson('/api/v1/users', ['name' => 'Injection', 'email' => 'inject@example.test', 'password' => $password, 'password_confirmation' => $password, 'is_super_admin' => true, 'branch_ids' => [$this->branch->id], 'permission_keys' => ['academy.courses.view']])->assertUnprocessable()->assertJsonValidationErrors(['is_super_admin', 'branch_ids', 'permission_keys']);
+    $this->assertDatabaseMissing('users', ['email' => 'inject@example.test']);
+});
 
-    $this->putJson('/api/v1/users/'.$user->id, [
-        'name' => 'Updated Super User',
-        'email' => 'super@example.test',
-        'branch_id' => null,
-        'is_active' => true,
-    ])->assertOk()
-        ->assertJsonPath('data.name', 'Updated Super User')
-        ->assertJsonPath('data.is_super_admin', true)
-        ->assertJsonPath('data.branch_id', null);
+it('provisions employee identity without inheriting designation or branch access', function (): void {
+    $id = DB::table('stuff')->insertGetId(['full_name' => 'Employee Account', 'email' => 'employee@example.test', 'stuff_code' => 'EMP-001']);
+    $password = 'Assigned-password-123!';
+    $response = $this->actingAs($this->admin)->postJson('/api/v1/users/from-employee', [
+        'stuff_id' => $id, 'password' => $password, 'password_confirmation' => $password,
+    ])->assertCreated()->assertJsonCount(0, 'data.branch_ids')->assertJsonCount(0, 'data.permission_keys')->assertJsonPath('data.designation', null);
+    $this->assertDatabaseHas('stuff', ['id' => $id, 'user_id' => $response->json('data.id')]);
+    $this->postJson('/api/v1/users/from-employee', ['stuff_id' => $id, 'password' => $password, 'password_confirmation' => $password])->assertUnprocessable();
+});
 
-    $this->assertDatabaseHas('users', [
-        'id' => $user->id,
-        'is_super_admin' => true,
-        'branch_id' => null,
-    ]);
+it('assigns access atomically and persists a safe before-and-after audit trail', function (): void {
+    $originalPassword = $this->target->password;
+    $payload = userAccessPayload($this->target, ['designation' => 'Coordinator', 'branch_ids' => [$this->branch->id, $this->secondBranch->id], 'permission_keys' => ['academy.courses.view', 'academy.courses.update']]);
+    $response = $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', $payload)->assertOk()->assertJsonPath('data.designation', 'Coordinator')->assertJsonCount(2, 'data.branch_ids')->assertJsonCount(2, 'data.permission_keys');
+    expect($response->json('data.access_version'))->not->toBe($payload['access_version']);
+    $target = $this->target->fresh();
+    expect($target->name)->toBe('Amina Rahman')->and($target->photo_path)->toBe('avatars/amina.jpg')->and($target->password)->toBe($originalPassword)->and($target->branch_id)->toBeNull();
+    $this->assertDatabaseCount('user_permissions', 2);
+    $this->assertDatabaseCount('user_branches', 2);
+    $audit = AuditLog::query()->where('action', 'user_access.updated')->firstOrFail();
+    expect($audit->old_values['permissions'])->toBe([])->and(count($audit->new_values['permissions']))->toBe(2)->and(array_key_exists('password', $audit->new_values))->toBeFalse();
+});
+
+it('allows removing every managed grant and leaving a user awaiting setup', function (): void {
+    $this->target->permissions()->sync(Permission::query()->where('name', 'academy.courses.view')->pluck('id'));
+    $this->target->branches()->sync([$this->branch->id]);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target))->assertOk()->assertJsonCount(0, 'data.permission_keys')->assertJsonCount(0, 'data.branch_ids');
+});
+
+it('normalizes all-branch mode without granting extra actions', function (): void {
+    $this->target->branches()->sync([$this->branch->id]);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['branch_access_mode' => 'all', 'branch_ids' => [$this->branch->id], 'permission_keys' => ['academy.courses.view']]))->assertOk()->assertJsonCount(0, 'data.branch_ids')->assertJsonCount(1, 'data.permission_keys');
+});
+
+it('rejects unknown keys and action grants without page-opening requirements', function (): void {
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['permission_keys' => ['academy.courses.export']]))->assertUnprocessable()->assertJsonValidationErrors('permission_keys');
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['permission_keys' => ['academy.courses.update']]))->assertUnprocessable()->assertJsonValidationErrors('permission_keys');
+    $this->assertDatabaseCount('user_permissions', 0);
+});
+
+it('does not accept a matching permission from the wrong authentication guard', function (): void {
+    Permission::query()->where('name', 'academy.courses.view')->update(['guard_name' => 'api']);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['permission_keys' => ['academy.courses.view']]))->assertUnprocessable();
+});
+
+it('preserves and reports pre-existing grants outside this module catalog', function (): void {
+    $permission = Permission::query()->create(['name' => 'legacy.report.view', 'guard_name' => 'api', 'label' => 'Legacy report']);
+    $this->target->permissions()->attach($permission->id);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target))->assertOk()->assertJsonPath('data.unmanaged_permissions.0.key', 'legacy.report.view');
+    $this->assertDatabaseHas('user_permissions', ['user_id' => $this->target->id, 'permission_id' => $permission->id]);
+});
+
+it('rejects personal profile changes through access management', function (string $field, mixed $value): void {
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, [$field => $value]))->assertUnprocessable()->assertJsonValidationErrors($field);
+    expect($this->target->fresh()->name)->toBe('Amina Rahman');
+    $this->assertDatabaseCount('audit_logs', 0);
+})->with([['name', 'Changed Name'], ['email', 'changed@example.test'], ['phone', '01900000001'], ['photo_path', 'changed.jpg'], ['password', 'changed-password'], ['is_super_admin', true], ['is_active', false], ['branch_id', 1]]);
+
+it('protects super-admin accounts from the regular-user editor', function (): void {
+    $this->actingAs($this->admin)->getJson('/api/v1/users/'.$this->admin->id.'/access')->assertForbidden();
+    $this->putJson('/api/v1/users/'.$this->admin->id.'/access', userAccessPayload($this->admin))->assertForbidden();
+});
+
+it('rejects missing full-replacement arrays and duplicate or nonexistent selections', function (): void {
+    $payload = userAccessPayload($this->target);
+    unset($payload['branch_ids'], $payload['permission_keys']);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', $payload)->assertUnprocessable()->assertJsonValidationErrors(['branch_ids', 'permission_keys']);
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['branch_ids' => [99999]]))->assertUnprocessable()->assertJsonValidationErrors('branch_ids.0');
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['permission_keys' => ['academy.courses.view', 'academy.courses.view']]))->assertUnprocessable();
+});
+
+it('permits removing inactive branches but prevents assigning them to a new user', function (): void {
+    $this->branch->update(['is_active' => false]);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['branch_ids' => [$this->branch->id]]))->assertUnprocessable()->assertJsonValidationErrors('branch_ids');
+    $this->target->branches()->sync([$this->branch->id]);
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target))->assertOk()->assertJsonCount(0, 'data.branch_ids');
+});
+
+it('rejects stale access writes without overwriting the newer assignment', function (): void {
+    $payload = userAccessPayload($this->target, ['designation' => 'Older edit']);
+    $this->target->update(['designation' => 'Newer edit']);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', $payload)->assertConflict();
+    expect($this->target->fresh()->designation)->toBe('Newer edit');
+});
+
+it('does not add misleading audit entries for an unchanged access configuration', function (): void {
+    $payload = userAccessPayload($this->target);
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', $payload)->assertOk()->assertJsonPath('data.access_version', $payload['access_version']);
+    $this->assertDatabaseCount('audit_logs', 0);
+});
+
+it('rolls back all assignments when audit persistence fails', function (): void {
+    $payload = userAccessPayload($this->target, ['designation' => 'Coordinator', 'branch_ids' => [$this->branch->id], 'permission_keys' => ['academy.courses.view']]);
+    AuditLog::creating(function (): void {
+        throw new RuntimeException('Audit write failed');
+    });
+    expect(fn () => app(UserAccessService::class)->update($this->admin, $this->target, $payload, []))->toThrow(RuntimeException::class);
+    expect($this->target->fresh()->designation)->toBeNull();
+    $this->assertDatabaseCount('user_permissions', 0);
+    $this->assertDatabaseCount('user_branches', 0);
+});
+
+it('supports paginated search and setup filters without exposing authentication secrets', function (): void {
+    $this->actingAs($this->admin)->getJson('/api/v1/users?search=Amina&per_page=1')->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.name', 'Amina Rahman')->assertJsonMissingPath('data.0.password');
+    $this->getJson('/api/v1/users?filter=setup')->assertOk()->assertJsonPath('meta.total', 1);
+    $this->getJson('/api/v1/users?per_page=1000')->assertUnprocessable();
+    $this->getJson('/api/v1/users?search=%27%20OR%201%3D1')->assertOk()->assertJsonCount(0, 'data');
+});
+
+it('returns actor-attributed paginated history only for the selected target', function (): void {
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['designation' => 'Coordinator']))->assertOk();
+    $this->getJson('/api/v1/users/'.$this->target->id.'/access-history?per_page=1')->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.actor.name', 'Access Administrator')->assertJsonPath('data.0.new_values.designation', 'Coordinator')->assertJsonMissingPath('data.0.new_values.password');
+});
+
+it('retains no broad administrator profile-update endpoint', function (): void {
+    $response = $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id, ['name' => 'Changed Name']);
+    expect($response->status())->toBeIn([404, 405]);
+    expect($this->target->fresh()->name)->toBe('Amina Rahman');
+});
+
+it('returns a useful setup error when access migrations are pending', function (): void {
+    Schema::drop('user_permissions');
+    $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertStatus(503)->assertJsonPath('message', 'User access setup is incomplete. Apply the pending user-access migrations before using this module.');
+});
+
+it('rejects actions on a page without configured opening permissions', function (): void {
+    config(['user-access.academy.pages.2.access_keys' => []]);
+    $this->actingAs($this->admin)
+        ->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['permission_keys' => ['academy.courses.view', 'academy.courses.update']]))
+        ->assertUnprocessable()->assertJsonValidationErrors('permission_keys');
+    $this->assertDatabaseCount('user_permissions', 0);
+});
+
+it('rejects keyed permission objects and duplicate or keyed branch selections', function (): void {
+    $this->actingAs($this->admin);
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['permission_keys' => ['grant' => 'academy.courses.view']]))
+        ->assertUnprocessable()->assertJsonValidationErrors('permission_keys');
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['branch_ids' => ['primary' => $this->branch->id]]))
+        ->assertUnprocessable()->assertJsonValidationErrors('branch_ids');
+    $this->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['branch_ids' => [$this->branch->id, $this->branch->id]]))
+        ->assertUnprocessable()->assertJsonValidationErrors('branch_ids.0');
+    $this->assertDatabaseCount('user_permissions', 0);
+    $this->assertDatabaseCount('user_branches', 0);
+});
+
+it('reloads saved and reassigned access from fresh API requests', function (): void {
+    $url = '/api/v1/users/'.$this->target->id.'/access';
+    $this->actingAs($this->admin);
+    $version = $this->getJson($url)->assertOk()->json('data.access_version');
+    $this->putJson($url, [
+        'designation' => 'Academic coordinator', 'branch_access_mode' => 'assigned',
+        'branch_ids' => [$this->branch->id], 'permission_keys' => ['academy.courses.view', 'academy.courses.update'],
+        'access_version' => $version,
+    ])->assertOk();
+    $stored = $this->getJson($url)->assertOk()
+        ->assertJsonPath('data.designation', 'Academic coordinator')
+        ->assertJsonPath('data.branch_ids', [$this->branch->id])
+        ->assertJsonPath('data.permission_keys', ['academy.courses.update', 'academy.courses.view']);
+    $this->putJson($url, [
+        'designation' => 'Branch coordinator', 'branch_access_mode' => 'assigned',
+        'branch_ids' => [$this->secondBranch->id], 'permission_keys' => ['academy.students.view'],
+        'access_version' => $stored->json('data.access_version'),
+    ])->assertOk();
+    $this->getJson($url)->assertOk()
+        ->assertJsonPath('data.designation', 'Branch coordinator')
+        ->assertJsonPath('data.branch_ids', [$this->secondBranch->id])
+        ->assertJsonPath('data.permission_keys', ['academy.students.view'])
+        ->assertJsonPath('data.name', 'Amina Rahman');
+    $this->getJson('/api/v1/users?search=amina@example.test')->assertOk()->assertJsonPath('data.0.permissions_count', 1);
+    $this->assertDatabaseCount('audit_logs', 2);
+});
+
+it('clears designation and all managed assignments without changing identity', function (): void {
+    $this->target->forceFill(['designation' => 'Manager', 'branch_access_mode' => 'all'])->save();
+    $this->target->permissions()->sync(Permission::query()->where('guard_name', 'web')->where('name', 'academy.courses.view')->pluck('id'));
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target))->assertOk();
+    $this->getJson('/api/v1/users/'.$this->target->id.'/access')->assertOk()
+        ->assertJsonPath('data.designation', null)->assertJsonPath('data.branch_access_mode', 'assigned')
+        ->assertJsonCount(0, 'data.branch_ids')->assertJsonCount(0, 'data.permission_keys')
+        ->assertJsonPath('data.name', 'Amina Rahman')->assertJsonPath('data.email', 'amina@example.test');
+});
+
+it('rolls back account creation when the required audit write fails', function (): void {
+    AuditLog::creating(function (): void {
+        throw new RuntimeException('Creation audit failed');
+    });
+    expect(fn () => app(UserManagementService::class)->createStandalone($this->admin, ['name' => 'Rollback User', 'email' => 'rollback@example.test', 'password' => 'Assigned-password-123!'], []))
+        ->toThrow(RuntimeException::class);
+    $this->assertDatabaseMissing('users', ['email' => 'rollback@example.test']);
+    $this->assertDatabaseCount('audit_logs', 0);
+    Notification::assertNothingSent();
 });

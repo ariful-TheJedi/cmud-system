@@ -4,6 +4,7 @@ namespace App\Modules\Finance\Controllers\InstituteBill;
 
 use App\Http\Controllers\Controller;
 use App\Models\Finance\InstituteExpense;
+use App\Models\Security\User;
 use App\Modules\Finance\Requests\InstituteBill\InstituteBillItemSearchRequest;
 use App\Modules\Finance\Requests\InstituteBill\InstituteBillIndexRequest;
 use App\Modules\Finance\Requests\InstituteBill\InstituteBillStoreRequest;
@@ -21,6 +22,7 @@ class InstituteBillController extends Controller
     {
         $user = $request->user();
         $result = $service->list($request->validated(), $user);
+        $userAccess = $this->userAccess($user);
 
         return response()->json([
             'data' => array_map(fn (InstituteExpense $bill): array => $service->show($bill, $user), $result['bills']->items()),
@@ -30,6 +32,10 @@ class InstituteBillController extends Controller
                 'per_page' => $result['bills']->perPage(),
                 'total' => $result['bills']->total(),
             ],
+            'user_access' => $userAccess,
+            'options' => $userAccess['finance.institute_bills.create']
+                ? $service->formOptions($user)
+                : null,
         ]);
     }
 
@@ -55,10 +61,15 @@ class InstituteBillController extends Controller
         InstituteBillService $service,
         InstituteBillNumberPolicy $numberPolicy,
     ): JsonResponse {
+        $data = $request->validated();
+        if (isset($data['cash_payment'])) {
+            abort_unless($this->userAccess($request->user())['finance.institute_bill_payments.create'], 403);
+        }
+
         return response()->json([
             'message' => 'Institute bill created successfully.',
             'data' => $service->create(
-                $request->validated(),
+                $data,
                 $request->user(),
                 $numberPolicy,
             ),
@@ -95,5 +106,21 @@ class InstituteBillController extends Controller
                 $request->user(),
             ),
         ], 201);
+    }
+
+    /** Include the signed-in user's action grants with the paginated page dataset. */
+    private function userAccess(User $user): array
+    {
+        $keys = [
+            'finance.institute_bills.view',
+            'finance.institute_bills.create',
+            'finance.institute_bills.update_status',
+            'finance.institute_bill_payments.create',
+        ];
+        $granted = $user->is_super_admin
+            ? $keys
+            : $user->permissions()->where('guard_name', 'web')->whereIn('name', $keys)->pluck('name')->all();
+
+        return array_replace(array_fill_keys($keys, false), array_fill_keys($granted, true));
     }
 }

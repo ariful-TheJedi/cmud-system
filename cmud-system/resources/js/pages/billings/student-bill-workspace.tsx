@@ -202,6 +202,9 @@ export default function StudentBillWorkspace() {
             email?: string | null;
         };
     }>().props;
+    const can = (permission: string) => auth.user.is_active === true && (
+        auth.user.is_super_admin === true || auth.permission_keys?.includes(permission) === true
+    );
     const { request } = useApi();
     const [student, setStudent] = useState<Student | null>(null);
     const [enrollments, setEnrollments] = useState<BillingOptions["enrollments"]>([]);
@@ -624,20 +627,20 @@ export default function StudentBillWorkspace() {
                             </p>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                            <button
+                            {can("finance.student_tuition_payments.create") && <button
                                 type="button"
                                 onClick={() => openPayment()}
                                 className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#17375C] hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 <CreditCard size={17} /> Create tuition payment
-                            </button>
-                            <button
+                            </button>}
+                            {can("finance.student_other_payments.create") && <button
                                 type="button"
                                 onClick={() => void openExpenseDialog()}
                                 className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#17375C] hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 <Plus size={17} /> Create student other bill
-                            </button>
+                            </button>}
                         </div>
                     </header>
                     {notice && (
@@ -1114,7 +1117,7 @@ export default function StudentBillWorkspace() {
                                 >
                                     Cancel
                                 </button>
-                                <button
+                                {can("finance.student_tuition_payments.create") && <button
                                     type="submit"
                                     disabled={
                                         saving ||
@@ -1132,7 +1135,7 @@ export default function StudentBillWorkspace() {
                                         <CreditCard size={16} />
                                     )}
                                     {saving ? "Recording…" : "Record payment"}
-                                </button>
+                                </button>}
                             </div>
                         </form>
                     )}
@@ -1347,7 +1350,7 @@ export default function StudentBillWorkspace() {
                                 >
                                     Cancel
                                 </button>
-                                <button
+                                {can("finance.student_other_payments.create") && <button
                                     type="submit"
                                     disabled={
                                         saving ||
@@ -1368,7 +1371,7 @@ export default function StudentBillWorkspace() {
                                         <Plus size={16} />
                                     )}
                                     {saving ? "Saving…" : "Create bill & payment"}
-                                </button>
+                                </button>}
                             </div>
                         </form>
                     )}

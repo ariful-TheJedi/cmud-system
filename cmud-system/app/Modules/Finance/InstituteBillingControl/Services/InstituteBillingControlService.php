@@ -16,28 +16,63 @@ class InstituteBillingControlService
 {
     public function __construct(private readonly InstituteProfile $instituteProfile) {}
 
-    /** Return only this institute's categories, billable items, and complete price history. */
-    public function index(?string $search): array
+    /** Return one paginated category/item dataset with branch choices for this page. */
+    public function index(?string $search, array $filters = []): array
     {
         $instituteId = $this->instituteProfile->id() ?? 0;
         $term = mb_strtolower(trim((string) $search));
-        $categories = InstituteExpenseType::query()->where('institute_id', $instituteId)
+        $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 15)));
+        $categoriesPage = max(1, (int) ($filters['categories_page'] ?? 1));
+        $itemsPage = max(1, (int) ($filters['items_page'] ?? 1));
+        $categoryQuery = InstituteExpenseType::query()->where('institute_id', $instituteId)
             ->when($term !== '', fn ($query) => $query->where(function ($categoryQuery) use ($term): void {
                 $categoryQuery->whereRaw('LOWER(name) LIKE ?', ['%'.$term.'%'])
                     ->orWhereRaw('LOWER(code) LIKE ?', ['%'.$term.'%'])
                     ->orWhereHas('categories', fn ($items) => $items->whereRaw('LOWER(name) LIKE ?', ['%'.$term.'%'])->orWhereRaw('LOWER(code) LIKE ?', ['%'.$term.'%']));
-            }))
-            ->with(['categories' => function ($items) use ($term): void {
-                $items->with(['priceVersions' => fn ($prices) => $prices->with('branch:id,name')->orderByDesc('effective_from')->orderByDesc('version_number')])
-                    ->when($term !== '', fn ($query) => $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', ['%'.$term.'%'])->orWhereRaw('LOWER(code) LIKE ?', ['%'.$term.'%'])->orWhereHas('expenseType', fn ($category) => $category->whereRaw('LOWER(name) LIKE ?', ['%'.$term.'%'])->orWhereRaw('LOWER(code) LIKE ?', ['%'.$term.'%']))))
-                    ->orderBy('name');
-            }])->orderBy('name')->get();
-
-        return ['categories' => $categories->map(fn (InstituteExpenseType $category): array => [
+            }))->withCount('categories')->orderBy('name');
+        $categoryTotal = (clone $categoryQuery)->count();
+        $categoriesPage = min($categoriesPage, max(1, (int) ceil($categoryTotal / $perPage)));
+        $categoriesPaginator = $categoryQuery->paginate($perPage, ['*'], 'categories_page', $categoriesPage);
+        $categories = $categoriesPaginator->getCollection()->map(fn (InstituteExpenseType $category): array => [
             'id' => $category->id, 'code' => $category->code, 'name' => $category->name,
             'description' => $category->description, 'is_active' => $category->is_active,
-            'items' => $category->categories->map(fn (InstituteExpenseCategory $item): array => $this->itemData($item))->values(),
-        ])->values(), 'branches' => Branch::query()->where('institute_id', $instituteId)->where('is_active', true)->orderBy('name')->get(['id', 'name'])];
+            'items_count' => (int) $category->categories_count,
+        ])->values();
+        $selectedCategoryId = (int) ($filters['category_id'] ?? 0);
+        $selectedCategory = $selectedCategoryId > 0
+            ? InstituteExpenseType::query()->where('institute_id', $instituteId)->find($selectedCategoryId)
+            : null;
+        if ($selectedCategory === null) {
+            $selectedCategory = $categoriesPaginator->getCollection()->first();
+            $selectedCategoryId = $selectedCategory?->id ?? 0;
+        }
+
+        $itemsQuery = InstituteExpenseCategory::query()
+            ->when($selectedCategoryId > 0, fn ($query) => $query->where('institute_expense_type_id', $selectedCategoryId), fn ($query) => $query->whereRaw('1 = 0'))
+            ->with(['priceVersions' => fn ($prices) => $prices->with('branch:id,name')->orderByDesc('effective_from')->orderByDesc('version_number')])
+            ->when($term !== '', fn ($query) => $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', ['%'.$term.'%'])->orWhereRaw('LOWER(code) LIKE ?', ['%'.$term.'%'])->orWhereHas('expenseType', fn ($category) => $category->whereRaw('LOWER(name) LIKE ?', ['%'.$term.'%'])->orWhereRaw('LOWER(code) LIKE ?', ['%'.$term.'%']))))
+            ->orderBy('name');
+        $selectedItemsTotal = (clone $itemsQuery)->count();
+        $itemsPage = min($itemsPage, max(1, (int) ceil($selectedItemsTotal / $perPage)));
+        $itemsPaginator = $itemsQuery->paginate($perPage, ['*'], 'items_page', $itemsPage);
+        $itemTotal = InstituteExpenseCategory::query()->whereHas('expenseType', fn ($query) => $query->where('institute_id', $instituteId))->count();
+
+        return [
+            'categories' => $categories,
+            'items' => $itemsPaginator->getCollection()->map(fn (InstituteExpenseCategory $item): array => $this->itemData($item))->values(),
+            'selected_category_id' => $selectedCategoryId > 0 ? $selectedCategoryId : null,
+            'branches' => Branch::query()->where('institute_id', $instituteId)->where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'summary' => ['category_count' => $categoryTotal, 'item_count' => $itemTotal],
+            'pagination' => [
+                'categories' => $this->paginationMeta($categoriesPaginator->currentPage(), $categoriesPaginator->perPage(), $categoriesPaginator->total()),
+                'items' => $this->paginationMeta($itemsPaginator->currentPage(), $itemsPaginator->perPage(), $itemsPaginator->total()),
+            ],
+        ];
+    }
+
+    private function paginationMeta(int $page, int $perPage, int $total): array
+    {
+        return ['current_page' => $page, 'last_page' => max(1, (int) ceil($total / $perPage)), 'per_page' => $perPage, 'total' => $total];
     }
 
     public function createCategory(array $data): InstituteExpenseType

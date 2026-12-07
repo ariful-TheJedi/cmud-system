@@ -3,14 +3,24 @@
 namespace App\Models\Finance;
 
 use App\Models\Academy\Enrollment;
-use App\Models\Security\User;
 use Database\Factories\Finance\StudentTuitionPaymentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Security\User;
+use App\Support\Access\BranchAccess;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class StudentTuitionPayment extends Model
 {
+    protected static function booted(): void
+    {
+        static::addGlobalScope('assigned_branches', function ($query): void {
+            $user = Auth::user(); $ids = $user instanceof User ? BranchAccess::ids($user) : null;
+            if ($ids !== null) $query->whereHas('enrollment', fn ($enrollment) => $enrollment->whereIn('branch_id', $ids));
+        });
+    }
+
     /** @use HasFactory<StudentTuitionPaymentFactory> */
     use HasFactory;
 
