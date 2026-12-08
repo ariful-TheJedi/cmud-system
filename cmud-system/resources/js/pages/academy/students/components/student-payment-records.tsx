@@ -33,8 +33,8 @@ export function StudentPaymentRecords({
                     No payment records found.
                 </div>
             ) : (
-                <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-                    <table className="w-full min-w-[680px] divide-y divide-slate-100 text-left text-xs">
+                <div className="max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <table className="w-full min-w-[1180px] table-auto divide-y divide-slate-100 text-left text-xs">
                         <thead className="bg-slate-50 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
                             <tr>
                                 <TableHeading>Date</TableHeading>
@@ -51,12 +51,14 @@ export function StudentPaymentRecords({
                                     <TableCell>
                                         {formatDate(payment.paid_at)}
                                     </TableCell>
-                                    <TableCell className="font-medium text-slate-700">
+                                    <TableCell className="font-medium whitespace-nowrap text-slate-700">
                                         {payment.payment_number}
                                     </TableCell>
-                                    <TableCell className="max-w-56 whitespace-normal break-words">{payment.source}</TableCell>
-                                    <TableCell>
-                                        <span className="whitespace-normal break-words">{[
+                                    <TableCell className="max-w-[320px] whitespace-normal break-words">
+                                        {payment.source}
+                                    </TableCell>
+                                    <TableCell className="whitespace-nowrap">
+                                        <span>{[
                                             payment.payment_method,
                                             payment.transaction_reference,
                                         ]

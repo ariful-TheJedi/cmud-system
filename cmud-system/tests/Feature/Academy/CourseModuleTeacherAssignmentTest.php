@@ -5,6 +5,7 @@ namespace Tests\Feature\Academy;
 use App\Models\Academy\Course;
 use App\Models\Academy\Subject;
 use App\Models\Institute\Institute;
+use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -12,6 +13,19 @@ use Tests\TestCase;
 class CourseModuleTeacherAssignmentTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->actingAs(User::query()->create([
+            'name' => 'Academy Catalog Administrator',
+            'email' => 'academy-catalog-admin@example.test',
+            'password' => 'password',
+            'is_active' => true,
+            'is_super_admin' => true,
+        ]));
+    }
 
     public function test_independent_module_can_be_reused_by_courses_and_assigned_to_a_teacher(): void
     {
@@ -32,6 +46,19 @@ class CourseModuleTeacherAssignmentTest extends TestCase
             'id' => $createdCourse->json('data.id'),
             'institute_id' => $institute->id,
         ]);
+
+        $this->postJson('/api/v1/academy-catalog/courses', [
+            'code' => 'INVALID-COURSE-VALIDITY',
+            'name' => 'Invalid Course Validity',
+            'duration_months' => 6,
+            'completion_period_months' => 6,
+            'course_mode' => 'offline',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors('completion_period_months');
+
+        $this->putJson('/api/v1/academy-catalog/courses/'.$firstCourse->id, [
+            'duration_months' => 9,
+        ])->assertUnprocessable()->assertJsonValidationErrors('completion_period_months');
 
         $created = $this->postJson('/api/v1/academy-catalog/subjects', [
             'code' => 'SHARED-MODULE',

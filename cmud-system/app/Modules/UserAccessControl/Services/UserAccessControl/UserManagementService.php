@@ -6,6 +6,7 @@ use App\Models\Institute\Stuff;
 use App\Models\Security\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 /** Provision identity independently of designation, permissions, and branches. */
@@ -46,6 +47,23 @@ class UserManagementService
             $stuff->save();
 
             return $user;
+        });
+    }
+
+    /** Replace a managed user's password without exposing it in access records or responses.
+     * @param array{ip_address?: string|null, user_agent?: string|null} $context
+     */
+    public function resetPassword(User $actor, User $target, string $password, array $context): void
+    {
+        $this->access->assertAdministrator($actor);
+        $this->access->assertTarget($target);
+
+        DB::transaction(function () use ($actor, $target, $password, $context): void {
+            $target = User::query()->lockForUpdate()->findOrFail($target->id);
+            $this->access->assertTarget($target);
+            $target->forceFill(['password' => Hash::make($password), 'remember_token' => Str::random(60)])->save();
+            // Record only that a reset occurred; never persist the submitted password or hash.
+            $this->access->audit($actor, $target, 'user_access.password_reset', 'Assigned a new account password.', null, [], $context);
         });
     }
 

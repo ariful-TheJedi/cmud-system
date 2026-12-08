@@ -58,16 +58,19 @@ This document lists permissions identified from the Academy API routes. Permissi
 | Update a student | `academy.students.update` |
 
 The plural and singular admission endpoints perform the same action and use `academy.students.admit`.
+The Admission page also exposes `academy.enrollments.create` so admission staff can be granted permission to enroll a student after admission.
 
 ### Enrollments
 
 | Action | Permission |
 |---|---|
 | View enrollments and history | `academy.enrollments.view` |
+| Open enrollment management | `academy.enrollment_management.view` |
 | Create an enrollment | `academy.enrollments.create` |
 | Update enrollment assignment | `academy.enrollments.update_assignment` |
 | Transfer enrollment to another batch | `academy.enrollments.transfer_batch` |
 | Update enrollment status | `academy.enrollments.update_status` |
+| Delete a safe pending enrollment | `academy.enrollments.delete` |
 
 ### Academic progress
 
@@ -197,6 +200,13 @@ The current API has no category, item, or price deletion route and no category/i
 | `DELETE /financial-accounts/{financialAccount}` — delete an unused account | `finance.financial_accounts.delete` |
 
 The service rejects deletion when an account is referenced by financial history; users should deactivate a referenced account instead.
+
+### Finance reports
+
+| Page | Permission |
+|---|---|
+| Student revenue (`/finance/student-revenue`) | `finance.revenue.view` |
+| Institute expenditure (`/finance/institute-expenditure`) | `finance.expenditure.view` |
 
 ### Routes not yet implemented
 

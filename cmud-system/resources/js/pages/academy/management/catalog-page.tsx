@@ -66,7 +66,7 @@ function paginationItems(currentPage: number, lastPage: number): Array<number | 
 function createForm(section: Section): FormState {
     switch (section) {
         case 'courses':
-            return { code: '', name: '', description: '', duration_months: 1, completion_period_months: 1, course_duration: 1, course_duration_unit: 'months', course_validity: 1, course_validity_unit: 'months', structure_type: 'semesters', stages: [{ name: 'Semester 1', duration: 1, duration_unit: 'months', certificate_enabled: false, subject_ids: [] }], subject_ids: [], course_mode: 'offline', is_active: true };
+            return { code: '', name: '', description: '', duration_months: 1, completion_period_months: 2, course_duration: 1, course_duration_unit: 'months', course_validity: 2, course_validity_unit: 'months', structure_type: 'semesters', stages: [{ name: 'Semester 1', duration: 1, duration_unit: 'months', certificate_enabled: false, subject_ids: [] }], subject_ids: [], course_mode: 'offline', is_active: true };
         case 'batches':
             return { course_id: '', branch_id: '', code: '', name: '', admission_opens_on: '', admission_closes_on: '', starts_on: '', expected_ends_on: '', capacity: '', status: 'active', notes: '' };
         case 'subjects':
@@ -414,7 +414,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
             return Math.max(1, Math.ceil(unit === 'days' ? amount / 30 : amount));
         };
         const durationMonths = asMonths(form.course_duration, form.course_duration_unit);
-        const validityMonths = Math.max(durationMonths, asMonths(form.course_validity, form.course_validity_unit));
+        const validityMonths = asMonths(form.course_validity, form.course_validity_unit);
         const courseResult = await apiRequest<{ data: CourseRecord }>('/api/v1/academy-catalog/courses', {
             method: 'POST',
             body: JSON.stringify({

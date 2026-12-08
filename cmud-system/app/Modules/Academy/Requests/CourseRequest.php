@@ -4,6 +4,7 @@ namespace App\Modules\Academy\Requests;
 
 use App\Enums\Academy\CourseStatus;
 use App\Models\Academy\Course;
+use App\Models\Institute\Branch;
 use App\Modules\Institute\Policies\SingleInstitutePolicy;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Foundation\Http\FormRequest;
@@ -57,13 +58,14 @@ class CourseRequest extends FormRequest
     {
         return [
             function (Validator $validator): void {
-                $duration = $this->input('duration_months');
-                $completionPeriod = $this->input('completion_period_months');
                 $routeCourse = $this->route('course');
+                $course = $routeCourse instanceof Course ? $routeCourse : null;
+                $duration = $this->input('duration_months', $course?->duration_months);
+                $completionPeriod = $this->input('completion_period_months', $course?->completion_period_months);
                 $instituteId = $this->input('institute_id', $routeCourse instanceof Course ? $routeCourse->institute_id : null);
                 $branchIds = $this->input('branch_ids', []);
                 if ($instituteId !== null && is_array($branchIds) && $branchIds !== []) {
-                    $validBranchCount = \App\Models\Institute\Branch::query()
+                    $validBranchCount = Branch::query()
                         ->whereIn('id', $branchIds)
                         ->where('institute_id', $instituteId)
                         ->count();
@@ -72,11 +74,11 @@ class CourseRequest extends FormRequest
                     }
                 }
 
-                if ($duration !== null && $completionPeriod !== null
-                    && (int) $completionPeriod < (int) $duration) {
+                if (is_numeric($duration) && is_numeric($completionPeriod)
+                    && (int) $completionPeriod <= (int) $duration) {
                     $validator->errors()->add(
                         'completion_period_months',
-                        'The permitted completion period must not be shorter than the standard course duration.',
+                        'Course validity must be longer than the standard course duration.',
                     );
                 }
             },

@@ -58,6 +58,7 @@ type StudentLookup = {
     phone: string;
     status: string;
     eligible_for_enrollment: boolean;
+    unavailable_course_ids: number[];
     admission_branch: { id: number; name: string } | null;
 };
 type CreatedEnrollment = {
@@ -156,7 +157,10 @@ export function StudentEnrollmentForm({
     courses,
     batches,
     paymentMethods,
-}: Pick<Props, 'courses' | 'batches' | 'paymentMethods'>) {
+    onCreated,
+}: Pick<Props, 'courses' | 'batches' | 'paymentMethods'> & {
+    onCreated?: () => void;
+}) {
     const { request } = useApi();
     const [studentCode, setStudentCode] = useState('');
     const [studentLookup, setStudentLookup] = useState<{
@@ -226,6 +230,9 @@ export function StudentEnrollmentForm({
     const branch = studentLookup.student?.admission_branch ?? null;
     // Normalize IDs because Inertia may serialize relation IDs as strings in some environments.
     // A branch-specific available batch also confirms that the course is selectable at this branch.
+    const unavailableCourseIds = new Set(
+        studentLookup.student?.unavailable_course_ids.map(Number) ?? [],
+    );
     const branchCourses = (Array.isArray(courses) ? courses : []).filter(
         (item) => {
             const hasBranchAssignment = (
@@ -240,7 +247,10 @@ export function StudentEnrollmentForm({
                     Number(batch.branch_id) === Number(branchId),
             );
 
-            return hasBranchAssignment || hasAvailableBranchBatch;
+            return (
+                (hasBranchAssignment || hasAvailableBranchBatch) &&
+                !unavailableCourseIds.has(Number(item.id))
+            );
         },
     );
     const eligibleBatches = batches.filter(
@@ -326,6 +336,7 @@ export function StudentEnrollmentForm({
                 enrollment: created.data.data.enrollment,
                 payment: created.data.data.initial_payment,
             });
+            onCreated?.();
             // Clear the submitted details so the form is ready for another enrollment.
             setCourseId('');
             setBatchId('');
@@ -433,7 +444,11 @@ export function StudentEnrollmentForm({
                                 disabled={!branchId}
                                 placeholder="Select course"
                                 searchPlaceholder="Search courses..."
-                                emptyMessage="No courses are offered at this branch."
+                                emptyMessage={
+                                    unavailableCourseIds.size > 0
+                                        ? 'The student is already enrolled in all courses offered at this branch.'
+                                        : 'No courses are offered at this branch.'
+                                }
                                 onChange={(value) => {
                                     setCourseId(value);
                                     setBatchId('');

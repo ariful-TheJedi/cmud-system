@@ -11,7 +11,7 @@ export type Account = {
     permissions: string[];
 };
 
-export type Module = 'academy' | 'finance' | 'institute';
+export type Module = 'dashboard' | 'academy' | 'finance' | 'institute';
 export const branches = ['Dhaka', 'Chattogram', 'Sylhet', 'Rajshahi'];
 const viewPermissions = catalog
     .filter(({ key }) => key.endsWith('.view'))

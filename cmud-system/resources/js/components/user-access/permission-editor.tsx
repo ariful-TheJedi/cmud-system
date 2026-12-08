@@ -8,6 +8,7 @@ import {
     LockKeyhole,
     Search,
     Wallet,
+    LayoutDashboard,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,7 @@ import {
 } from './permission-types';
 
 const modules = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'academy', label: 'Academy', icon: BookOpen },
     { id: 'finance', label: 'Finance', icon: Wallet },
     { id: 'institute', label: 'Institute', icon: Building2 },
@@ -85,6 +87,10 @@ export default function PermissionEditor({
     const pageCount = page
         ? pageKeys(page).filter((key) => permissions.includes(key)).length
         : 0;
+    const allPagePermissionsSelected = Boolean(
+        page && pageKeys(page).length > 0 && pageCount === pageKeys(page).length,
+    );
+    const somePagePermissionsSelected = pageCount > 0 && !allPagePermissionsSelected;
     const totalEnabled = Object.values(pagesByModule)
         .flat()
         .filter((item) => canOpenPage(item, permissions)).length;
@@ -113,7 +119,7 @@ export default function PermissionEditor({
                     </span>
                 </div>
                 <div
-                    className="mt-5 grid grid-cols-3 gap-2"
+                    className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4"
                     aria-label="Modules"
                 >
                     {modules.map(({ id, label, icon: Icon }) => {
@@ -301,14 +307,31 @@ export default function PermissionEditor({
                                         {page.accessNote}
                                     </p>
                                 )}
-                                <div className="mt-5 flex items-center justify-between gap-2">
+                                <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                                     <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                                         Permission categories
                                     </h4>
-                                    <span className="text-xs text-slate-400">
-                                        {pageCount} / {pageKeys(page).length}{' '}
-                                        selected
-                                    </span>
+                                    <div className="flex items-center gap-3">
+                                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                                            <Checkbox
+                                                checked={allPagePermissionsSelected ? true : somePagePermissionsSelected ? 'indeterminate' : false}
+                                                aria-label={`Select all permissions for ${page.name}`}
+                                                onCheckedChange={(checked) => {
+                                                    if (checked === true) {
+                                                        // Selecting the page master grants its opening permission and every listed action.
+                                                        const withPageAccess = setPageAccess(page, permissions, true);
+                                                        onChange(setPageActions(page, withPageAccess, pageKeys(page), true));
+                                                    } else {
+                                                        onChange(setPageAccess(page, permissions, false));
+                                                    }
+                                                }}
+                                            />
+                                            Select all
+                                        </label>
+                                        <span className="text-xs text-slate-400">
+                                            {pageCount} / {pageKeys(page).length} selected
+                                        </span>
+                                    </div>
                                 </div>
                                 <div className="mt-3 space-y-3">
                                     {categories.map((category) => {

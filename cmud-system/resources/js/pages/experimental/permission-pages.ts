@@ -243,18 +243,18 @@ export const permissionPages: Record<Module, PermissionPage[]> = {
             name: 'Student revenue',
             path: '/finance/student-revenue',
             description:
-                'This report has no dedicated permission in the current catalog. Register its permissions before assigning access.',
-            accessKeys: [],
-            categories: [],
+                'View the student revenue report.',
+            accessKeys: ['finance.revenue.view'],
+            categories: [category('Student revenue report', 'finance.revenue')],
         },
         {
             id: 'expenditure',
             name: 'Institute expenditure',
             path: '/finance/institute-expenditure',
             description:
-                'This report has no dedicated permission in the current catalog. Register its permissions before assigning access.',
-            accessKeys: [],
-            categories: [],
+                'View the institute expenditure report.',
+            accessKeys: ['finance.expenditure.view'],
+            categories: [category('Institute expenditure report', 'finance.expenditure')],
         },
     ],
     institute: [

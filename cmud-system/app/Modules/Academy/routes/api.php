@@ -93,6 +93,9 @@ Route::post('students/{studentCode}/enrollments', [StudentEnrollmentController::
     ->name('students.enrollments.store');
 
 // Enrollment assignment and status changes are recorded independently per enrollment.
+Route::get('enrollments', [EnrollmentController::class, 'index'])
+    ->middleware('permission:academy.enrollment_management.view')
+    ->name('enrollments.index');
 Route::patch('enrollments/{enrollment}/batch', [EnrollmentController::class, 'transferBatch'])
     ->middleware('permission:academy.enrollments.transfer_batch')
     ->name('enrollments.batch.transfer');
@@ -104,6 +107,9 @@ Route::get('enrollments/{enrollment}/history', [EnrollmentController::class, 'hi
 Route::patch('enrollments/{enrollment}/status', [EnrollmentController::class, 'updateStatus'])
     ->middleware('permission:academy.enrollments.update_status')
     ->name('enrollments.status.update');
+Route::delete('enrollments/{enrollment}', [EnrollmentController::class, 'destroy'])
+    ->middleware('permission:academy.enrollments.delete')
+    ->name('enrollments.destroy');
 Route::get('enrollments/{enrollment}/academic', [StudentAcademicOverviewController::class, 'enrollment'])
     ->middleware('permission:academy.academic_progress.view')->name('enrollments.academic');
 Route::get('enrollments/{enrollment}/financial-summary', [StudentFinancialOverviewController::class, 'enrollment'])

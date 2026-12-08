@@ -51,6 +51,7 @@ class CoreAcademySeeder extends Seeder
         DB::table('course_branch')->insertOrIgnore([
             ['course_id' => $courses['DEV-COURSE-DMU'], 'branch_id' => $dhakaBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
             ['course_id' => $courses['DEV-COURSE-EMT'], 'branch_id' => $dhakaBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
+            ['course_id' => $courses['DEV-COURSE-BLS'], 'branch_id' => $dhakaBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
             ['course_id' => $courses['DEV-COURSE-BLS'], 'branch_id' => $chattogramBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
             ['course_id' => $courses['DEV-COURSE-REFRESH'], 'branch_id' => $dhakaBranchId, 'created_at' => $timestamp, 'updated_at' => $timestamp],
         ]);

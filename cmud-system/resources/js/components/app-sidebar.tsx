@@ -19,6 +19,7 @@ import {
     Boxes,
     SlidersHorizontal,
     Tags,
+    ClipboardList,
 } from 'lucide-react';
 import { NavMain } from '@/components/nav-main';
 import {
@@ -48,6 +49,7 @@ export function AppSidebar() {
     const academyItems = visible([
         { title: 'Students', href: '/academy/students', icon: ClipboardCheck },
         { title: 'Admission', href: '/academy/students/admission', icon: UserRoundPlus },
+        { title: 'Enrollments', href: '/academy/manage/enrollments', icon: ClipboardList },
         { title: 'Courses', href: '/academy/manage/courses', icon: GraduationCap },
         { title: 'Batches', href: '/academy/manage/batches', icon: Layers3 },
         { title: 'Modules & subjects', href: '/academy/manage/subjects', icon: BookOpen },

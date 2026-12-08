@@ -4,6 +4,7 @@ use App\Modules\Academy\Controllers\Admissions\StudentAdmissionController;
 use App\Modules\Academy\Controllers\Admissions\StudentAdmissionPageController;
 use App\Modules\Academy\Controllers\Catalog\AcademyManagementPageController;
 use App\Modules\Academy\Controllers\Enrollments\StudentEnrollmentController;
+use App\Modules\Academy\Controllers\Enrollments\EnrollmentManagementPageController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
@@ -36,6 +37,7 @@ Route::middleware(['auth'])->group(function (): void {
         ->name('academy.manage');
 
     Route::prefix('academy/manage')->name('academy.manage.')->group(function () {
+        Route::get('/enrollments', [EnrollmentManagementPageController::class, 'index'])->middleware('page-access:academy,enrollments')->name('enrollments');
         Route::get('/courses', [AcademyManagementPageController::class, 'courses'])->middleware('page-access:academy,courses')->name('courses');
         Route::get('/batches', [AcademyManagementPageController::class, 'batches'])->middleware('page-access:academy,batches')->name('batches');
         Route::get('/subjects', [AcademyManagementPageController::class, 'subjects'])->middleware('page-access:academy,subjects')->name('subjects');

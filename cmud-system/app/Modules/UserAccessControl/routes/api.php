@@ -27,6 +27,7 @@ Route::prefix('users')
         // Read and update one user's designation, branch scope, and managed permission grants.
         Route::get('{user}/access', [UserAccessController::class, 'show'])->whereNumber('user')->name('access.show');
         Route::put('{user}/access', [UserAccessController::class, 'update'])->whereNumber('user')->name('access.update');
+        Route::put('{user}/password', [UserAccessController::class, 'resetPassword'])->whereNumber('user')->middleware('throttle:10,1')->name('password.reset');
 
         // Return the paginated audit history for a user's access changes.
         Route::get('{user}/access-history', [UserAccessController::class, 'history'])->whereNumber('user')->name('access-history');

@@ -15,6 +15,8 @@ use App\Models\Security\User;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use App\Modules\Finance\Services\StudentFinance\StudentPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -98,7 +100,19 @@ class StudentEnrollmentRulesTest extends TestCase
             ->assertJsonPath('data.student_code', $this->student->student_code)
             ->assertJsonPath('data.full_name', $this->student->full_name)
             ->assertJsonPath('data.eligible_for_enrollment', true)
+            ->assertJsonPath('data.unavailable_course_ids', [])
             ->assertJsonPath('data.admission_branch.id', $this->branch->id);
+    }
+
+    public function test_student_lookup_hides_courses_with_a_current_valid_enrollment_but_not_expired_ones(): void
+    {
+        $this->createEnrollment('LOOKUP-CURRENT-ENROLLMENT', 'ongoing');
+        $expired = $this->createEnrollment('LOOKUP-EXPIRED-ENROLLMENT', 'on_hold');
+        $expired->forceFill(['completion_deadline_on' => now()->subDay()->toDateString()])->save();
+
+        $this->getJson('/api/v1/students/'.$this->student->student_code.'/enrollment-lookup')
+            ->assertOk()
+            ->assertJsonPath('data.unavailable_course_ids', [$this->course->id]);
     }
 
     public function test_it_rejects_an_unknown_student_id_for_lookup_and_enrollment(): void
@@ -221,7 +235,7 @@ class StudentEnrollmentRulesTest extends TestCase
         }
     }
 
-    public function test_only_cancelled_or_completed_enrollments_allow_the_same_course_to_be_taken_again(): void
+    public function test_terminal_enrollment_statuses_allow_a_new_enrollment(): void
     {
         foreach (['completed', 'discontinued', 'cancelled', 'expired'] as $index => $status) {
             $student = $index === 0
@@ -229,13 +243,16 @@ class StudentEnrollmentRulesTest extends TestCase
                 : $this->createStudent('STU-ENROLLMENT-RULES-TERMINAL-'.$index);
             $this->createEnrollment('ENR-RULES-TERMINAL-'.$index, $status, $student);
 
-            $response = $this->postEnrollment(null, null, $student);
-            if (in_array($status, ['cancelled', 'completed'], true)) {
-                $response->assertCreated();
-            } else {
-                $response->assertUnprocessable()->assertJsonValidationErrors('course_id');
-            }
+            $this->postEnrollment(null, null, $student)->assertCreated();
         }
+    }
+
+    public function test_an_active_enrollment_past_its_validity_deadline_allows_reenrollment(): void
+    {
+        $enrollment = $this->createEnrollment('EXPIRED-VALIDITY-ENROLLMENT', 'ongoing');
+        $enrollment->update(['completion_deadline_on' => now()->subDay()->toDateString()]);
+
+        $this->postEnrollment()->assertCreated();
     }
 
     public function test_a_registered_student_is_eligible_for_enrollment(): void
@@ -528,9 +545,196 @@ class StudentEnrollmentRulesTest extends TestCase
         $this->assertDatabaseCount('enrollment_histories', 2);
     }
 
+    public function test_enrollment_management_lists_records_updates_assignment_and_deletes_safe_pending_records(): void
+    {
+        $enrollment = $this->createEnrollment('MANAGED-PENDING-ENROLLMENT', 'pending_payment');
+        $otherBatch = $this->batch->replicate();
+        $otherBatch->code = 'MANAGED-OTHER-BATCH';
+        $otherBatch->save();
+
+        $this->getJson('/api/v1/enrollments?search=MANAGED-PENDING')
+            ->assertOk()
+            ->assertJsonPath('data.0.enrollment_code', 'MANAGED-PENDING-ENROLLMENT')
+            ->assertJsonPath('data.0.can_delete', true);
+
+        $this->putJson('/api/v1/enrollments/'.$enrollment->id.'/assignment', [
+            'course_id' => $this->course->id,
+            'batch_id' => $otherBatch->id,
+            'reason' => 'Move to another cohort',
+        ])->assertOk()->assertJsonPath('data.batch_id', $otherBatch->id);
+
+        // Payment-free enrollment records remain deletable after an assignment edit.
+        $this->deleteJson('/api/v1/enrollments/'.$enrollment->id)->assertOk();
+        $this->assertDatabaseMissing('enrollments', ['id' => $enrollment->id]);
+    }
+
+    public function test_enrollment_directory_filters_by_branch_and_exact_enrollment_code_across_branches(): void
+    {
+        $otherBranch = Branch::query()->create([
+            'institute_id' => $this->institute->id,
+            'code' => 'ENROLLMENT-RULES-OTHER-BRANCH',
+            'name' => 'Other Enrollment Branch',
+            'phone' => '01700000998',
+            'address' => 'Other branch address',
+            'is_active' => true,
+        ]);
+        $otherBatch = $this->batch->replicate();
+        $otherBatch->code = 'OTHER-BRANCH-ENROLLMENT-BATCH';
+        $otherBatch->branch_id = $otherBranch->id;
+        $otherBatch->save();
+        $enrollment = $this->createEnrollment('OTHER-BRANCH-EXACT-ENROLLMENT', 'ongoing');
+        $enrollment->update(['branch_id' => $otherBranch->id, 'batch_id' => $otherBatch->id]);
+
+        $this->getJson('/api/v1/enrollments?branch_id='.$otherBranch->id.'&enrollment_id=OTHER-BRANCH-EXACT-ENROLLMENT')
+            ->assertOk()
+            ->assertJsonPath('data.0.enrollment_code', 'OTHER-BRANCH-EXACT-ENROLLMENT')
+            ->assertJsonPath('data.0.branch.id', $otherBranch->id);
+    }
+
+    public function test_enrollment_directory_returns_each_requested_pagination_page(): void
+    {
+        for ($index = 1; $index <= 13; $index++) {
+            $this->createEnrollment('PAGINATED-ENROLLMENT-'.$index, 'ongoing');
+        }
+
+        $this->getJson('/api/v1/enrollments?per_page=12&page=1')
+            ->assertOk()
+            ->assertJsonPath('current_page', 1)
+            ->assertJsonPath('last_page', 2)
+            ->assertJsonPath('total', 13)
+            ->assertJsonCount(12, 'data');
+
+        $this->getJson('/api/v1/enrollments?per_page=12&page=2')
+            ->assertOk()
+            ->assertJsonPath('current_page', 2)
+            ->assertJsonPath('last_page', 2)
+            ->assertJsonPath('total', 13)
+            ->assertJsonCount(1, 'data');
+    }
+
+    public function test_enrollment_directory_shows_per_semester_exam_and_certificate_statuses(): void
+    {
+        $stageId = DB::table('course_stages')->insertGetId([
+            'course_id' => $this->course->id,
+            'code' => 'ENROLLMENT-STATUS-SEMESTER',
+            'name' => 'Enrollment status semester',
+            'sequence_number' => 1,
+            'duration_months' => 12,
+            'is_active' => true,
+            'is_mandatory' => true,
+            'requires_exam' => true,
+            'certificate_enabled' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $enrollment = $this->createEnrollment('ENROLLMENT-ACADEMIC-STATUS', 'ongoing');
+
+        $this->patchJson('/api/v1/exam-control/enrollments/'.$enrollment->id.'/stages/'.$stageId.'/status', [
+            'status' => 'passed',
+            'remarks' => 'Passed after review',
+        ])->assertOk();
+
+        $this->getJson('/api/v1/enrollments?enrollment_id=ENROLLMENT-ACADEMIC-STATUS')
+            ->assertOk()
+            ->assertJsonPath('data.0.academic_statuses.0.name', 'Enrollment status semester')
+            ->assertJsonPath('data.0.academic_statuses.0.exam_status', 'passed')
+            ->assertJsonPath('data.0.academic_statuses.0.certificate_status', 'not_issued');
+    }
+
+    public function test_enrollment_assignment_can_update_the_enrollment_date_without_changing_batch(): void
+    {
+        $enrollment = $this->createEnrollment('DATE-ONLY-ASSIGNMENT-UPDATE', 'ongoing');
+
+        $this->putJson('/api/v1/enrollments/'.$enrollment->id.'/assignment', [
+            'course_id' => $this->course->id,
+            'batch_id' => $this->batch->id,
+            'enrollment_date' => '2026-02-15',
+            'reason' => 'Correct enrollment date',
+        ])->assertOk();
+
+        $this->assertSame('2026-02-15', $enrollment->fresh()->enrollment_date->toDateString());
+    }
+
+    public function test_enrollment_management_updates_code_course_batch_date_and_status(): void
+    {
+        $enrollment = $this->createEnrollment('FULL-UPDATE-OLD-CODE', 'ongoing');
+        $updatedCourse = Course::query()->create([
+            'institute_id' => $this->institute->id,
+            'code' => 'ENROLLMENT-RULES-UPDATED-COURSE',
+            'name' => 'Updated Enrollment Course',
+            'duration_months' => 10,
+            'completion_period_months' => 14,
+            'is_active' => true,
+        ]);
+        $updatedCourse->branches()->attach($this->branch);
+        $updatedBatch = Batch::query()->create([
+            'course_id' => $updatedCourse->id,
+            'branch_id' => $this->branch->id,
+            'code' => 'ENROLLMENT-RULES-UPDATED-BATCH',
+            'name' => 'Updated Enrollment Batch',
+            'starts_on' => '2027-01-01',
+            'expected_ends_on' => '2027-11-01',
+            'status' => 'open',
+        ]);
+
+        $this->putJson('/api/v1/enrollments/'.$enrollment->id.'/assignment', [
+            'enrollment_code' => 'FULL-UPDATE-NEW-CODE',
+            'course_id' => $updatedCourse->id,
+            'batch_id' => $updatedBatch->id,
+            'enrollment_date' => '2026-02-15',
+            'reason' => 'Correct enrollment details',
+        ])->assertOk();
+        $this->patchJson('/api/v1/enrollments/'.$enrollment->id.'/status', [
+            'status' => 'cancelled',
+            'reason' => 'Administrative update',
+        ])->assertOk();
+
+        $updated = $enrollment->fresh();
+        expect($updated->enrollment_code)->toBe('FULL-UPDATE-NEW-CODE')
+            ->and((int) $updated->course_id)->toBe($updatedCourse->id)
+            ->and((int) $updated->batch_id)->toBe($updatedBatch->id)
+            ->and($updated->enrollment_date->toDateString())->toBe('2026-02-15')
+            ->and($updated->getRawOriginal('status'))->toBe('cancelled');
+    }
+
+    public function test_enrollment_management_deletes_an_untouched_pending_reservation(): void
+    {
+        $enrollment = $this->createEnrollment('MANAGED-DELETE-ENROLLMENT', 'pending_payment');
+
+        $this->deleteJson('/api/v1/enrollments/'.$enrollment->id)
+            ->assertOk()
+            ->assertJsonPath('message', 'Enrollment deleted successfully.');
+
+        $this->assertDatabaseMissing('enrollments', ['id' => $enrollment->id]);
+        $this->assertDatabaseMissing('enrollment_histories', ['enrollment_id' => $enrollment->id]);
+    }
+
+    public function test_enrollment_without_payments_can_be_deleted_even_after_academic_progress(): void
+    {
+        $enrollment = $this->createEnrollment('MANAGED-ACADEMIC-DELETE', 'ongoing');
+        $stageId = DB::table('course_stages')->insertGetId([
+            'course_id' => $this->course->id,
+            'code' => 'DELETE-RULE-STAGE',
+            'name' => 'Delete rule stage',
+            'sequence_number' => 1,
+            'duration_months' => 3,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $enrollment->stageRecords()->create([
+            'course_stage_id' => $stageId,
+            'batch_id' => $this->batch->id,
+            'status' => 'ongoing',
+        ]);
+
+        $this->deleteJson('/api/v1/enrollments/'.$enrollment->id)->assertOk();
+        $this->assertDatabaseMissing('enrollments', ['id' => $enrollment->id]);
+    }
+
     public function test_completed_or_cancelled_history_does_not_hide_another_blocking_enrollment(): void
     {
-        foreach (['pending_payment', 'enrolled', 'ongoing', 'on_hold', 'discontinued', 'expired'] as $index => $status) {
+        foreach (['pending_payment', 'enrolled', 'ongoing', 'on_hold'] as $index => $status) {
             $student = $this->createStudent('MIXED-HISTORY-'.$index);
             $this->createEnrollment('MIXED-BLOCKING-'.$index, $status, $student);
             $this->createEnrollment('MIXED-COMPLETED-'.$index, 'completed', $student);
@@ -544,7 +748,7 @@ class StudentEnrollmentRulesTest extends TestCase
         $this->assertDatabaseCount('student_tuition_payments', 0);
     }
 
-    public function test_cancelled_and_completed_history_allow_exactly_one_new_enrollment(): void
+    public function test_cancelled_and_completed_history_allows_one_new_active_enrollment(): void
     {
         $this->createEnrollment('ALLOWED-COMPLETED', 'completed');
         $this->createEnrollment('ALLOWED-CANCELLED', 'cancelled');
@@ -561,7 +765,7 @@ class StudentEnrollmentRulesTest extends TestCase
         $otherBatch = $this->batch->replicate();
         $otherBatch->code = 'ALL-STATUSES-OTHER-BATCH';
         $otherBatch->save();
-        foreach (['pending_payment', 'enrolled', 'ongoing', 'on_hold', 'discontinued', 'expired'] as $index => $status) {
+        foreach (['pending_payment', 'enrolled', 'ongoing', 'on_hold'] as $index => $status) {
             $student = $this->createStudent('CROSS-BATCH-STATUS-'.$index);
             $this->createEnrollment('CROSS-BATCH-ENROLLMENT-'.$index, $status, $student);
             $this->postEnrollment(null, $otherBatch, $student)->assertUnprocessable()->assertJsonValidationErrors('course_id');
@@ -717,11 +921,12 @@ class StudentEnrollmentRulesTest extends TestCase
     /** Reproduce a legacy cross-institute record only inside the isolated test database. */
     private function legacyInstitute(): Institute
     {
-        \Illuminate\Support\Facades\DB::statement('DROP INDEX institutes_singleton_row_unique');
-        $id = \Illuminate\Support\Facades\DB::table('institutes')->insertGetId([
+        DB::statement('DROP INDEX institutes_singleton_row_unique');
+        $id = DB::table('institutes')->insertGetId([
             'code' => 'ENROLLMENT-RULES-OTHER-INSTITUTE', 'name' => 'Legacy Institute',
             'phone' => '01700000033', 'email' => 'legacy-institute@example.test', 'address' => 'Legacy address',
         ]);
+
         return Institute::query()->findOrFail($id);
     }
 
@@ -735,7 +940,7 @@ class StudentEnrollmentRulesTest extends TestCase
         return $this->postJson(
             '/api/v1/students/'.$student->student_code.'/enrollments',
             [
-                'enrollment_code' => 'MANUAL-ENR-'.strtoupper(\Illuminate\Support\Str::random(10)),
+                'enrollment_code' => 'MANUAL-ENR-'.strtoupper(Str::random(10)),
                 'course_id' => ($course ?? $this->course)->id,
                 'batch_id' => ($batch ?? $this->batch)->id,
                 'enrollment_date' => '2026-11-20',
@@ -751,7 +956,7 @@ class StudentEnrollmentRulesTest extends TestCase
             'amount' => '100.00',
             'paid_at' => now()->toDateTimeString(),
             'payment_method_id' => $paymentMethodId ?? $this->cashMethod->id,
-            'idempotency_key' => 'INITIAL-'.strtoupper(\Illuminate\Support\Str::random(12)),
+            'idempotency_key' => 'INITIAL-'.strtoupper(Str::random(12)),
         ];
     }
 
@@ -780,8 +985,8 @@ class StudentEnrollmentRulesTest extends TestCase
         string $enrollmentCode,
         string $status,
         ?Student $student = null,
-    ): void {
-        ($student ?? $this->student)->enrollments()->create([
+    ): Enrollment {
+        return ($student ?? $this->student)->enrollments()->create([
             'enrollment_code' => $enrollmentCode,
             'course_id' => $this->course->id,
             'branch_id' => $this->branch->id,

@@ -366,12 +366,15 @@ Expenditure- Institute bill
 
 Inventory
 
---------------------------- done
-
 
 Finance- Student revenue
+- Student Revenue
 - Institute expenditure
 
 Settings- Profile
 - Institute
 - User Control (active superadmins only)
+
+--------------------------- done
+
+

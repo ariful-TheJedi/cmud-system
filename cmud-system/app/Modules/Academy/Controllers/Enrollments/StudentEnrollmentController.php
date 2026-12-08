@@ -13,8 +13,11 @@ use Illuminate\Support\Facades\DB;
 class StudentEnrollmentController extends Controller
 {
     /** Resolve a student ID before enrollment and return only enrollment form details. */
-    public function lookup(string $studentCode, StudentSearchService $students): JsonResponse
-    {
+    public function lookup(
+        string $studentCode,
+        StudentSearchService $students,
+        StudentEnrollmentService $enrollments,
+    ): JsonResponse {
         $student = $students->findByCode($studentCode);
         $branch = $student->admissionBranch()->first(['id', 'name']);
         $status = (string) $student->getRawOriginal('status');
@@ -26,6 +29,7 @@ class StudentEnrollmentController extends Controller
                 'phone' => $student->phone,
                 'status' => $status,
                 'eligible_for_enrollment' => in_array($status, ['registered', 'active'], true),
+                'unavailable_course_ids' => $enrollments->unavailableCourseIds($student),
                 'admission_branch' => $branch ? [
                     'id' => $branch->id,
                     'name' => $branch->name,

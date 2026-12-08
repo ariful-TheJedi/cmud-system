@@ -1,4 +1,4 @@
-export type Module = 'academy' | 'finance' | 'institute';
+export type Module = 'dashboard' | 'academy' | 'finance' | 'institute';
 export type PermissionCategory = { name: string; keys: string[] };
 export type PermissionPage = {
     id: string;

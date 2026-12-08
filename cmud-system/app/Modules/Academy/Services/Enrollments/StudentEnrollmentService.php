@@ -14,8 +14,9 @@ use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
-use App\Modules\Institute\Services\Institute\InstituteProfile;
 use App\Modules\Academy\Policies\EnrollmentIntegrityPolicy;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -25,9 +26,7 @@ use Illuminate\Validation\ValidationException;
 
 class StudentEnrollmentService
 {
-    public function __construct(private readonly InstituteProfile $instituteProfile, private readonly EnrollmentIntegrityPolicy $integrity)
-    {
-    }
+    public function __construct(private readonly InstituteProfile $instituteProfile, private readonly EnrollmentIntegrityPolicy $integrity) {}
 
     private const ACTIVE_ENROLLMENT_STATUSES = [
         'enrolled',
@@ -41,6 +40,107 @@ class StudentEnrollmentService
         'upcoming',
         'ongoing',
     ];
+
+    /** List institute enrollments; the page's branch filter controls which branch is shown. */
+    public function directory(
+        ?string $search = null,
+        ?string $status = null,
+        int $perPage = 15,
+        ?int $branchId = null,
+        ?string $enrollmentId = null,
+    ): LengthAwarePaginator {
+        $term = trim((string) $search);
+
+        return Enrollment::withoutGlobalScope('assigned_branches')
+            ->whereHas('course', fn ($query) => $query->where('institute_id', $this->instituteProfile->id() ?? 0))
+            ->when($branchId !== null, fn ($query) => $query->where('branch_id', $branchId))
+            ->when(trim((string) $enrollmentId) !== '', fn ($query) => $query->where('enrollment_code', trim((string) $enrollmentId)))
+            ->when($status !== null && $status !== '', fn ($query) => $query->where('status', $status))
+            ->when($term !== '', function ($query) use ($term): void {
+                $like = '%'.mb_strtolower($term).'%';
+                $query->where(function ($matches) use ($like): void {
+                    $matches->whereRaw('LOWER(enrollment_code) LIKE ?', [$like])
+                        ->orWhereHas('student', fn ($student) => $student->where(function ($studentMatches) use ($like): void {
+                            $studentMatches->whereRaw('LOWER(student_code) LIKE ?', [$like])
+                                ->orWhereRaw('LOWER(full_name) LIKE ?', [$like])
+                                ->orWhere('phone', 'LIKE', $like);
+                        }))
+                        ->orWhereHas('course', fn ($course) => $course->whereRaw('LOWER(name) LIKE ?', [$like]))
+                        ->orWhereHas('batch', fn ($batch) => $batch->whereRaw('LOWER(name) LIKE ?', [$like]));
+                });
+            })
+            ->with([
+                'student:id,student_code,full_name,phone,admission_branch_id',
+                'course:id,code,name,duration_months,completion_period_months',
+                'course.stages:id,course_id,name,sequence_number,requires_exam,certificate_enabled,is_active',
+                'batch:id,course_id,branch_id,code,name,starts_on',
+                'branch:id,name',
+                'stageRecords' => fn ($query) => $query
+                    ->withoutGlobalScope('assigned_branches')
+                    ->with([
+                        'latestExam',
+                        'certificates' => fn ($certificates) => $certificates->orderByDesc('id'),
+                    ]),
+            ])
+            ->orderByDesc('enrollment_date')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->through(function (Enrollment $enrollment): Enrollment {
+                $enrollment->setAttribute('can_delete', $this->canDelete($enrollment));
+                $enrollment->setAttribute('academic_statuses', $this->academicStatuses($enrollment));
+
+                return $enrollment;
+            });
+    }
+
+    /** Summarize semester exam and certificate states for the enrollment workspace. */
+    private function academicStatuses(Enrollment $enrollment): array
+    {
+        $records = $enrollment->stageRecords->keyBy('course_stage_id');
+
+        return $enrollment->course->stages
+            ->sortBy('sequence_number')
+            ->map(function ($stage) use ($records): array {
+                $record = $records->get($stage->id);
+                $exam = $record?->latestExam;
+                $examStatus = 'not_assessed';
+
+                if ($exam !== null) {
+                    $resultStatus = $exam->getRawOriginal('result_status');
+                    $examStatus = $resultStatus !== 'pending'
+                        ? $resultStatus
+                        : match ($exam->getRawOriginal('attempt_status')) {
+                            'absent' => 'absent',
+                            'appeared' => 'pending_result',
+                            default => 'eligible',
+                        };
+                }
+
+                $certificate = $record?->certificates->first();
+
+                return [
+                    'course_stage_id' => (int) $stage->id,
+                    'stage_record_id' => $record?->id,
+                    'name' => $stage->name,
+                    'sequence_number' => (int) $stage->sequence_number,
+                    'requires_exam' => (bool) $stage->requires_exam,
+                    'certificate_enabled' => (bool) $stage->certificate_enabled,
+                    'exam_status' => $stage->requires_exam ? $examStatus : 'not_required',
+                    'certificate_status' => ! $stage->certificate_enabled
+                        ? 'not_required'
+                        : ($certificate?->getRawOriginal('status') ?? 'not_issued'),
+                    'certificate_id' => $certificate?->id,
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    /** Return course IDs that the student cannot enroll in again within the validity window. */
+    public function unavailableCourseIds(Student $student): array
+    {
+        return $this->integrity->unavailableCourseIds($student);
+    }
 
     /** @param array{course_id: int, batch_id: int, enrollment_date: string, tuition_waiver_amount?: string, tuition_waiver_reason?: ?string} $data */
     public function enroll(Student $student, array $data): Enrollment
@@ -112,7 +212,6 @@ class StudentEnrollmentService
                     'batch_id' => 'The selected course is not offered at this branch.',
                 ]);
             }
-
 
             if (! in_array(strtolower(trim((string) $batch->status)), self::AVAILABLE_BATCH_STATUSES, true)) {
                 throw ValidationException::withMessages([
@@ -323,9 +422,11 @@ class StudentEnrollmentService
         Enrollment $enrollment,
         Course $newCourse,
         Batch $newBatch,
+        ?string $enrollmentDate = null,
         ?string $reason = null,
+        ?string $enrollmentCode = null,
     ): Enrollment {
-        return DB::transaction(function () use ($enrollment, $newCourse, $newBatch, $reason): Enrollment {
+        return DB::transaction(function () use ($enrollment, $newCourse, $newBatch, $enrollmentDate, $reason, $enrollmentCode): Enrollment {
             // All enrollment writers acquire the student lock before enrollment/batch locks.
             $student = Student::query()->whereKey($enrollment->student_id)->lockForUpdate()->firstOrFail();
             $lockedEnrollment = Enrollment::query()
@@ -339,9 +440,9 @@ class StudentEnrollmentService
             $this->integrity->assertActorBranch((int) $batch->branch_id);
             $this->integrity->assertStudentEligible($student);
 
-            if (! in_array($lockedEnrollment->getRawOriginal('status'), self::ACTIVE_ENROLLMENT_STATUSES, true)) {
+            if (! in_array($lockedEnrollment->getRawOriginal('status'), EnrollmentIntegrityPolicy::SEAT_STATUSES, true)) {
                 throw ValidationException::withMessages([
-                    'enrollment' => 'Only active enrollments can have their course or batch assignment changed.',
+                    'enrollment' => 'Only current enrollments can have their course or batch assignment changed.',
                 ]);
             }
 
@@ -398,25 +499,39 @@ class StudentEnrollmentService
             }
 
             $oldValues = [
+                'enrollment_code' => $lockedEnrollment->enrollment_code,
                 'course_id' => $lockedEnrollment->course_id,
                 'batch_id' => $lockedEnrollment->batch_id,
                 'branch_id' => $lockedEnrollment->branch_id,
                 'starts_on' => $lockedEnrollment->getRawOriginal('starts_on'),
+                'enrollment_date' => $lockedEnrollment->getRawOriginal('enrollment_date'),
                 'expected_completion_on' => $lockedEnrollment->getRawOriginal('expected_completion_on'),
                 'completion_deadline_on' => $lockedEnrollment->getRawOriginal('completion_deadline_on'),
             ];
             $startsOn = Carbon::parse($batch->getRawOriginal('starts_on'));
             $newValues = [
+                'enrollment_code' => trim($enrollmentCode ?? $lockedEnrollment->enrollment_code),
                 'course_id' => $course->id,
                 'batch_id' => $batch->id,
                 'branch_id' => $batch->branch_id,
                 'starts_on' => $startsOn->toDateString(),
                 'expected_completion_on' => $startsOn->copy()->addMonths($course->duration_months)->toDateString(),
                 'completion_deadline_on' => $startsOn->copy()->addMonths($course->completion_period_months)->toDateString(),
+                'enrollment_date' => $enrollmentDate ?? $lockedEnrollment->getRawOriginal('enrollment_date'),
             ];
 
             if ($oldValues === array_intersect_key($newValues, $oldValues)) {
                 return $lockedEnrollment;
+            }
+
+            $codeTaken = Enrollment::withoutGlobalScope('assigned_branches')
+                ->where('enrollment_code', $newValues['enrollment_code'])
+                ->whereKeyNot($lockedEnrollment->id)
+                ->exists();
+            if ($codeTaken) {
+                throw ValidationException::withMessages([
+                    'enrollment_code' => 'This enrollment ID is already in use.',
+                ]);
             }
 
             $lockedEnrollment->update($newValues);
@@ -445,6 +560,51 @@ class StudentEnrollmentService
 
             return $lockedEnrollment->refresh();
         });
+    }
+
+    /** Delete an enrollment only when no tuition payment record is linked to it. */
+    public function delete(Enrollment $enrollment): void
+    {
+        DB::transaction(function () use ($enrollment): void {
+            Student::query()->whereKey($enrollment->student_id)->lockForUpdate()->firstOrFail();
+            $lockedEnrollment = Enrollment::query()->whereKey($enrollment->id)->lockForUpdate()->firstOrFail();
+            $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
+
+            if (! $this->canDelete($lockedEnrollment)) {
+                abort(409, 'An enrollment with tuition payment records cannot be deleted.');
+            }
+
+            // Remove enrollment-owned history and dependent rows atomically before deleting the enrollment.
+            EnrollmentHistory::query()->where('enrollment_id', $lockedEnrollment->id)->delete();
+            $stageIds = $lockedEnrollment->stageRecords()->pluck('id');
+            if ($stageIds->isNotEmpty()) {
+                DB::table('exam_records')->whereIn('student_stage_record_id', $stageIds)->delete();
+                DB::table('student_stage_histories')->whereIn('student_stage_record_id', $stageIds)->delete();
+                DB::table('certificates')->whereIn('student_stage_record_id', $stageIds)->delete();
+                DB::table('student_stage_records')->whereIn('id', $stageIds)->delete();
+            }
+            DB::table('certificates')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            DB::table('student_stage_histories')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            DB::table('student_academic_exceptions')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            $expenseIds = DB::table('student_expenses')->where('enrollment_id', $lockedEnrollment->id)->pluck('id');
+            if ($expenseIds->isNotEmpty()) {
+                DB::table('student_expense_payments')->whereIn('student_expense_id', $expenseIds)->delete();
+            }
+            DB::table('student_expenses')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            DB::table('student_academic_exceptions')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            DB::table('student_communications')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            DB::table('student_notifications')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            DB::table('enrollments')->where('readmitted_from_enrollment_id', $lockedEnrollment->id)->update(['readmitted_from_enrollment_id' => $lockedEnrollment->id]);
+            if (Schema::hasTable('student_tuitions')) {
+                DB::table('student_tuitions')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            }
+            $lockedEnrollment->delete();
+        });
+    }
+
+    private function canDelete(Enrollment $enrollment): bool
+    {
+        return ! $enrollment->tuitionPayments()->exists();
     }
 
     public function updateStatus(Enrollment $enrollment, string $status, ?string $reason = null): Enrollment

@@ -941,7 +941,8 @@ function collectStudentPayments(student: StudentDetails): StudentPaymentRecord[]
             ...payment,
             key: `expense:${expense.expense_number}:${payment.payment_number}`,
             payment_method: payment.payment_method?.name ?? null,
-            source: `${expense.expense_type?.name ?? 'Other expense'} · ${expense.expense_number}`,
+            // Keep the source label short; the payment's own receipt number is shown separately.
+            source: expense.expense_type?.name ?? 'Other expense',
         })),
     );
 

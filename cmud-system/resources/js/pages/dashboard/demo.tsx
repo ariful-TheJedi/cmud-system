@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from '@inertiajs/react';
 import {
     ArrowUpRight,
     BookOpen,
@@ -7,6 +8,7 @@ import {
     GraduationCap,
     Users,
     Wallet,
+    ShieldCheck,
 } from 'lucide-react';
 
 type Period = 'weekly' | 'monthly' | 'yearly' | 'all';
@@ -83,7 +85,7 @@ const costs: Record<Period, Point[]> = {
 };
 
 /** Dashboard concept built with illustrative data; analytics APIs are intentionally not used. */
-export default function DemoDashboard() {
+export default function DemoDashboard({ canManageAccess }: { canManageAccess: boolean }) {
     const [admissionPeriod, setAdmissionPeriod] = useState<Period>('yearly');
     const [revenuePeriod, setRevenuePeriod] = useState<Period>('yearly');
 
@@ -116,6 +118,23 @@ export default function DemoDashboard() {
                 <TrendChart title="Admission analytics" description="New student admissions" data={admissions[admissionPeriod]} color="#087F8C" gradientId="admission-fill" formatValue={(value) => value.toLocaleString()} period={admissionPeriod} onPeriodChange={setAdmissionPeriod} change="12.6%" />
                 <TrendChart title="Revenue analytics" description="Student payments and total institute costs" data={revenue[revenuePeriod]} secondaryData={costs[revenuePeriod]} color="#4169B2" secondaryColor="#D9873F" gradientId="revenue-fill" formatValue={formatCompactCurrency} period={revenuePeriod} onPeriodChange={setRevenuePeriod} change="9.2%" currency />
             </section>
+
+            {canManageAccess && (
+                <section aria-label="Administration" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-start gap-3">
+                            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-blue-50 text-[#17375C]"><ShieldCheck size={21} /></span>
+                            <div>
+                                <h2 className="font-semibold text-[#17375C]">User access control</h2>
+                                <p className="mt-1 text-sm text-slate-500">Manage user accounts, branch access, and page permissions.</p>
+                            </div>
+                        </div>
+                        <Link href="/settings/user-control" className="inline-flex min-h-10 items-center rounded-lg bg-[#17375C] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#254878]">
+                            Open user control
+                        </Link>
+                    </div>
+                </section>
+            )}
 
             <p className="text-center text-xs text-slate-400">Dashboard preview uses illustrative sample figures.</p>
         </div>

@@ -38,7 +38,7 @@ beforeEach(function (): void {
         $table->unsignedBigInteger('user_id')->nullable();
         $table->timestamps();
     });
-    foreach (['2026_12_05_000000_add_multi_branch_access_to_users.php', '2026_12_05_000001_move_permissions_to_users.php', '2026_12_05_000002_populate_permission_catalog.php'] as $migration) {
+    foreach (['2026_12_05_000000_add_multi_branch_access_to_users.php', '2026_12_05_000001_move_permissions_to_users.php', '2026_12_05_000002_populate_permission_catalog.php', '2026_12_08_000000_register_enrollment_delete_permission.php', '2026_12_08_000001_register_finance_report_permissions.php'] as $migration) {
         (require database_path('migrations/'.$migration))->up();
     }
     Notification::fake();
@@ -74,12 +74,49 @@ it('denies regular users and inactive super admins', function (): void {
     $this->admin->update(['is_active' => false]);
     $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertForbidden();
     $this->postJson('/api/v1/users', [])->assertForbidden();
+    $this->putJson('/api/v1/users/'.$this->target->id.'/password', [])->assertForbidden();
+});
+
+it('allows an active super admin to assign a replacement password without storing it in the audit trail', function (): void {
+    $password = 'Replacement-password-456!';
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/password', [
+        'password' => $password,
+        'password_confirmation' => $password,
+    ])->assertOk()->assertJsonPath('message', 'A new password has been assigned.')->assertJsonMissingPath('password');
+
+    $this->target->refresh();
+    expect(Hash::check($password, $this->target->password))->toBeTrue();
+    $this->assertDatabaseHas('audit_logs', ['subject_id' => $this->target->id, 'actor_user_id' => $this->admin->id, 'action' => 'user_access.password_reset']);
+    $log = AuditLog::query()->where('action', 'user_access.password_reset')->firstOrFail();
+    expect(json_encode([$log->old_values, $log->new_values], JSON_THROW_ON_ERROR))->not->toContain($password);
+});
+
+it('validates password confirmation and prevents changing a super admin password from user control', function (): void {
+    $this->actingAs($this->admin)->putJson('/api/v1/users/'.$this->target->id.'/password', [
+        'password' => 'Replacement-password-456!',
+        'password_confirmation' => 'different-password',
+    ])->assertUnprocessable()->assertJsonValidationErrors('password');
+
+    $superAdmin = User::query()->create(['name' => 'Second Admin', 'email' => 'second-admin@example.test', 'password' => 'initial-password', 'is_active' => true, 'is_super_admin' => true]);
+    $password = 'Replacement-password-456!';
+    $this->putJson('/api/v1/users/'.$superAdmin->id.'/password', [
+        'password' => $password,
+        'password_confirmation' => $password,
+    ])->assertForbidden();
 });
 
 it('returns the database-backed hierarchy with all documented permissions exactly once', function (): void {
-    $response = $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertOk()->assertJsonCount(95, 'data.permissions')->assertJsonCount(0, 'data.missing_permission_keys');
+    $response = $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertOk()->assertJsonCount(100, 'data.permissions')->assertJsonCount(0, 'data.missing_permission_keys');
     $keys = collect($response->json('data.modules'))->flatten(1)->flatMap(fn (array $page) => collect($page['categories'])->pluck('keys')->flatten())->all();
-    expect(count($keys))->toBe(95)->and(count(array_unique($keys)))->toBe(95);
+    $enrollmentPage = collect($response->json('data.modules.academy'))->firstWhere('id', 'enrollments');
+    $revenuePage = collect($response->json('data.modules.finance'))->firstWhere('id', 'revenue');
+    $expenditurePage = collect($response->json('data.modules.finance'))->firstWhere('id', 'expenditure');
+    expect(count($keys))->toBe(100)
+        ->and(count(array_unique($keys)))->toBe(100)
+        ->and($enrollmentPage['path'])->toBe('/academy/manage/enrollments')
+        ->and($enrollmentPage['accessKeys'])->toBe(['academy.enrollment_management.view'])
+        ->and($revenuePage['accessKeys'])->toBe(['finance.revenue.view'])
+        ->and($expenditurePage['accessKeys'])->toBe(['finance.expenditure.view']);
     $this->assertDatabaseCount('user_permissions', 0);
 });
 

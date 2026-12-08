@@ -180,12 +180,23 @@ class EnrollmentOverviewSeeder extends Seeder
             'institute_id' => $instituteId,
             'code' => self::AUTO_CERTIFICATE_COURSE_CODE,
         ]);
-        $branchId = DB::table('course_branch')
+        // Enrollment must use the student's admission branch, and the course must be offered there.
+        $branchId = (int) DB::table('students')->where('id', $studentId)->value('admission_branch_id');
+        if ($branchId === 0) {
+            throw new RuntimeException('The overview student must have an admission branch.');
+        }
+        $courseBranchExists = DB::table('course_branch')
             ->where('course_id', $courseId)
-            ->orderBy('branch_id')
-            ->value('branch_id');
-        if ($branchId === null) {
-            throw new RuntimeException('The automatic certificate course must be assigned to a branch.');
+            ->where('branch_id', $branchId)
+            ->exists();
+        if (! $courseBranchExists) {
+            // This scenario needs a valid course offering at the student's own branch to enroll.
+            DB::table('course_branch')->insertOrIgnore([
+                'course_id' => $courseId,
+                'branch_id' => $branchId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
         }
         $certificateStageId = DB::table('course_stages')
             ->where('course_id', $courseId)

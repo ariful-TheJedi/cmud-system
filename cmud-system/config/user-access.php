@@ -2,6 +2,21 @@
 
 // Page-opening requirements and action grouping shared by the API and production UI.
 return [
+    'dashboard' => [
+        'name' => 'Dashboard',
+        'pages' => [
+            [
+                'id' => 'overview',
+                'name' => 'Dashboard',
+                'path' => '/dashboard',
+                'description' => 'View institute-wide dashboard metrics and activity.',
+                'access_keys' => ['dashboard.view'],
+                'categories' => [
+                    ['name' => 'Dashboard access', 'keys' => ['dashboard.view']],
+                ],
+            ],
+        ],
+    ],
     'academy' => [
         'name' => 'Academy',
         'pages' => [
@@ -70,6 +85,24 @@ return [
                             'academy.student_notifications.create',
                             'academy.student_notifications.synchronize',
                             'academy.student_notifications.mark_read',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'id' => 'enrollments',
+                'name' => 'Enrollments',
+                'path' => '/academy/manage/enrollments',
+                'description' => 'Create, review, update, and safely delete student enrollments.',
+                'access_keys' => [
+                    'academy.enrollment_management.view',
+                ],
+                'categories' => [
+                    [
+                        'name' => 'Enrollment records',
+                        'keys' => [
+                            'academy.enrollment_management.view',
+                            'academy.enrollments.delete',
                         ],
                     ],
                 ],
@@ -425,24 +458,30 @@ return [
                 'id' => 'revenue',
                 'name' => 'Student revenue',
                 'path' => '/finance/student-revenue',
-                'description' => 'This report has no dedicated permission in the current catalog. Register its permissions before assigning access.',
+                'description' => 'View the student revenue report.',
                 'access_keys' => [
-
+                    'finance.revenue.view',
                 ],
                 'categories' => [
-
+                    [
+                        'name' => 'Student revenue report',
+                        'keys' => ['finance.revenue.view'],
+                    ],
                 ],
             ],
             [
                 'id' => 'expenditure',
                 'name' => 'Institute expenditure',
                 'path' => '/finance/institute-expenditure',
-                'description' => 'This report has no dedicated permission in the current catalog. Register its permissions before assigning access.',
+                'description' => 'View the institute expenditure report.',
                 'access_keys' => [
-
+                    'finance.expenditure.view',
                 ],
                 'categories' => [
-
+                    [
+                        'name' => 'Institute expenditure report',
+                        'keys' => ['finance.expenditure.view'],
+                    ],
                 ],
             ],
         ],

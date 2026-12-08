@@ -161,7 +161,7 @@ class UserAccessService
     public function history(User $target, int $perPage = 15): array
     {
         $paginator = AuditLog::query()->where('subject_type', $target->getMorphClass())->where('subject_id', $target->id)
-            ->whereIn('action', ['user_access.created', 'user_access.updated'])->with('actor:id,name')
+            ->whereIn('action', ['user_access.created', 'user_access.updated', 'user_access.password_reset'])->with('actor:id,name')
             ->orderByDesc('id')->paginate($perPage);
 
         return [

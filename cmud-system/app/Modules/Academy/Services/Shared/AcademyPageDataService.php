@@ -5,17 +5,15 @@ namespace App\Modules\Academy\Services\Shared;
 use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
 use App\Models\Academy\MedicalCollege;
-use App\Models\Institute\Branch;
 use App\Models\Finance\PaymentMethod;
+use App\Models\Institute\Branch;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Schema;
 
 class AcademyPageDataService
 {
-    public function __construct(private readonly InstituteProfile $instituteProfile)
-    {
-    }
+    public function __construct(private readonly InstituteProfile $instituteProfile) {}
 
     /** Supply the course and branch catalog for academic availability settings. */
     public function academySettingsPageData(): array
@@ -62,13 +60,13 @@ class AcademyPageDataService
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name']);
-        $batches = Batch::query()
+        $batches = Batch::withoutGlobalScope('assigned_branches')
             ->with(['course.priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status'])
             ->whereIn('branch_id', $branches->pluck('id'))
             ->whereIn('status', ['active', 'open', 'upcoming', 'ongoing'])
             ->orderBy('starts_on')
             ->get(['id', 'course_id', 'branch_id', 'name', 'admission_opens_on', 'admission_closes_on', 'starts_on', 'status']);
-        $courseQuery = Course::query()
+        $courseQuery = Course::withoutGlobalScope('assigned_branches')
             ->where('institute_id', $this->instituteProfile->id() ?? 0)
             ->where('is_active', true)
             ->where('is_available_for_enrollment', true)

@@ -197,7 +197,7 @@ export default function ExperimentalAccess() {
     const [directoryError, setDirectoryError] = useState('');
     const [actionError, setActionError] = useState('');
     const [notice, setNotice] = useState('');
-    const [busy, setBusy] = useState<'create' | 'load' | 'save' | null>(null);
+    const [busy, setBusy] = useState<'create' | 'load' | 'save' | 'reset' | null>(null);
     const [draft, setDraft] = useState<UserAccess | null>(null);
     const [saved, setSaved] = useState<UserAccess | null>(null);
     const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -206,6 +206,10 @@ export default function ExperimentalAccess() {
     const [createError, setCreateError] = useState('');
     const [newUser, setNewUser] = useState({ name: '', email: '', password: '', password_confirmation: '' });
     const [passwordVisible, setPasswordVisible] = useState(false);
+    const [resetPassword, setResetPassword] = useState({ password: '', password_confirmation: '' });
+    const [resetPasswordVisible, setResetPasswordVisible] = useState(false);
+    const [resetPasswordError, setResetPasswordError] = useState('');
+    const [resetPasswordNotice, setResetPasswordNotice] = useState('');
     const [reviewOpen, setReviewOpen] = useState(false);
     const [leaveOpen, setLeaveOpen] = useState(false);
     const headingRef = useRef<HTMLHeadingElement>(null);
@@ -336,6 +340,21 @@ export default function ExperimentalAccess() {
         } finally { setBusy(null); }
     }
 
+    async function assignPassword(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        if (!draft) return;
+        setBusy('reset'); setResetPasswordError(''); setResetPasswordNotice('');
+        try {
+            const response = await request<{ message?: string }>(`/users/${draft.id}/password`, {
+                method: 'PUT', data: resetPassword,
+            });
+            setResetPassword({ password: '', password_confirmation: '' });
+            setResetPasswordNotice(response.data.message ?? 'A new password has been assigned.');
+            setHistory((entries) => [{ id: Date.now(), description: 'Assigned a new account password.', actor: null, created_at: new Date().toISOString() }, ...entries].slice(0, 8));
+        } catch (error) { setResetPasswordError(errorMessage(error)); }
+        finally { setBusy(null); }
+    }
+
     function closeEditor() {
         if (dirty) { setLeaveOpen(true); return; }
         setDraft(null); setSaved(null); setHistory([]); setHistoryError(''); setActionError('');
@@ -394,9 +413,22 @@ export default function ExperimentalAccess() {
                                     <fieldset className="mt-5 space-y-3"><legend className="mb-2 text-sm font-medium">Branch scope</legend><label className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800"><input type="radio" name="branch-scope" checked={draft.branch_access_mode === 'assigned'} onChange={() => update({ branch_access_mode: 'assigned' })} /><span><span className="block font-medium">Selected branches</span><span className="text-xs text-slate-500">Limit access to assigned branches.</span></span></label><label className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800"><input type="radio" name="branch-scope" checked={draft.branch_access_mode === 'all'} onChange={() => update({ branch_access_mode: 'all', branch_ids: [] })} /><span><span className="block font-medium">All branches</span><span className="text-xs text-slate-500">Include current and future branches.</span></span></label></fieldset>
                                     {draft.branch_access_mode === 'assigned' && <div className="mt-4 space-y-2">{(catalog?.branches ?? []).map((branch) => <label key={branch.id} className={`flex items-center gap-3 rounded-lg border p-3 text-sm ${branch.is_active ? 'border-slate-200 dark:border-slate-800' : 'border-slate-100 opacity-60 dark:border-slate-800'}`}><Checkbox checked={draft.branch_ids.includes(branch.id)} disabled={!branch.is_active && !draft.branch_ids.includes(branch.id)} onCheckedChange={(checked) => update({ branch_ids: checked ? [...draft.branch_ids, branch.id] : draft.branch_ids.filter((id) => id !== branch.id) })} /><span className="min-w-0 flex-1"><span className="block font-medium">{branch.name}</span><span className="text-xs text-slate-500">{branch.code}{branch.is_active ? '' : ' · inactive'}</span></span></label>)}{catalog?.branches.length === 0 && <p className="text-sm text-slate-500">No branches are configured.</p>}</div>}
                                 </section>
+                                <section className={`${panel} p-5`} aria-labelledby="assign-password-heading">
+                                    <h2 id="assign-password-heading" className="font-semibold">Assign a new password</h2>
+                                    <p className="mt-1 text-sm text-slate-500">Set a replacement password for this user. They can change it after signing in.</p>
+                                    {resetPasswordNotice && <p role="status" className="mt-3 text-sm text-emerald-700">{resetPasswordNotice}</p>}
+                                    {resetPasswordError && <p role="alert" className="mt-3 text-sm text-red-700">{resetPasswordError}</p>}
+                                    {!draft.is_super_admin && <form onSubmit={(event) => void assignPassword(event)} className="mt-4 space-y-4">
+                                        <fieldset disabled={busy === 'reset'} className="space-y-4">
+                                            <PasswordField id="assigned-password" label="New password" value={resetPassword.password} visible={resetPasswordVisible} onChange={(password) => setResetPassword({ ...resetPassword, password })} onToggle={() => setResetPasswordVisible((visible) => !visible)} />
+                                            <PasswordField id="assigned-password-confirmation" label="Confirm new password" value={resetPassword.password_confirmation} visible={resetPasswordVisible} onChange={(password_confirmation) => setResetPassword({ ...resetPassword, password_confirmation })} onToggle={() => setResetPasswordVisible((visible) => !visible)} />
+                                        </fieldset>
+                                        <Button type="submit" className={primary} disabled={busy === 'reset' || !resetPassword.password || !resetPassword.password_confirmation}>{busy === 'reset' && <LoaderCircle className="size-4 animate-spin" />}Assign password</Button>
+                                    </form>}
+                                </section>
                                 <section className={`${panel} p-5`}><h2 className="font-semibold">Recent access history</h2>{historyError ? <p role="alert" className="mt-3 text-sm text-amber-700">{historyError}</p> : history.length ? <ol className="mt-4 space-y-4">{history.map((entry) => <li key={entry.id} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700"><p className="text-sm">{entry.description}</p><p className="mt-1 text-xs text-slate-500">{entry.actor?.name ?? 'System'} · {new Date(entry.created_at).toLocaleString()}</p></li>)}</ol> : <p className="mt-3 text-sm text-slate-500">No access changes have been recorded.</p>}</section>
                             </div>
-                            <section className={`${panel} min-w-0 overflow-hidden`}><div className="border-b border-slate-200 p-5 dark:border-slate-800"><h2 className="font-semibold">Pages and permissions</h2><p className="mt-1 text-sm text-slate-500">Enable a page before selecting its actions.</p></div>{catalog && <PermissionEditor key={draft.id} permissions={draft.permission_keys} onChange={(permission_keys) => update({ permission_keys })} catalog={catalog.permissions} pagesByModule={catalog.modules} />}</section>
+                            <section className={`${panel} min-w-0 overflow-hidden`}>{catalog && <PermissionEditor key={draft.id} permissions={draft.permission_keys} onChange={(permission_keys) => update({ permission_keys })} catalog={catalog.permissions} pagesByModule={catalog.modules} />}</section>
                         </div>
                         <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 p-4 shadow-lg backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"><p role="status" className="text-sm"><span className="font-medium">{dirty ? 'Unsaved changes' : 'No unsaved changes'}</span><span className="mt-1 block text-xs text-slate-500">{draft.permission_keys.length} permissions · {draft.branch_access_mode === 'all' ? 'All branches' : `${draft.branch_ids.length} branches`}{dirty ? ` · +${added.length} / −${removed.length}` : ''}</span></p><div className="flex gap-2"><Button variant="outline" onClick={closeEditor}>Cancel</Button><Button disabled={!dirty || Boolean(busy) || !draft.can_manage_access} className={primary} onClick={() => setReviewOpen(true)}><Check className="size-4" />Review and save</Button></div></footer>
                     </>}
