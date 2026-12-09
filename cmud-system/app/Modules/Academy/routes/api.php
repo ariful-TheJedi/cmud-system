@@ -6,8 +6,10 @@ use App\Modules\Academy\Controllers\Admissions\StudentAdmissionController;
 use App\Modules\Academy\Controllers\Catalog\AcademyCatalogController;
 use App\Modules\Academy\Controllers\Certificates\CertificateOverviewController;
 use App\Modules\Academy\Controllers\Certificates\CertificateManagementController;
+use App\Modules\Academy\Controllers\ClassRoutine\ClassRoutineController;
 use App\Modules\Academy\Controllers\Communications\StudentCommunicationController;
 use App\Modules\Academy\Controllers\Communications\StudentNotificationController;
+use App\Modules\Academy\Controllers\Dashboard\DashboardOverviewController;
 use App\Modules\Academy\Controllers\Enrollments\EnrollmentController;
 use App\Modules\Academy\Controllers\Enrollments\StudentEnrollmentController;
 use App\Modules\Academy\Controllers\Students\StudentController;
@@ -29,6 +31,18 @@ require __DIR__.'/CertificateControl.php';
 
 // Every Academy API request uses the signed-in web session; action grants are enforced per route.
 Route::middleware(['web', 'auth'])->group(function (): void {
+
+// Weekly routines are persisted per institute; their class sessions live in the entries JSON column.
+Route::prefix('class-routines')->name('class-routines.')->controller(ClassRoutineController::class)->group(function (): void {
+    Route::get('', 'index')->name('index');
+    Route::post('', 'store')->name('store');
+    Route::get('{classRoutine}', 'show')->whereNumber('classRoutine')->name('show');
+    Route::put('{classRoutine}', 'update')->whereNumber('classRoutine')->name('update');
+    Route::delete('{classRoutine}', 'destroy')->whereNumber('classRoutine')->name('destroy');
+});
+
+Route::get('dashboard/overview', DashboardOverviewController::class)
+    ->middleware('permission:dashboard.view')->name('dashboard.overview');
 
 // Manage course structures and the groups, subjects, and teachers that use them.
 Route::prefix('academy-catalog')->name('academy.catalog.')->controller(AcademyCatalogController::class)->group(function (): void {

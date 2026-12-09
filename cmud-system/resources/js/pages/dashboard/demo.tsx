@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
+import { useApi, ApiRequestError } from '@/hooks/use-api';
 import {
     ArrowUpRight,
     BookOpen,
@@ -13,6 +14,17 @@ import {
 
 type Period = 'weekly' | 'monthly' | 'yearly' | 'all';
 type Point = { label: string; value: number };
+type BranchOption = { id: number; name: string };
+type DashboardSummary = {
+    ongoing_enrollments: number;
+    teachers: number;
+    institute_staff: number;
+    active_courses: number;
+    new_today: number;
+    can_view_admission_analytics: boolean;
+    can_view_revenue_analytics: boolean;
+    branches: BranchOption[];
+};
 
 const periodLabels: Array<{ key: Period; label: string }> = [
     { key: 'weekly', label: 'Weekly' },
@@ -84,41 +96,52 @@ const costs: Record<Period, Point[]> = {
     ],
 };
 
-/** Dashboard concept built with illustrative data; analytics APIs are intentionally not used. */
 export default function DemoDashboard({ canManageAccess }: { canManageAccess: boolean }) {
     const [admissionPeriod, setAdmissionPeriod] = useState<Period>('yearly');
     const [revenuePeriod, setRevenuePeriod] = useState<Period>('yearly');
+    const [admissionBranch, setAdmissionBranch] = useState('all');
+    const [revenueBranch, setRevenueBranch] = useState('all');
+    const currentDate = new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date());
+    const [summary, setSummary] = useState<DashboardSummary | null>(null);
+    const [summaryError, setSummaryError] = useState<string | null>(null);
+    const { request } = useApi();
+
+    useEffect(() => {
+        const controller = new AbortController();
+
+        request<{ data: DashboardSummary }>('/dashboard/overview', { signal: controller.signal })
+            .then(({ data }) => setSummary(data.data))
+            .catch((error: unknown) => {
+                if (error instanceof DOMException && error.name === 'AbortError') return;
+                setSummaryError(error instanceof ApiRequestError ? error.message : 'Unable to load dashboard metrics.');
+            });
+
+        return () => controller.abort();
+    }, [request]);
 
     return (
         <div className="mx-auto max-w-7xl space-y-6">
-            <header className="flex flex-wrap items-end justify-between gap-4 rounded-3xl bg-gradient-to-br from-[#102D52] via-[#123F65] to-[#176C7A] p-6 text-white shadow-lg sm:p-8">
-                <div><p className="text-xs font-semibold tracking-[0.16em] text-cyan-100 uppercase">CMUD Â· Medical training institute</p><h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1><p className="mt-2 max-w-2xl text-sm text-cyan-50/85">A clear overview of learner activity, academic capacity, and institute revenue.</p></div>
-                <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm text-cyan-50"><CalendarDays size={16} /> Academic year 2026</div>
-            </header>
-
-            <section aria-label="Institute overview" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div className="grid lg:grid-cols-[1.15fr_2fr]">
-                    <article className="flex min-h-36 items-center justify-between gap-4 bg-[#17375C] p-6 text-white sm:min-h-40 sm:p-7">
-                        <div><p className="text-base font-semibold text-blue-100 sm:text-lg">Ongoing enrollments</p><p className="mt-1 text-5xl font-bold leading-none tracking-tight tabular-nums sm:text-6xl lg:text-7xl">1,248</p><p className="mt-3 inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200"><ArrowUpRight size={13} /> 8.4% <span className="font-normal text-blue-100">compared with last year</span></p></div><span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-white/10 text-cyan-100"><GraduationCap size={27} /></span>
-                    </article>
-                    <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 sm:grid-cols-4 sm:divide-y-0">
-                        <CompactMetric label="Teachers" value="32" icon={<Users size={16} />} />
-                        <CompactMetric label="Institute staff" value="48" icon={<BriefcaseBusiness size={16} />} />
-                        <CompactMetric label="Active courses" value="18" icon={<BookOpen size={16} />} />
-                        <CompactMetric label="New today" value="12" icon={<ArrowUpRight size={16} />} helper="Enrollments" />
-                    </div>
+            <header className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#102D52] via-[#123F65] to-[#176C7A] text-white shadow-lg">
+                <div className="flex flex-wrap items-start justify-between gap-4 p-6 sm:p-8">
+                    <div><p className="text-xs font-semibold tracking-[0.16em] text-cyan-100 uppercase">CMUD Â· Medical training institute</p><h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1><p className="mt-2 max-w-2xl text-sm text-cyan-50/85">A clear overview of learner activity, academic capacity, and institute revenue.</p></div>
+                    <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm text-cyan-50"><CalendarDays size={16} /> {currentDate}</div>
                 </div>
-            </section>
+                <div className="grid grid-cols-2 border-t border-white/15 sm:grid-cols-3 lg:grid-cols-5">
+                    <HeaderMetric label="Ongoing enrollments" value={summary?.ongoing_enrollments.toLocaleString() ?? '—'} icon={<GraduationCap size={17} />} detail={summaryError ?? (summary ? 'Currently enrolled or ongoing' : 'Loading live metrics…')} prominent />
+                    <HeaderMetric label="Teachers" value={summary?.teachers.toLocaleString() ?? '—'} icon={<Users size={16} />} />
+                    <HeaderMetric label="Institute staff" value={summary?.institute_staff.toLocaleString() ?? '—'} icon={<BriefcaseBusiness size={16} />} />
+                    <HeaderMetric label="Active courses" value={summary?.active_courses.toLocaleString() ?? '—'} icon={<BookOpen size={16} />} />
+                    <HeaderMetric label="New today" value={summary?.new_today.toLocaleString() ?? '—'} icon={<ArrowUpRight size={16} />} detail="Enrollments" />
+                </div>
+            </header>
+            {(summary?.can_view_admission_analytics || summary?.can_view_revenue_analytics) && <section aria-label="Analytics overview" className="flex flex-wrap items-center justify-between gap-3">
+                <div><h2 className="text-lg font-semibold text-[#17375C]">Institute analytics</h2><p className="mt-1 text-sm text-slate-500">Review the analytics available to your account.</p></div>
+            </section>}
 
-            <section aria-label="Analytics overview" className="flex flex-wrap items-center justify-between gap-3">
-                <div><h2 className="text-lg font-semibold text-[#17375C]">Institute analytics</h2><p className="mt-1 text-sm text-slate-500">Review admission and collected revenue trends over time.</p></div>
+            <section className="grid gap-5" aria-label="Admission and revenue analytics">
+                {summary?.can_view_admission_analytics && <TrendChart title="Admission analytics" description="New student admissions" data={admissions[admissionPeriod]} color="#087F8C" gradientId="admission-fill" formatValue={(value) => value.toLocaleString()} period={admissionPeriod} onPeriodChange={setAdmissionPeriod} change="12.6%" branches={summary.branches} branchId={admissionBranch} onBranchChange={setAdmissionBranch} />}
+                {summary?.can_view_revenue_analytics && <TrendChart title="Revenue analytics" description="Student payments and total institute costs" data={revenue[revenuePeriod]} secondaryData={costs[revenuePeriod]} color="#4169B2" secondaryColor="#D9873F" gradientId="revenue-fill" formatValue={formatCompactCurrency} period={revenuePeriod} onPeriodChange={setRevenuePeriod} change="9.2%" currency branches={summary.branches} branchId={revenueBranch} onBranchChange={setRevenueBranch} />}
             </section>
-
-            <section className="grid gap-5" aria-label="Admission and revenue charts">
-                <TrendChart title="Admission analytics" description="New student admissions" data={admissions[admissionPeriod]} color="#087F8C" gradientId="admission-fill" formatValue={(value) => value.toLocaleString()} period={admissionPeriod} onPeriodChange={setAdmissionPeriod} change="12.6%" />
-                <TrendChart title="Revenue analytics" description="Student payments and total institute costs" data={revenue[revenuePeriod]} secondaryData={costs[revenuePeriod]} color="#4169B2" secondaryColor="#D9873F" gradientId="revenue-fill" formatValue={formatCompactCurrency} period={revenuePeriod} onPeriodChange={setRevenuePeriod} change="9.2%" currency />
-            </section>
-
             {canManageAccess && (
                 <section aria-label="Administration" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                     <div className="flex flex-wrap items-center justify-between gap-4">
@@ -136,16 +159,16 @@ export default function DemoDashboard({ canManageAccess }: { canManageAccess: bo
                 </section>
             )}
 
-            <p className="text-center text-xs text-slate-400">Dashboard preview uses illustrative sample figures.</p>
+            <p className="text-center text-xs text-slate-400">Header metrics reflect current institute records. Chart figures are illustrative until analytics endpoints are available.</p>
         </div>
     );
 }
 
-function CompactMetric({ label, value, icon, helper }: { label: string; value: string; icon: React.ReactNode; helper?: string }) {
-    return <article className="flex min-h-24 flex-col justify-center p-4 sm:px-3 sm:py-4"><div className="flex items-center gap-2 text-slate-500"><span className="text-[#087586]">{icon}</span><p className="text-[11px] font-medium leading-tight">{label}</p></div><p className="mt-2 text-2xl font-bold tracking-tight text-[#17375C] tabular-nums">{value}</p>{helper && <p className="text-[10px] text-slate-400">{helper}</p>}</article>;
+function HeaderMetric({ label, value, icon, detail, prominent = false }: { label: string; value: string; icon: React.ReactNode; detail?: string; prominent?: boolean }) {
+    return <article className={`flex min-h-24 flex-col justify-center border-t border-white/10 px-5 py-4 sm:border-t-0 sm:border-l sm:border-white/15 ${prominent ? 'col-span-2 sm:col-span-1' : ''}`}><div className="flex items-center gap-2 text-cyan-100"><span>{icon}</span><p className="text-xs font-medium leading-tight">{label}</p></div><p className={`mt-2 font-bold tracking-tight text-white tabular-nums ${prominent ? "text-3xl sm:text-4xl" : "text-2xl"}`}>{value}</p>{detail && <p className="mt-1 text-[10px] text-cyan-50/75">{detail}</p>}</article>;
 }
 
-function TrendChart({ title, description, data, secondaryData, color, secondaryColor = '#D9873F', gradientId, formatValue, period, onPeriodChange, change, currency = false }: { title: string; description: string; data: Point[]; secondaryData?: Point[]; color: string; secondaryColor?: string; gradientId: string; formatValue: (value: number) => string; period: Period; onPeriodChange: (period: Period) => void; change: string; currency?: boolean }) {
+function TrendChart({ title, description, data, secondaryData, color, secondaryColor = '#D9873F', gradientId, formatValue, period, onPeriodChange, change, currency = false, branches, branchId, onBranchChange }: { title: string; description: string; data: Point[]; secondaryData?: Point[]; color: string; secondaryColor?: string; gradientId: string; formatValue: (value: number) => string; period: Period; onPeriodChange: (period: Period) => void; change: string; currency?: boolean; branches: BranchOption[]; branchId: string; onBranchChange: (branchId: string) => void }) {
     const width = 1200;
     const height = 380;
     const left = 76;
@@ -173,7 +196,7 @@ function TrendChart({ title, description, data, secondaryData, color, secondaryC
 
     return (
         <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6"><div><h3 className="font-semibold text-[#17375C]">{title}</h3><p className="mt-1 text-xs text-slate-500">{description} Â· {rangeName(period)}</p><div className="mt-3 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={`${title} time range`}>{periodLabels.map((option) => <button key={option.key} type="button" onClick={() => onPeriodChange(option.key)} aria-pressed={period === option.key} className={`rounded-md px-2 py-1.5 text-[10px] font-semibold transition ${period === option.key ? 'bg-white text-[#17375C] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{option.label}</button>)}</div></div><div className="text-right"><p className="text-xs text-slate-500">{currency ? 'Collected' : 'New admissions'}</p><p className="mt-1 text-lg font-bold text-[#17375C] tabular-nums">{currency ? formatCompactCurrency(data.reduce((sum, point) => sum + point.value, 0)) : data.reduce((sum, point) => sum + point.value, 0).toLocaleString()}</p><p className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700"><ArrowUpRight size={12} /> {change} <span className="font-normal text-slate-400">vs previous period</span></p></div></header>
+            <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6"><div><h3 className="font-semibold text-[#17375C]">{title}</h3><p className="mt-1 text-xs text-slate-500">{description} Â· {rangeName(period)}</p><div className="mt-3 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={`${title} time range`}>{periodLabels.map((option) => <button key={option.key} type="button" onClick={() => onPeriodChange(option.key)} aria-pressed={period === option.key} className={`rounded-md px-2 py-1.5 text-[10px] font-semibold transition ${period === option.key ? 'bg-white text-[#17375C] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{option.label}</button>)}</div></div><div className="flex flex-col items-start gap-3 text-left sm:items-end sm:text-right"><div><p className="text-xs text-slate-500">{currency ? 'Collected' : 'New admissions'}</p><p className="mt-1 text-lg font-bold text-[#17375C] tabular-nums">{currency ? formatCompactCurrency(data.reduce((sum, point) => sum + point.value, 0)) : data.reduce((sum, point) => sum + point.value, 0).toLocaleString()}</p><p className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700"><ArrowUpRight size={12} /> {change} <span className="font-normal text-slate-400">vs previous period</span></p></div><label className="flex items-center gap-2 text-[11px] font-medium text-slate-500">Branch<select value={branchId} onChange={(event) => onBranchChange(event.target.value)} className="min-h-8 max-w-48 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-[#17375C] shadow-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"><option value="all">All accessible branches</option>{branches.map((branch) => <option key={branch.id} value={String(branch.id)}>{branch.name}</option>)}</select></label></div></header>
             <div className="px-3 pb-4 pt-3 sm:px-5">
                 <div className="h-[360px] w-full sm:h-[400px] lg:h-[440px]">
                     <svg viewBox={`0 0 ${width} ${height}`} className="h-full w-full overflow-visible" role="img" aria-label={`${title} line chart`}>

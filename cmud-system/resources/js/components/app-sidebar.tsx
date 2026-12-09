@@ -80,11 +80,11 @@ export function AppSidebar() {
     ];
     return (
         <>
-        <SidebarTrigger className="fixed top-[calc(var(--app-header-height,0px)+1rem)] left-2 z-20 size-8 rounded-lg border border-slate-200 bg-white shadow-sm md:hidden" />
+        <SidebarTrigger className="fixed top-[calc(var(--app-header-height,0px)+1rem)] left-2 z-20 size-8 rounded-lg border border-slate-200 bg-white shadow-sm md:hidden print:hidden" />
         <Sidebar
             collapsible="icon"
             variant="inset"
-            className="top-[var(--app-header-height,0px)] h-[calc(100svh-var(--app-header-height,0px))] 2xl:left-[calc((100vw-96rem)/2)]"
+            className="top-[var(--app-header-height,0px)] h-[calc(100svh-var(--app-header-height,0px))] 2xl:left-[calc((100vw-96rem)/2)] print:hidden"
         >
             <SidebarHeader className="flex-row items-center justify-between border-b border-slate-200 px-3 py-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 dark:border-slate-800">
                 <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase group-data-[collapsible=icon]:hidden">Navigation</span>

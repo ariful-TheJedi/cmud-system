@@ -22,6 +22,7 @@ import SubjectsPage from './pages/academy/management/subjects';
 import TeachersPage from './pages/academy/management/teachers';
 import InstituteSettings from './pages/settings/institute';
 import ClassRoutine from './pages/academy/class-routine';
+import ClassRoutineArchive from './pages/academy/class-routine-archive';
 import FinanceControl from './pages/settings/finance-control';
 import StuffPage from './pages/stuff';
 import Login from './pages/auth/login';
@@ -60,6 +61,7 @@ const pages = {
     'academy/management/teachers': TeachersPage,
     'settings/institute': InstituteSettings,
     'academy/class-routine': ClassRoutine,
+    'academy/class-routine-archive': ClassRoutineArchive,
     'settings/finance-control': FinanceControl,
     'inventory/index': Inventory,
     'settings/user-control/index': UserControl,

@@ -13,6 +13,8 @@ return [
                 'access_keys' => ['dashboard.view'],
                 'categories' => [
                     ['name' => 'Dashboard access', 'keys' => ['dashboard.view']],
+                    ['name' => 'Admission analytics', 'keys' => ['dashboard.admission_analytics.view']],
+                    ['name' => 'Revenue analytics', 'keys' => ['dashboard.revenue_analytics.view']],
                 ],
             ],
         ],

@@ -43,6 +43,7 @@ class AcademyFoundationSeeder extends Seeder
             $this->call([
                 CoreAcademySeeder::class,
                 AcademyVolumeSeeder::class,
+                ClassRoutineDemoSeeder::class,
             ]);
         });
     }

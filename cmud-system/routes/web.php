@@ -52,6 +52,14 @@ Route::middleware(['auth'])->group(function (): void {
         ->middleware('page-access:academy,routine')
         ->name('academy.class-routine');
 
+    Route::redirect('/academy/class-routine/published', '/academy/class-routine/archive')
+        ->middleware('page-access:academy,routine')
+        ->name('academy.class-routine.published');
+
+    Route::inertia('/academy/class-routine/archive', 'academy/class-routine-archive')
+        ->middleware('page-access:academy,routine')
+        ->name('academy.class-routine.archive');
+
     // Student billing consumes the enrollment-scoped Finance API; institute billing has its own workspace.
     Route::redirect('/billings', '/billings/student-bill')->name('billings.index');
     Route::inertia('/billings/student-bill', 'billings/student-bill')->middleware('page-access:finance,student-payments')->name('billings.student-bill');

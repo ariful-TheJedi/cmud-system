@@ -1,0 +1,38 @@
+[
+  {
+    "id": 9201,
+    "date": "2026-12-07",
+    "routine_type": "course",
+    "course_name": "Certificate in Medical Ultrasound",
+    "class_topic": "Ultrasound physics and instrumentation",
+    "theory": { "room_number": "201", "start_time": "09:00", "end_time": "10:30", "teacher": "Dr. Farhana Islam", "patient": "" },
+    "practical": { "room_number": "Ultrasound Lab", "start_time": "11:00", "end_time": "12:30", "teacher": "Dr. Farhana Islam", "patient": "Abdominal scan practice" }
+  },
+  {
+    "id": 9202,
+    "date": "2026-12-09",
+    "routine_type": "all_classes",
+    "course_name": "Diploma in Medical Technology",
+    "class_topic": "Patient care fundamentals",
+    "theory": { "room_number": "105", "start_time": "10:00", "end_time": "11:30", "teacher": "Nusrat Jahan", "patient": "" },
+    "practical": { "room_number": "Skills Lab", "start_time": "12:00", "end_time": "13:00", "teacher": "Nusrat Jahan", "patient": "Vital signs practice" }
+  },
+  {
+    "id": 9203,
+    "date": "2026-12-10",
+    "routine_type": "course",
+    "course_name": "Certificate in Medical Ultrasound",
+    "class_topic": "Abdominal sonography",
+    "theory": { "room_number": "201", "start_time": "09:00", "end_time": "10:30", "teacher": "Dr. Mahmud Hasan", "patient": "" },
+    "practical": { "room_number": "Ultrasound Lab", "start_time": "11:00", "end_time": "12:30", "teacher": "Dr. Mahmud Hasan", "patient": "Liver and gallbladder scanning" }
+  },
+  {
+    "id": 9204,
+    "date": "2026-12-11",
+    "routine_type": "all_classes",
+    "course_name": "Diploma in Medical Technology",
+    "class_topic": "Clinical laboratory safety",
+    "theory": { "room_number": "105", "start_time": "09:00", "end_time": "10:00", "teacher": "Rezaul Karim", "patient": "" },
+    "practical": { "room_number": "Lab 2", "start_time": "10:30", "end_time": "12:00", "teacher": "Rezaul Karim", "patient": "" }
+  }
+]

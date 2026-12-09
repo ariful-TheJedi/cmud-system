@@ -35,7 +35,7 @@ export function AppTopHeader() {
 
     return (
         <>
-            <header ref={headerRef} className="sticky top-0 z-30 flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-3 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-950">
+            <header ref={headerRef} className="sticky top-0 z-30 flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-3 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-950 print:hidden">
                 <Link href={dashboard()} className="shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-teal-600" aria-label="CMUD home">
                     <img src={branding?.logo_url ?? '/apple-touch-icon.png'} alt={`${branding?.name ?? 'CMUD'} logo`} className="size-10 object-contain" />
                 </Link>

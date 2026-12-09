@@ -3,6 +3,7 @@
 namespace App\Models\Institute;
 
 use App\Models\Academy\CertificateTemplate;
+use App\Models\Academy\ClassRoutine;
 use App\Models\Academy\CommunicationGroup;
 use App\Models\Academy\Course;
 use App\Models\Academy\Student;
@@ -79,6 +80,12 @@ class Institute extends Model
     public function certificateTemplates(): HasMany
     {
         return $this->hasMany(CertificateTemplate::class);
+    }
+
+    /** @return HasMany<ClassRoutine, $this> */
+    public function classRoutines(): HasMany
+    {
+        return $this->hasMany(ClassRoutine::class);
     }
 
     public function communicationGroups(): HasMany
