@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use App\Models\Academy\Course;
 use App\Models\Academy\Enrollment;
@@ -13,6 +13,10 @@ use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\Support\EnrollmentTuition;
 use Tests\TestCase;
 
@@ -28,6 +32,7 @@ function studentPaymentApiFixture(): array
     $enrollment = Enrollment::query()->create(['enrollment_code' => 'SPE-'.fake()->unique()->numerify('####'), 'student_id' => $student->id, 'course_id' => $course->id, 'branch_id' => $branch->id, 'enrollment_date' => now()->toDateString(), 'expected_completion_on' => now()->addYear()->toDateString(), 'completion_deadline_on' => now()->addMonths(15)->toDateString(), 'status' => 'ongoing', 'is_active' => true]);
     EnrollmentTuition::set(['enrollment_id' => $enrollment->id, 'tuition_number' => 'SPT-'.fake()->unique()->numerify('####'), 'original_amount' => '1000.00', 'waiver_amount' => '100.00', 'issued_on' => now()->toDateString(), 'status' => 'issued']);
     $user = User::query()->create(['name' => 'Student Billing Operator', 'email' => fake()->unique()->safeEmail(), 'password' => 'password', 'is_active' => true, 'branch_id' => $branch->id]);
+    DB::table('user_branches')->insert(['user_id' => $user->id, 'branch_id' => $branch->id]);
     $enrollment->update(['tuition_waiver_approved_by' => $user->id, 'tuition_waiver_approved_at' => now()]);
     $enrollment->refresh();
     $cash = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'sp_cash', 'name' => 'Cash', 'is_active' => true]);
@@ -48,6 +53,29 @@ function studentPaymentPayload(array $fixture, array $overrides = []): array
         'payment_method_id' => $fixture['cash']->id,
         'idempotency_key' => (string) Illuminate\Support\Str::uuid(),
     ], $overrides);
+}
+
+/** Stub bKash's token grant and completed-transaction lookup for server-side verification. */
+function fakeStudentPaymentBkashVerification(string $trxId, string $amount, array $transactionOverrides = []): void
+{
+    Cache::flush();
+    Config::set('services.bkash', [
+        'base_url' => 'https://tokenized.sandbox.bka.sh/v1.2.0-beta',
+        'app_key' => 'test-app-key',
+        'app_secret' => 'test-app-secret',
+        'username' => 'test-username',
+        'password' => 'test-password',
+    ]);
+    Http::fake([
+        '*/checkout/token/grant' => Http::response(['id_token' => 'test-token', 'expires_in' => 3600]),
+        '*/checkout/payment/search/*' => Http::response(array_merge([
+            'statusCode' => '0000',
+            'trxID' => $trxId,
+            'amount' => $amount,
+            'currency' => 'BDT',
+            'transactionStatus' => 'Completed',
+        ], $transactionOverrides)),
+    ]);
 }
 
 it('rejects tuition collection when the enrollment has no fixed course fee', function (): void {
@@ -118,23 +146,25 @@ it('caps cumulative payments at the discounted fee and preserves full-payment re
     expect((float) StudentTuitionPayment::query()->sum('amount'))->toBe(900.0);
 });
 
-it('reserves pending mobile payments in the limit and releases rejected payments', function (): void {
+it('verifies mobile payments before counting confirmed tuition receipts toward the limit', function (): void {
     $fixture = studentPaymentApiFixture();
     $this->actingAs($fixture['user']);
     $mobile = studentPaymentPayload($fixture, [
         'amount' => '600.00', 'payment_method_id' => $fixture['mobile']->id,
-        'transaction_reference' => 'LIMIT-BKASH-01', 'payer_phone' => '01700000000',
+        'transaction_reference' => 'LIMITBKASH01', 'payer_phone' => '01700000000',
     ]);
-    $this->postJson('/api/v1/student-payments/tuition', $mobile)->assertCreated()->assertJsonPath('data.status', 'pending');
+    fakeStudentPaymentBkashVerification('LIMITBKASH01', '600.00');
+    $this->postJson('/api/v1/student-payments/tuition', $mobile)->assertCreated()->assertJsonPath('data.status', 'confirmed');
     foreach ([$fixture['cash']->id, $fixture['mobile']->id] as $methodId) {
         $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, [
             ...$mobile, 'amount' => '300.01', 'payment_method_id' => $methodId,
             'idempotency_key' => (string) Illuminate\Support\Str::uuid(),
         ]))->assertUnprocessable()->assertJsonValidationErrors('amount');
     }
-    $pending = StudentTuitionPayment::query()->firstOrFail();
-    expect($pending->verified_at)->toBeNull();
-    $pending->update(['status' => 'rejected']);
+    $verified = StudentTuitionPayment::query()->firstOrFail();
+    expect($verified->verified_at)->not->toBeNull()
+        ->and($verified->verification_method)->toBe('bkash_api');
+    $verified->update(['status' => 'rejected']);
     $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, ['amount' => '900.00']))->assertCreated();
 });
 
@@ -202,7 +232,7 @@ it('lists selectable tuition enrollment and records cash against the explicitly 
         ->and($otherEnrollment->exists)->toBeTrue();
 });
 
-it('keeps mobile banking receipts pending and enforces transaction and payer fields', function (): void {
+it('requires a matching server-verified bKash transaction before creating tuition payment', function (): void {
     $fixture = studentPaymentApiFixture();
     $payload = studentPaymentPayload($fixture, ['payment_method_id' => $fixture['mobile']->id]);
     $verifiedDetails = $payload + [
@@ -212,12 +242,16 @@ it('keeps mobile banking receipts pending and enforces transaction and payer fie
 
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', $payload)
         ->assertUnprocessable()->assertJsonValidationErrors(['transaction_reference', 'payer_phone']);
+    fakeStudentPaymentBkashVerification('BK123456', '100.00');
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', $verifiedDetails)
-        ->assertCreated()->assertJsonPath('data.status', 'pending');
+        ->assertCreated()->assertJsonPath('data.status', 'confirmed');
 
     $payment = StudentTuitionPayment::query()->firstOrFail();
-    expect($payment->verified_at)->toBeNull()
-        ->and($payment->verified_by)->toBeNull()
+    expect($payment->verified_at)->not->toBeNull()
+        ->and($payment->verified_by)->toBe($fixture['user']->id)
+        ->and($payment->verification_method)->toBe('bkash_api')
+        ->and($payment->verification_reference)->toBe('BK123456')
+        ->and($payment->verification_response['valid'])->toBeTrue()
         ->and($payment->financial_account_id)->toBeNull();
 });
 
@@ -235,24 +269,66 @@ it('creates other bill and payment atomically and replays the same receipt key',
         ->and(StudentExpensePayment::query()->firstOrFail()->financial_account_id)->toBeNull();
 });
 
-it('records bKash other-expense payments as pending without a receiving account', function (): void {
+it('verifies bKash other-expense payments before creating the bill and receipt', function (): void {
     $fixture = studentPaymentApiFixture();
     $payload = studentPaymentPayload($fixture, [
         'student_expense_type_id' => $fixture['item']->id,
         'payment_method_id' => $fixture['mobile']->id,
         'amount' => '200.00',
-        'transaction_reference' => 'BK-EXP-123',
+        'transaction_reference' => 'BKEXP123',
         'payer_phone' => '01700000000',
     ]);
 
+    fakeStudentPaymentBkashVerification('BKEXP123', '200.00');
     $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/other-expenses', $payload)
-        ->assertCreated()->assertJsonPath('data.payment.status', 'pending');
+        ->assertCreated()->assertJsonPath('data.payment.status', 'confirmed');
 
     $payment = StudentExpensePayment::query()->firstOrFail();
     expect($payment->financial_account_id)->toBeNull()
-        ->and($payment->verified_at)->toBeNull()
-        ->and($payment->transaction_reference)->toBe('BK-EXP-123')
+        ->and($payment->verified_at)->not->toBeNull()
+        ->and($payment->verification_method)->toBe('bkash_api')
+        ->and($payment->transaction_reference)->toBe('BKEXP123')
         ->and($payment->payer_phone)->toBe('01700000000');
+});
+
+it('does not create a tuition payment when bKash rejects the transaction ID', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $payload = studentPaymentPayload($fixture, [
+        'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'UNKNOWNTRX',
+        'payer_phone' => '01700000000',
+    ]);
+    fakeStudentPaymentBkashVerification('UNKNOWNTRX', '100.00', [
+        'statusCode' => '2029',
+        'statusMessage' => 'Transaction not found',
+        'trxID' => null,
+        'amount' => null,
+        'transactionStatus' => null,
+    ]);
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', $payload)
+        ->assertUnprocessable()->assertJsonValidationErrors('transaction_reference');
+
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+    expect($fixture['enrollment']->fresh()->getRawOriginal('status'))->toBe('ongoing');
+});
+
+it('does not create an expense bill or receipt when bKash amount does not match', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $payload = studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id,
+        'payment_method_id' => $fixture['mobile']->id,
+        'amount' => '200.00',
+        'transaction_reference' => 'BKEXPMISMATCH',
+        'payer_phone' => '01700000000',
+    ]);
+    fakeStudentPaymentBkashVerification('BKEXPMISMATCH', '199.00');
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/other-expenses', $payload)
+        ->assertUnprocessable()->assertJsonValidationErrors('amount');
+
+    $this->assertDatabaseCount('student_expenses', 0);
+    $this->assertDatabaseCount('student_other_payments', 0);
 });
 
 it('searches both receipt sources by name and payment date while applying branch scope before pagination', function (): void {

@@ -48,9 +48,13 @@ Route::middleware(['auth'])->group(function (): void {
         ->middleware('page-access:academy,certificates')
         ->name('academy.certificates');
 
-    Route::inertia('/academy/class-routine', 'academy/class-routine')
+    Route::redirect('/academy/class-routine', '/academy/class-routine/archive')
         ->middleware('page-access:academy,routine')
         ->name('academy.class-routine');
+
+    Route::inertia('/academy/class-routine/editor', 'academy/class-routine')
+        ->middleware('page-access:academy,routine')
+        ->name('academy.class-routine.editor');
 
     Route::redirect('/academy/class-routine/published', '/academy/class-routine/archive')
         ->middleware('page-access:academy,routine')

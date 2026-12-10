@@ -42,6 +42,8 @@ class ClassRoutineService
     public function create(array $data, ?int $userId): ClassRoutine
     {
         $this->validateEntries($data);
+        // New routines always enter the archive as drafts; publication is a separate archive action.
+        $data['status'] = 'draft';
 
         return DB::transaction(function () use ($data, $userId): ClassRoutine {
             $data['institute_id'] = $this->instituteProfile->requireCurrent()->id;
@@ -60,6 +62,9 @@ class ClassRoutineService
 
         return DB::transaction(function () use ($id, $data): ClassRoutine {
             $routine = $this->scopedQuery()->lockForUpdate()->findOrFail($id);
+            // Published routines are immutable in status. A draft can be published from the archive,
+            // while routine editor saves preserve whichever status was already stored.
+            $data['status'] = $routine->status === 'published' ? 'published' : ($data['status'] === 'published' ? 'published' : 'draft');
             $this->assertNoDuplicate($data['start_date'], $data['routine_type'], $data['status'], $routine->id);
             $data['published_at'] = $data['status'] === 'published'
                 ? ($routine->status === 'published' ? $routine->published_at : now())

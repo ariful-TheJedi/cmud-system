@@ -308,6 +308,29 @@ it looks cleaner) i hope u understannd
  payment request -> bakennd take request -> bakash api -> respose to system -> verify the payment with bkash response -> return a respose to ui -> send the data to system api -> system verify the payment then enrty to database -> return a success ro failurerespose.
 
 
+01929918378
+otp 123456
+pin 12121
+
+TR0011SXAxFXE1796901030660
+trx: DLA90QK58P
+1000 tk
+
+TR0011ioThciC1796901418721
+trx: DLA40QK59Y
+1500.00
+
+
+TR0011kpx7BxM1796901547034
+DLA20QK5AQ
+500
+
+
+
+
+
+
+
 
 
 4. Dashborad

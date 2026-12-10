@@ -13,6 +13,7 @@ use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Security\User;
 use App\Support\Access\BranchAccess;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
+use App\Modules\Finance\MobileBanking\Bkash\BkashPaymentService;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -144,6 +145,8 @@ class StudentPaymentService
                 'verification_method' => $verification['method'],
                 'verified_at' => $verification['at'],
                 'verified_by' => $verification['by'],
+                'verification_reference' => $verification['reference'] ?? null,
+                'verification_response' => $verification['response'] ?? null,
                 'recorded_by' => $user->getAuthIdentifier(),
                 'notes' => $data['notes'] ?? null,
             ]);
@@ -226,6 +229,8 @@ class StudentPaymentService
                 'verification_method' => $verification['method'],
                 'verified_at' => $verification['at'],
                 'verified_by' => $verification['by'],
+                'verification_reference' => $verification['reference'] ?? null,
+                'verification_response' => $verification['response'] ?? null,
                 'recorded_by' => $user->getAuthIdentifier(),
                 'notes' => $data['notes'] ?? null,
             ]);
@@ -369,7 +374,7 @@ class StudentPaymentService
             ->orderByDesc('effective_from')->orderByDesc('version_number')->first();
     }
 
-    /** Record cash as confirmed and mobile banking as pending manual verification. */
+    /** Confirm cash directly and require server-side bKash verification for mobile receipts. */
     private function paymentMethodStatus(Enrollment $enrollment, array $data, User $user): array
     {
         $method = PaymentMethod::query()
@@ -399,12 +404,48 @@ class StudentPaymentService
         }
 
         if ($isCash) {
-            return [$method, null, 'confirmed', ['method' => 'manual', 'at' => now(), 'by' => $user->getAuthIdentifier()]];
+            return [$method, null, 'confirmed', ['method' => 'manual', 'at' => now(), 'by' => $user->getAuthIdentifier(), 'reference' => null, 'response' => null]];
         }
 
-        // The payment gateway is not integrated yet, so no ledger account is needed to
-        // record the submitted bKash transaction details for later verification.
-        return [$method, null, 'pending', ['method' => null, 'at' => null, 'by' => null]];
+        $transactionReference = (string) $data['transaction_reference'];
+        if (preg_match('/^[A-Za-z0-9]{1,32}$/', $transactionReference) !== 1) {
+            throw ValidationException::withMessages([
+                'transaction_reference' => 'Enter a valid bKash transaction ID using up to 32 letters or numbers.',
+            ]);
+        }
+
+        $alreadyRecorded = DB::table('student_tuition_payments')
+            ->where('transaction_reference', $transactionReference)
+            ->exists()
+            || DB::table('student_other_payments')
+                ->where('transaction_reference', $transactionReference)
+                ->exists();
+
+        if ($alreadyRecorded) {
+            throw ValidationException::withMessages([
+                'transaction_reference' => 'This bKash transaction ID has already been used for another payment.',
+            ]);
+        }
+
+        // Recheck with bKash on the server immediately before persistence. A failed
+        // lookup or any mismatch aborts the enclosing database transaction.
+        $verificationResult = app(BkashPaymentService::class)->verifyTransaction(
+            $transactionReference,
+            (string) $data['amount'],
+        );
+
+        if (! $verificationResult['valid']) {
+            $field = $verificationResult['reason'] === 'amount_mismatch' ? 'amount' : 'transaction_reference';
+            throw ValidationException::withMessages([$field => $verificationResult['message']]);
+        }
+
+        return [$method, null, 'confirmed', [
+            'method' => 'bkash_api',
+            'at' => now(),
+            'by' => $user->getAuthIdentifier(),
+            'reference' => $verificationResult['verification']['trx_id'],
+            'response' => $verificationResult,
+        ]];
     }
 
     /** Stable keyed receipt numbers provide a unique idempotency record without schema changes. */

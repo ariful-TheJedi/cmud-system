@@ -10,7 +10,7 @@ use App\Http\Middleware\RequireBillingBranch;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/../InstituteBillingControl/Routes/api.php';
-require __DIR__.'/../MobileBanking/Bkash/Routes/api.php';
+require __DIR__.'/../MobileBanking/Bkash/routes.php';
 
 // Account details have their own endpoints; transfer workflows remain separate for future use.
 Route::prefix('financial-accounts')->name('financial-accounts.')->middleware(['web', 'auth'])

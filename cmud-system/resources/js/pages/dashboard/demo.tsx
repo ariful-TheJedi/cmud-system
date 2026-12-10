@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+ï»¿import { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import { useApi, ApiRequestError } from '@/hooks/use-api';
 import {
@@ -127,11 +127,11 @@ export default function DemoDashboard({ canManageAccess }: { canManageAccess: bo
                     <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm text-cyan-50"><CalendarDays size={16} /> {currentDate}</div>
                 </div>
                 <div className="grid grid-cols-2 border-t border-white/15 sm:grid-cols-3 lg:grid-cols-5">
-                    <HeaderMetric label="Ongoing enrollments" value={summary?.ongoing_enrollments.toLocaleString() ?? '—'} icon={<GraduationCap size={17} />} detail={summaryError ?? (summary ? 'Currently enrolled or ongoing' : 'Loading live metrics…')} prominent />
-                    <HeaderMetric label="Teachers" value={summary?.teachers.toLocaleString() ?? '—'} icon={<Users size={16} />} />
-                    <HeaderMetric label="Institute staff" value={summary?.institute_staff.toLocaleString() ?? '—'} icon={<BriefcaseBusiness size={16} />} />
-                    <HeaderMetric label="Active courses" value={summary?.active_courses.toLocaleString() ?? '—'} icon={<BookOpen size={16} />} />
-                    <HeaderMetric label="New today" value={summary?.new_today.toLocaleString() ?? '—'} icon={<ArrowUpRight size={16} />} detail="Enrollments" />
+                    <HeaderMetric label="Ongoing enrollments" value={summary?.ongoing_enrollments.toLocaleString() ?? 'ï¿½'} icon={<GraduationCap size={17} />} detail={summaryError ?? (summary ? 'Currently enrolled or ongoing' : 'Loading live metricsï¿½')} prominent />
+                    <HeaderMetric label="Teachers" value={summary?.teachers.toLocaleString() ?? 'ï¿½'} icon={<Users size={16} />} />
+                    <HeaderMetric label="Institute staff" value={summary?.institute_staff.toLocaleString() ?? 'ï¿½'} icon={<BriefcaseBusiness size={16} />} />
+                    <HeaderMetric label="Active courses" value={summary?.active_courses.toLocaleString() ?? 'ï¿½'} icon={<BookOpen size={16} />} />
+                    <HeaderMetric label="New today" value={summary?.new_today.toLocaleString() ?? 'ï¿½'} icon={<ArrowUpRight size={16} />} detail="Enrollments" />
                 </div>
             </header>
             {(summary?.can_view_admission_analytics || summary?.can_view_revenue_analytics) && <section aria-label="Analytics overview" className="flex flex-wrap items-center justify-between gap-3">
