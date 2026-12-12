@@ -11,19 +11,72 @@ use App\Models\Finance\StudentExpensePriceVersion;
 use App\Models\Finance\StudentExpenseType;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Security\User;
-use App\Support\Access\BranchAccess;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use App\Modules\Finance\MobileBanking\Bkash\BkashPaymentService;
+use App\Support\Access\BranchAccess;
+use Closure;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** Own student billing calculations, branch filtering, and receipt transactions. */
 class StudentPaymentService
 {
+    private bool $holdsBkashProcessingLock = false;
+
+    /**
+     * Serialize mobile receipts across both ledgers. Call this outside the outer
+     * transaction when a workflow also creates an enrollment, so commit precedes release.
+     * All payment workers must share the same cache store for this lock to coordinate them.
+     *
+     * @template T
+     *
+     * @param  array<string, mixed>  $data
+     * @param  Closure(): T  $process
+     * @return T
+     */
+    public function withPaymentProcessingLock(array $data, Closure $process): mixed
+    {
+        if ($this->holdsBkashProcessingLock) {
+            return $process();
+        }
+
+        $method = PaymentMethod::query()->whereKey($data['payment_method_id'] ?? null)->first();
+        if ($method === null) {
+            return $process();
+        }
+        $code = mb_strtolower($method->code);
+        $name = mb_strtolower(trim($method->name));
+        $isCash = $name === 'cash' || str_ends_with($code, '_cash');
+        $isMobile = $name === 'mobile banking' || str_ends_with($code, '_mobile_banking');
+        if ($isCash || ! $isMobile) {
+            return $process();
+        }
+
+        // Grant and search can each consume the full provider timeout. Reserve
+        // additional time for database work instead of expiring after 30 seconds.
+        $leaseSeconds = 2 * max(1, (int) config('services.bkash.timeout', 30)) + 120;
+
+        try {
+            return Cache::lock('bkash-payment-processing', $leaseSeconds)->block(10, function () use ($process) {
+                $this->holdsBkashProcessingLock = true;
+                try {
+                    return $process();
+                } finally {
+                    $this->holdsBkashProcessingLock = false;
+                }
+            });
+        } catch (LockTimeoutException) {
+            throw new HttpException(409, 'Another bKash payment is being processed. Please try again shortly.', null, ['Retry-After' => '10']);
+        }
+    }
+
     /** Return a merged, branch-filtered receipt register with server-side filters. */
     public function register(array $filters, User $user): Paginator
     {
@@ -93,7 +146,7 @@ class StudentPaymentService
     /** Record a tuition receipt directly against the selected enrollment. */
     public function createTuitionPayment(array $data, User $user): array
     {
-        return DB::transaction(function () use ($data, $user): array {
+        return $this->withPaymentProcessingLock($data, fn (): array => DB::transaction(function () use ($data, $user): array {
             $enrollment = $this->resolveEnrollment($data, $user);
             $duplicate = StudentTuitionPayment::query()
                 ->where('payment_number', $this->receiptNumber('TUI', $data['idempotency_key'], $enrollment->id))
@@ -139,7 +192,7 @@ class StudentPaymentService
                 'financial_account_id' => $account?->id,
                 'amount' => number_format($amount, 2, '.', ''),
                 'paid_at' => $data['paid_at'],
-                'transaction_reference' => $data['transaction_reference'] ?? null,
+                'transaction_reference' => $verification['reference'] ?? $data['transaction_reference'] ?? null,
                 'payer_phone' => $data['payer_phone'] ?? null,
                 'status' => $status,
                 'verification_method' => $verification['method'],
@@ -161,13 +214,13 @@ class StudentPaymentService
                 'enrollment_status' => $enrollment->fresh()->getRawOriginal('status'),
                 'idempotent_replay' => false,
             ];
-        });
+        }));
     }
 
     /** Create an other-expense bill and its receipt in one database transaction. */
     public function createOtherPayment(array $data, User $user): array
     {
-        return DB::transaction(function () use ($data, $user): array {
+        return $this->withPaymentProcessingLock($data, fn (): array => DB::transaction(function () use ($data, $user): array {
             $enrollment = $this->resolveEnrollment($data, $user);
             $receiptNumber = $this->receiptNumber('EXP', $data['idempotency_key'], $enrollment->id);
             $duplicate = StudentExpensePayment::query()->where('payment_number', $receiptNumber)->first();
@@ -223,7 +276,7 @@ class StudentPaymentService
                 'financial_account_id' => $account?->id,
                 'amount' => number_format($amount, 2, '.', ''),
                 'paid_at' => $data['paid_at'],
-                'transaction_reference' => $data['transaction_reference'] ?? null,
+                'transaction_reference' => $verification['reference'] ?? $data['transaction_reference'] ?? null,
                 'payer_phone' => $data['payer_phone'] ?? null,
                 'status' => $status,
                 'verification_method' => $verification['method'],
@@ -240,7 +293,7 @@ class StudentPaymentService
                 'payment' => $this->formatPayment($payment, 'expense'),
                 'idempotent_replay' => false,
             ];
-        });
+        }));
     }
 
     /** Build the SQL union first so scope, search, date, and pagination cover both ledgers. */
@@ -278,7 +331,9 @@ class StudentPaymentService
     private function applyPaymentBranchScope(QueryBuilder $query, User $user, string $branchColumn): void
     {
         $branchIds = BranchAccess::ids($user);
-        if ($branchIds !== null) $query->whereIn($branchColumn, $branchIds);
+        if ($branchIds !== null) {
+            $query->whereIn($branchColumn, $branchIds);
+        }
     }
 
     /** Load enrollments separately so every option follows the same branch scope. */
@@ -407,7 +462,7 @@ class StudentPaymentService
             return [$method, null, 'confirmed', ['method' => 'manual', 'at' => now(), 'by' => $user->getAuthIdentifier(), 'reference' => null, 'response' => null]];
         }
 
-        $transactionReference = (string) $data['transaction_reference'];
+        $transactionReference = strtoupper(trim((string) $data['transaction_reference']));
         if (preg_match('/^[A-Za-z0-9]{1,32}$/', $transactionReference) !== 1) {
             throw ValidationException::withMessages([
                 'transaction_reference' => 'Enter a valid bKash transaction ID using up to 32 letters or numbers.',
@@ -415,10 +470,10 @@ class StudentPaymentService
         }
 
         $alreadyRecorded = DB::table('student_tuition_payments')
-            ->where('transaction_reference', $transactionReference)
+            ->whereRaw('UPPER(transaction_reference) = ?', [$transactionReference])
             ->exists()
             || DB::table('student_other_payments')
-                ->where('transaction_reference', $transactionReference)
+                ->whereRaw('UPPER(transaction_reference) = ?', [$transactionReference])
                 ->exists();
 
         if ($alreadyRecorded) {
@@ -434,7 +489,7 @@ class StudentPaymentService
             (string) $data['amount'],
         );
 
-        if (! $verificationResult['valid']) {
+        if (! $verificationResult['verified']) {
             $field = $verificationResult['reason'] === 'amount_mismatch' ? 'amount' : 'transaction_reference';
             throw ValidationException::withMessages([$field => $verificationResult['message']]);
         }
@@ -443,7 +498,7 @@ class StudentPaymentService
             'method' => 'bkash_api',
             'at' => now(),
             'by' => $user->getAuthIdentifier(),
-            'reference' => $verificationResult['verification']['trx_id'],
+            'reference' => $verificationResult['trx_id'],
             'response' => $verificationResult,
         ]];
     }

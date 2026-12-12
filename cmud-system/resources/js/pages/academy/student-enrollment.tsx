@@ -9,6 +9,8 @@ import {
     isWithinAdmissionWindow,
 } from '@/lib/admission-window';
 import type { BreadcrumbItem } from '@/types';
+import type { BkashVerificationResult } from '@/types/bkash';
+import BkashVerificationStatus from '@/components/academy/bkash-verification-status';
 import { Head, Link } from '@inertiajs/react';
 import { LoaderCircle, UserRoundPlus } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
@@ -180,6 +182,8 @@ export function StudentEnrollmentForm({
     const [payerPhone, setPayerPhone] = useState('');
     const [bkashSelected, setBkashSelected] = useState(true);
     const [paymentNotice, setPaymentNotice] = useState('');
+    const [bkashVerification, setBkashVerification] = useState<BkashVerificationResult | null>(null);
+    const [verifyingBkash, setVerifyingBkash] = useState(false);
     const [paymentRemarks, setPaymentRemarks] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
@@ -285,6 +289,11 @@ export function StudentEnrollmentForm({
     const requiresPhone =
         method?.requires_sender_phone === true || isMobileBanking;
 
+    useEffect(() => {
+        setBkashVerification(null);
+        setPaymentNotice('');
+    }, [transactionReference, amount, paymentMethodId]);
+
     // Prefill the actual course fee; staff can replace it with the final agreed total.
     useEffect(() => {
         const fee = price ? Number(price.amount).toFixed(2) : '';
@@ -299,6 +308,10 @@ export function StudentEnrollmentForm({
         const paymentStudentCode = studentLookup.student?.student_code;
         if (!paymentStudentCode) {
             setError('Complete student phone lookup before submitting enrollment.');
+            return;
+        }
+        if (isMobileBanking && !bkashVerification?.verified) {
+            setError('Verify this bKash transaction before recording the enrollment payment.');
             return;
         }
         setBusy(true);
@@ -362,6 +375,29 @@ export function StudentEnrollmentForm({
             );
         } finally {
             setBusy(false);
+        }
+    }
+
+    async function verifyBkashTransaction() {
+        setPaymentNotice('');
+        setBkashVerification(null);
+        if (!transactionReference.trim() || Number(amount) <= 0) {
+            setPaymentNotice('Enter the bKash transaction ID and payment amount first.');
+            return;
+        }
+        setVerifyingBkash(true);
+        try {
+            const response = await request<{ data: BkashVerificationResult }>(
+                '/bkash/verify-transaction',
+                { method: 'POST', data: { trx_id: transactionReference.trim(), amount } },
+            );
+            const result = response.data.data;
+            setBkashVerification(result);
+            setPaymentNotice(result.message);
+        } catch (caught) {
+            setPaymentNotice(caught instanceof ApiRequestError ? caught.message : 'Unable to verify the bKash transaction.');
+        } finally {
+            setVerifyingBkash(false);
         }
     }
 
@@ -678,19 +714,14 @@ export function StudentEnrollmentForm({
                                         bKash
                                     </label>
                                     <div className="flex items-center gap-2">
-                                        <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-                                            Unverified
-                                        </span>
+                                        <BkashVerificationStatus result={bkashVerification} checking={verifyingBkash} />
                                         <button
                                             type="button"
-                                            onClick={() =>
-                                                setPaymentNotice(
-                                                    'Verification API integration will be added later.',
-                                                )
-                                            }
-                                            className="rounded-md border border-pink-200 bg-white px-2 py-1 text-[11px] font-semibold text-pink-700 hover:bg-pink-100"
+                                            onClick={() => void verifyBkashTransaction()}
+                                            disabled={verifyingBkash || !transactionReference.trim() || Number(amount) <= 0}
+                                            className="rounded-md border border-pink-200 bg-white px-2 py-1 text-[11px] font-semibold text-pink-700 hover:bg-pink-100 disabled:opacity-50"
                                         >
-                                            Request verification
+                                            {verifyingBkash ? 'Verifying…' : 'Verify transaction'}
                                         </button>
                                     </div>
                                 </div>
@@ -802,7 +833,7 @@ export function StudentEnrollmentForm({
                                 Number(amount) > agreedFee ||
                                 agreedFee <= 0 ||
                                 agreedFee > Number(price?.amount ?? 0) ||
-                                (isMobileBanking && !bkashSelected)
+                                (isMobileBanking && (!bkashSelected || !bkashVerification?.verified))
                             }
                             className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#1B365D] px-5 text-sm font-semibold text-white disabled:opacity-50"
                         >
@@ -837,7 +868,7 @@ export function StudentEnrollmentForm({
             )}
             {error && <StatusMessage variant="error">{error}</StatusMessage>}
             {paymentNotice && (
-                <StatusMessage variant="info">{paymentNotice}</StatusMessage>
+                <StatusMessage variant={bkashVerification ? (bkashVerification.verified ? 'success' : 'error') : 'info'}>{paymentNotice}</StatusMessage>
             )}
         </div>
     );

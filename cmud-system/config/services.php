@@ -1,5 +1,7 @@
 <?php
 
+$bkashCaBundle = env('BKASH_CA_BUNDLE');
+
 return [
 
     /*
@@ -37,12 +39,35 @@ return [
 
     // bKash merchant credentials and API host; configure values in the local environment.
     'bkash' => [
-        'base_url' => rtrim(env('BKASH_BASE_URL', 'https://tokenized.sandbox.bka.sh/v1.2.0-beta'), '/'),
-        'ca_bundle' => env('BKASH_CA_BUNDLE') ? base_path(env('BKASH_CA_BUNDLE')) : true,
-        'app_key' => env('BKASH_APP_KEY'),
-        'app_secret' => env('BKASH_APP_SECRET'),
-        'username' => env('BKASH_USERNAME'),
-        'password' => env('BKASH_PASSWORD'),
+        'env' => env('APP_ENV') === 'production'
+            ? 'production'
+            : 'sandbox',
+
+        'base_url' => env('APP_ENV') === 'production'
+            ? env('BKASH_PRODUCTION_BASE_URL')
+            : env('BKASH_SANDBOX_BASE_URL'),
+
+        'username' => env('APP_ENV') === 'production'
+            ? env('BKASH_PRODUCTION_USERNAME')
+            : env('BKASH_SANDBOX_USERNAME'),
+
+        'password' => env('APP_ENV') === 'production'
+            ? env('BKASH_PRODUCTION_PASSWORD')
+            : env('BKASH_SANDBOX_PASSWORD'),
+
+        'app_key' => env('APP_ENV') === 'production'
+            ? env('BKASH_PRODUCTION_APP_KEY')
+            : env('BKASH_SANDBOX_APP_KEY'),
+
+        'app_secret' => env('APP_ENV') === 'production'
+            ? env('BKASH_PRODUCTION_APP_SECRET')
+            : env('BKASH_SANDBOX_APP_SECRET'),
+
+        'ca_bundle' => is_string($bkashCaBundle) && $bkashCaBundle !== ''
+            ? base_path($bkashCaBundle)
+            : true,
+
+        'timeout' => (int) env('BKASH_TIMEOUT', 30),
     ],
 
 ];

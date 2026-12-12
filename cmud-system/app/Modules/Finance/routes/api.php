@@ -43,9 +43,10 @@ Route::prefix('academic-expenses')->name('academic-expenses.')->middleware(['web
 // Student receipts remain session-authenticated and branch-scoped at the route and query layers.
 Route::middleware(['web', 'auth', RequireBillingBranch::class])->group(function (): void {
     Route::get('/student-payments', [StudentPaymentController::class, 'index'])->name('student-payments.register');
-    Route::post('/student-payments/tuition', [StudentPaymentController::class, 'storeTuition'])->name('student-payments.tuition.store');
+    Route::post('/student-payments/tuition', [StudentPaymentController::class, 'storeTuition'])
+        ->middleware(['permission:finance.student_tuition_payments.create', 'throttle:student-payment-submissions'])->name('student-payments.tuition.store');
     Route::post('/student-payments/other-expenses', [StudentPaymentController::class, 'storeOtherExpense'])
-        ->name('student-payments.other-expenses.store');
+        ->middleware(['permission:finance.student_other_payments.create', 'throttle:student-payment-submissions'])->name('student-payments.other-expenses.store');
 });
 
 Route::prefix('institute-bills')->name('institute-bills.')->middleware(['web', 'auth', RequireBillingBranch::class])->group(function (): void {

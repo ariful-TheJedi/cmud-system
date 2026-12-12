@@ -5,15 +5,32 @@ namespace App\Modules\Finance\MobileBanking\Bkash;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 
-/** Translate bKash verification requests and service results into API responses. */
+/** Serve bKash verification using the same service as student payment persistence. */
 class BkashPaymentController extends Controller
 {
-    public function verify(BkashPaymentRequest $request, BkashPaymentService $bkash): JsonResponse
+    private BkashPaymentService $bkash;
+
+    public function __construct()
     {
-        $result = $bkash->verifyTransaction(
-            $request->validated('trx_id'),
-            (string) $request->validated('amount'),
+        $config = config('services.bkash');
+        $baseUrl = rtrim((string) ($config['base_url'] ?? ''), '/');
+
+        $this->bkash = new BkashPaymentService(
+            appKey: (string) ($config['app_key'] ?? ''),
+            appSecret: (string) ($config['app_secret'] ?? ''),
+            username: (string) ($config['username'] ?? ''),
+            password: (string) ($config['password'] ?? ''),
+            tokenUrl: (string) ($config['token_url'] ?? ($baseUrl !== '' ? $baseUrl.'/tokenized/checkout/token/grant' : '')),
+            transactionSearchUrl: (string) ($config['transaction_search_url'] ?? ($baseUrl !== '' ? $baseUrl.'/tokenized/checkout/general/searchTransaction' : '')),
+            caBundle: $config['ca_bundle'],
+            timeout: $config['timeout'],
         );
+    }
+
+    public function verify(BkashPaymentRequest $request): JsonResponse
+    {
+        $data = $request->validated();
+        $result = $this->bkash->verifyTransaction($data['trx_id'], (string) $data['amount']);
 
         return response()->json(['data' => $result]);
     }

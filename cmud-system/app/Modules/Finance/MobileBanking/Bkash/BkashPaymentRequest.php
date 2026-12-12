@@ -13,12 +13,19 @@ class BkashPaymentRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('trx_id'))) {
+            $this->merge(['trx_id' => strtoupper(trim($this->input('trx_id')))]);
+        }
+    }
+
     /** @return array<string, array<int, mixed>> */
     public function rules(): array
     {
         return [
             'trx_id' => ['required', 'string', 'max:32', 'regex:/^[A-Za-z0-9]+$/'],
-            'amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:9999999999.99'],
+            'amount' => ['required', 'numeric', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/', 'gt:0', 'max:9999999999.99'],
         ];
     }
 }

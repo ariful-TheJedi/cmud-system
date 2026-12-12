@@ -308,9 +308,50 @@ it looks cleaner) i hope u understannd
  payment request -> bakennd take request -> bakash api -> respose to system -> verify the payment with bkash response -> return a respose to ui -> send the data to system api -> system verify the payment then enrty to database -> return a success ro failurerespose.
 
 
+
+
+
+
+## .env for baksh api 
+
+APP_ENV=local
+APP_DEBUG=true
+
+# ==========================================
+# bKash Sandbox - Transaction Verification
+# ==========================================
+# bKash Sandbox Configuration
+
+# Merchant API Credentials
+BKASH_USERNAME=01770618567
+BKASH_PASSWORD="D7DaC<*E*eG"
+BKASH_APP_KEY=0vWQuCRGiUX7EPVjQDr0EUAYtc
+BKASH_APP_SECRET=jcUNPBgbcqEDedNKdvE4G1cAK7D3hCjmJccNPZZBq96QIxxwAMEx
+
+# API Endpoints
+BKASH_TOKEN_URL=https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/token/grant
+BKASH_TRANSACTION_SEARCH_URL=https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/general/searchTransaction
+
+# HTTP Configuration
+BKASH_CA_BUNDLE=storage/app/private/certs/cacert.pem
+BKASH_TIMEOUT=30
+# Environment-specific bKash sandbox configuration
+BKASH_SANDBOX_BASE_URL="https://tokenized.sandbox.bka.sh/v1.2.0-beta"
+BKASH_SANDBOX_USERNAME="01770618567"
+BKASH_SANDBOX_PASSWORD="D7DaC<*E*eG"
+BKASH_SANDBOX_APP_KEY="0vWQuCRGiUX7EPVjQDr0EUAYtc"
+BKASH_SANDBOX_APP_SECRET="jcUNPBgbcqEDedNKdvE4G1cAK7D3hCjmJccNPZZBq96QIxxwAMEx"
+
+
+
+
+
+
+# baksh dummy trx id
 01929918378
 otp 123456
 pin 12121
+
 
 TR0011SXAxFXE1796901030660
 trx: DLA90QK58P

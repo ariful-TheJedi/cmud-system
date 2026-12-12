@@ -3,156 +3,196 @@
 namespace App\Modules\Finance\MobileBanking\Bkash;
 
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
-use Symfony\Component\HttpKernel\Exception\BadGatewayHttpException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
-/**
- * Verify a bKash transaction against the merchant's Search Transaction API.
- *
- * Provider credentials stay in Laravel configuration and never leave this service.
- */
 class BkashPaymentService
 {
-    /** @return array<string, mixed> */
-    public function verifyTransaction(string $trxId, string $expectedAmount): array
-    {
-        $config = config('services.bkash');
-        $this->ensureConfigured($config);
+    private ?string $token = null;
 
+    public function __construct(
+        private string $appKey,
+        private string $appSecret,
+        private string $username,
+        private string $password,
+        private string $tokenUrl,
+        private string $transactionSearchUrl,
+        private string|bool $caBundle = true,
+        private int $timeout = 30,
+    ) {}
+
+    /**
+     * Authenticate with bKash and get access token.
+     */
+    private function getToken(): string
+    {
+        if ($this->token) {
+            return $this->token;
+        }
+
+        foreach ([$this->appKey, $this->appSecret, $this->username, $this->password] as $value) {
+            if (trim($value) === '') {
+                throw new ServiceUnavailableHttpException(null, 'bKash verification is not configured.');
+            }
+        }
+
+        if (trim($this->tokenUrl) === '' || trim($this->transactionSearchUrl) === '') {
+            throw new ServiceUnavailableHttpException(null, 'bKash verification endpoints are not configured.');
+        }
+
+        $response = $this->post(
+            $this->http()->withHeaders([
+                'username' => $this->username,
+                'password' => $this->password,
+            ]),
+            $this->tokenUrl,
+            ['app_key' => $this->appKey, 'app_secret' => $this->appSecret],
+        );
+
+        if (! is_string($response['id_token'] ?? null) || $response['id_token'] === ''
+            || (isset($response['statusCode']) && (string) $response['statusCode'] !== '0000')) {
+            throw new HttpException(502, 'bKash authentication failed. Check the configured merchant credentials.');
+        }
+
+        return $this->token = $response['id_token'];
+    }
+
+    /**
+     * Request transaction details from bKash.
+     *
+     * @return array<string, mixed>
+     */
+    public function searchTransaction(string $trxId): array
+    {
+        return $this->post(
+            $this->http()->withHeaders([
+                'Authorization' => $this->getToken(),
+                'X-App-Key' => $this->appKey,
+            ]),
+            $this->transactionSearchUrl,
+            ['trxID' => strtoupper(trim($trxId))],
+        );
+    }
+
+    private function http(): PendingRequest
+    {
+        return Http::timeout(max(1, $this->timeout))
+            ->withOptions(['verify' => $this->caBundle])
+            ->acceptJson();
+    }
+
+    /** @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function post(PendingRequest $request, string $url, array $payload): array
+    {
         try {
-            $token = $this->accessToken($config);
-            $response = Http::timeout(30)
-                ->withOptions(['verify' => $config['ca_bundle'] ?? true])
-                ->acceptJson()
-                ->withToken($token)
-                ->withHeaders(['X-App-Key' => $config['app_key']])
-                ->get($config['base_url'].'/checkout/payment/search/'.rawurlencode($trxId));
+            $response = $request->post($url, $payload);
         } catch (ConnectionException) {
             throw new ServiceUnavailableHttpException(null, 'Unable to connect to bKash. Please try again.');
         }
 
         if (! $response->successful()) {
-            throw new BadGatewayHttpException('bKash could not process the transaction verification request.');
+            throw new HttpException(502, 'bKash could not process the verification request.');
         }
 
-        $transaction = $response->json();
-        if (! is_array($transaction)) {
-            throw new BadGatewayHttpException('bKash returned an invalid transaction response.');
+        $data = $response->json();
+        if (! is_array($data)) {
+            throw new HttpException(502, 'bKash returned an invalid response.');
         }
 
-        $providerTrxId = (string) ($transaction['trxID'] ?? '');
-        $providerAmount = $this->amountInMinorUnits($transaction['amount'] ?? null);
-        $expectedAmountInMinorUnits = $this->amountInMinorUnits($expectedAmount);
-        $currency = strtoupper((string) ($transaction['currency'] ?? ''));
-        $completed = strcasecmp((string) ($transaction['transactionStatus'] ?? ''), 'Completed') === 0;
-        $trxMatches = hash_equals($trxId, $providerTrxId);
-        $amountMatches = $providerAmount !== null && $providerAmount === $expectedAmountInMinorUnits;
-        $currencyMatches = $currency === 'BDT';
-        $providerStatusCode = isset($transaction['statusCode']) ? (string) $transaction['statusCode'] : null;
-        $providerAccepted = $providerStatusCode === null || in_array($providerStatusCode, ['0000', '0'], true);
+        return $data;
+    }
+
+    /**
+     * Validate transaction response against expected amount.
+     *
+     * @param  array<string, mixed>  $response
+     * @return array<string, mixed>
+     */
+    public function validateTransaction(
+        array $response,
+        string $expectedAmount,
+        string $trxId
+    ): array {
+        $actualAmount = isset($response['amount']) && is_scalar($response['amount']) ? (string) $response['amount'] : null;
+        $statusCode = isset($response['statusCode']) ? (string) $response['statusCode'] : null;
+
         $reason = match (true) {
-            ! $providerAccepted || $providerTrxId === '' || $providerAmount === null => 'invalid_transaction',
-            ! $trxMatches => 'transaction_id_mismatch',
-            ! $completed => 'transaction_not_completed',
-            ! $currencyMatches => 'currency_mismatch',
-            ! $amountMatches => 'amount_mismatch',
+            ! preg_match('/^\d{1,10}(\.\d{1,2})?$/', $expectedAmount)
+                || (float) $expectedAmount <= 0 => 'invalid_expected_amount',
+
+            $statusCode !== null && (string) $statusCode !== '0000' => 'provider_error',
+
+            empty($response['trxID']) => 'transaction_not_found',
+
+            strtoupper(trim($trxId)) !== $response['trxID'] => 'transaction_id_mismatch',
+
+            ($response['transactionStatus'] ?? '') !== 'Completed' => 'transaction_not_completed',
+
+            ($response['currency'] ?? '') !== 'BDT' => 'currency_mismatch',
+
+            $actualAmount === null
+                || ! preg_match('/^\d{1,10}(\.\d{1,2})?$/', (string) $actualAmount) => 'invalid_transaction_amount',
+
+            $this->minorUnits((string) $actualAmount) !== $this->minorUnits($expectedAmount) => 'amount_mismatch',
+
             default => null,
         };
-        $verified = $reason === null;
 
         return [
-            'verified' => $verified,
-            'valid' => $verified,
-            'message' => $verified ? 'The bKash transaction is valid and the amount matches.' : $this->reasonMessage($reason),
+            'verified' => $reason === null,
             'reason' => $reason,
-            'verification' => [
-                'trx_id' => $providerTrxId !== '' ? $providerTrxId : $trxId,
-                'amount' => $transaction['amount'] ?? null,
-                'requested_amount' => number_format($expectedAmountInMinorUnits / 100, 2, '.', ''),
-                'currency' => $currency !== '' ? $currency : null,
-                'transaction_status' => $transaction['transactionStatus'] ?? null,
-                'completed_time' => $transaction['completedTime'] ?? null,
-                'customer_phone' => $transaction['customerMsisdn'] ?? null,
-                'amount_matches' => $amountMatches,
-                'transaction_id_matches' => $trxMatches,
-                'currency_matches' => $currencyMatches,
-                'is_completed' => $completed,
-                'provider_message' => $transaction['statusMessage'] ?? null,
-            ],
+
+            'message' => match ($reason) {
+                null => 'Payment verified successfully.',
+                'provider_error' => $response['statusMessage']
+                    ?? 'bKash rejected the request.',
+                'transaction_not_found' => 'Transaction not found.',
+                'transaction_id_mismatch' => 'Transaction ID mismatch.',
+                'transaction_not_completed' => 'Payment is not completed.',
+                'currency_mismatch' => 'Invalid transaction currency.',
+                'amount_mismatch' => "Amount mismatch: you entered BDT {$expectedAmount}, but the bKash transaction is BDT {$actualAmount}. Enter the matching amount or use another transaction.",
+                'invalid_expected_amount' => 'Invalid expected amount.',
+                'invalid_transaction_amount' => 'Invalid transaction amount.',
+            },
+
+            'trx_id' => $response['trxID'] ?? strtoupper(trim($trxId)),
+            'expected_amount' => $expectedAmount,
+            'actual_amount' => $actualAmount,
+            'currency' => $response['currency'] ?? null,
+            'transaction_status' => $response['transactionStatus'] ?? null,
+            'provider_status_code' => $statusCode,
+            'provider_message' => $response['statusMessage'] ?? null,
+            'completed_time' => $response['completedTime'] ?? null,
+            'customer_phone' => $response['customerMsisdn'] ?? $response['payerAccount'] ?? null,
         ];
     }
 
-    /** Give clients a clear explanation for each unsuccessful verification result. */
-    private function reasonMessage(?string $reason): string
+    private function minorUnits(string $amount): int
     {
-        return match ($reason) {
-            'invalid_transaction' => 'bKash could not find a valid transaction with this transaction ID.',
-            'transaction_id_mismatch' => 'The transaction returned by bKash does not match the requested transaction ID.',
-            'transaction_not_completed' => 'The bKash transaction has not completed.',
-            'currency_mismatch' => 'The bKash transaction is not in BDT.',
-            'amount_mismatch' => 'The bKash transaction amount does not match the requested amount.',
-            default => 'The bKash transaction could not be verified.',
-        };
-    }
-
-    /** @param array<string, mixed>|null $config */
-    private function ensureConfigured(?array $config): void
-    {
-        foreach (['base_url', 'app_key', 'app_secret', 'username', 'password'] as $key) {
-            if (! is_string($config[$key] ?? null) || trim($config[$key]) === '') {
-                throw new ServiceUnavailableHttpException(null, 'bKash verification is not configured. Set the bKash credentials in the application environment.');
-            }
-        }
-    }
-
-    /** Request and cache the merchant access token using bKash's grant-token API. */
-    private function accessToken(array $config): string
-    {
-        $cacheKey = 'bkash.access-token.'.hash('sha256', $config['base_url'].'|'.$config['app_key'].'|'.$config['username']);
-        $cached = Cache::get($cacheKey);
-        if (is_string($cached) && $cached !== '') {
-            return $cached;
-        }
-
-        $response = Http::timeout(30)
-            ->withOptions(['verify' => $config['ca_bundle'] ?? true])
-            ->acceptJson()
-            ->withHeaders([
-                'username' => $config['username'],
-                'password' => $config['password'],
-                'X-App-Key' => $config['app_key'],
-            ])
-            ->post($config['base_url'].'/checkout/token/grant', [
-                'app_key' => $config['app_key'],
-                'app_secret' => $config['app_secret'],
-            ]);
-
-        if (! $response->successful() || ! is_string($response->json('id_token')) || $response->json('id_token') === '') {
-            throw new BadGatewayHttpException('bKash authentication failed. Check the configured merchant credentials.');
-        }
-
-        $ttl = max(60, min((int) $response->json('expires_in', 3300) - 60, 3500));
-        Cache::put($cacheKey, $response->json('id_token'), now()->addSeconds($ttl));
-
-        return $response->json('id_token');
-    }
-
-    /** Convert a decimal amount to minor units without binary-float comparison. */
-    private function amountInMinorUnits(mixed $amount): ?int
-    {
-        if (! is_string($amount) && ! is_int($amount) && ! is_float($amount)) {
-            return null;
-        }
-
-        $normalized = (string) $amount;
-        if (! preg_match('/^\d+(?:\.\d{1,2})?$/', $normalized)) {
-            return null;
-        }
-
-        [$whole, $fraction] = array_pad(explode('.', $normalized, 2), 2, '');
+        [$whole, $fraction] = array_pad(explode('.', $amount, 2), 2, '');
 
         return ((int) $whole * 100) + (int) str_pad($fraction, 2, '0');
+    }
+
+    /**
+     * Search and verify transaction in a single call.
+     *
+     * @return array<string, mixed>
+     */
+    public function verifyTransaction(
+        string $trxId,
+        string $expectedAmount
+    ): array {
+        $response = $this->searchTransaction($trxId);
+
+        return $this->validateTransaction(
+            $response,
+            $expectedAmount,
+            $trxId
+        );
     }
 }

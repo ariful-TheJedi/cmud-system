@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use App\Models\Academy\Course;
 use App\Models\Academy\Enrollment;
@@ -11,12 +11,19 @@ use App\Models\Finance\StudentExpenseType;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
+use App\Models\Security\Permission;
 use App\Models\Security\User;
+use App\Modules\Finance\Services\StudentFinance\StudentPaymentService;
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\Support\EnrollmentTuition;
 use Tests\TestCase;
 
@@ -33,6 +40,9 @@ function studentPaymentApiFixture(): array
     EnrollmentTuition::set(['enrollment_id' => $enrollment->id, 'tuition_number' => 'SPT-'.fake()->unique()->numerify('####'), 'original_amount' => '1000.00', 'waiver_amount' => '100.00', 'issued_on' => now()->toDateString(), 'status' => 'issued']);
     $user = User::query()->create(['name' => 'Student Billing Operator', 'email' => fake()->unique()->safeEmail(), 'password' => 'password', 'is_active' => true, 'branch_id' => $branch->id]);
     DB::table('user_branches')->insert(['user_id' => $user->id, 'branch_id' => $branch->id]);
+    $user->permissions()->sync(Permission::query()->whereIn('name', [
+        'finance.student_payments.view', 'finance.student_tuition_payments.create', 'finance.student_other_payments.create',
+    ])->where('guard_name', 'web')->pluck('id'));
     $enrollment->update(['tuition_waiver_approved_by' => $user->id, 'tuition_waiver_approved_at' => now()]);
     $enrollment->refresh();
     $cash = PaymentMethod::query()->create(['institute_id' => $institute->id, 'code' => 'sp_cash', 'name' => 'Cash', 'is_active' => true]);
@@ -51,7 +61,7 @@ function studentPaymentPayload(array $fixture, array $overrides = []): array
         'amount' => '100.00',
         'paid_at' => now()->toDateString(),
         'payment_method_id' => $fixture['cash']->id,
-        'idempotency_key' => (string) Illuminate\Support\Str::uuid(),
+        'idempotency_key' => (string) Str::uuid(),
     ], $overrides);
 }
 
@@ -60,7 +70,10 @@ function fakeStudentPaymentBkashVerification(string $trxId, string $amount, arra
 {
     Cache::flush();
     Config::set('services.bkash', [
-        'base_url' => 'https://tokenized.sandbox.bka.sh/v1.2.0-beta',
+        'ca_bundle' => true,
+        'timeout' => 30,
+        'token_url' => 'https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/token/grant',
+        'transaction_search_url' => 'https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/general/searchTransaction',
         'app_key' => 'test-app-key',
         'app_secret' => 'test-app-secret',
         'username' => 'test-username',
@@ -68,7 +81,7 @@ function fakeStudentPaymentBkashVerification(string $trxId, string $amount, arra
     ]);
     Http::fake([
         '*/checkout/token/grant' => Http::response(['id_token' => 'test-token', 'expires_in' => 3600]),
-        '*/checkout/payment/search/*' => Http::response(array_merge([
+        '*/tokenized/checkout/general/searchTransaction' => Http::response(array_merge([
             'statusCode' => '0000',
             'trxID' => $trxId,
             'amount' => $amount,
@@ -77,6 +90,305 @@ function fakeStudentPaymentBkashVerification(string $trxId, string $amount, arra
         ], $transactionOverrides)),
     ]);
 }
+
+it('limits verification per user and resets the quota after a minute', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $other = User::query()->create([
+        'name' => 'Second Billing Operator', 'email' => 'second-billing@example.test',
+        'password' => 'password', 'is_active' => true, 'branch_id' => $fixture['branch']->id,
+    ]);
+    $other->branches()->attach($fixture['branch']->id);
+    $other->permissions()->sync($fixture['user']->permissions()->pluck('permissions.id'));
+    fakeStudentPaymentBkashVerification('BKRATE123', '100.00');
+    Http::preventStrayRequests();
+    $payload = ['trx_id' => 'BKRATE123', 'amount' => '100.00'];
+    $this->actingAs($fixture['user']);
+    for ($attempt = 0; $attempt < 30; $attempt++) {
+        $this->postJson('/api/v1/bkash/verify-transaction', $payload)->assertOk();
+    }
+    $sentBeforeLimit = Http::recorded()->count();
+    expect(Http::recorded(fn ($request): bool => str_ends_with($request->url(), '/searchTransaction'))->count())->toBe(30);
+    $this->postJson('/api/v1/bkash/verify-transaction', $payload)
+        ->assertStatus(429)->assertHeader('Retry-After')
+        ->assertJsonPath('message', 'Too many bKash verification requests. Please wait before trying again.');
+    Http::assertSentCount($sentBeforeLimit);
+
+    // Operators behind the same office IP have independent allowances.
+    $this->actingAs($other)->postJson('/api/v1/bkash/verify-transaction', $payload)->assertOk();
+    $this->travel(61)->seconds();
+    $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', $payload)->assertOk();
+    expect(Http::recorded(fn ($request): bool => str_ends_with($request->url(), '/searchTransaction'))->count())->toBe(32);
+});
+
+it('shares the payment submission limit across tuition expenses and initial enrollment', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['user']->permissions()->attach(Permission::query()->where('name', 'academy.enrollments.create')->where('guard_name', 'web')->firstOrFail());
+    fakeStudentPaymentBkashVerification('BKRATE123', '100.00');
+    $this->actingAs($fixture['user']);
+    $payload = studentPaymentPayload($fixture);
+    for ($attempt = 0; $attempt < 20; $attempt++) {
+        $this->postJson('/api/v1/student-payments/tuition', $payload)->assertSuccessful();
+    }
+    foreach (['/api/v1/student-payments/tuition', '/api/v1/student-payments/other-expenses', '/api/v1/students/'.$fixture['student']->student_code.'/enrollments'] as $path) {
+        $this->postJson($path, [])->assertStatus(429)->assertHeader('Retry-After')
+            ->assertJsonPath('message', 'Too many payment submissions. Please wait before trying again.');
+    }
+    $this->assertDatabaseCount('student_tuition_payments', 1);
+    $this->assertDatabaseCount('student_other_payments', 0);
+    Http::assertNothingSent();
+
+    // Reaching the submission quota does not consume the verification quota.
+    $this->postJson('/api/v1/bkash/verify-transaction', ['trx_id' => 'BKRATE123', 'amount' => '100.00'])->assertOk();
+    Http::assertSentCount(2);
+    $this->travel(61)->seconds();
+    $this->postJson('/api/v1/student-payments/tuition', $payload)->assertOk();
+    $this->assertDatabaseCount('student_tuition_payments', 1);
+});
+
+it('holds the shared bKash lock through receipt insertion and commit', function (string $path): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BKLOCK123', '100.00');
+    $probe = Cache::lock('bkash-payment-processing', 180);
+    $sawInsert = false;
+    $sawCommit = false;
+    $model = $path === 'tuition' ? StudentTuitionPayment::class : StudentExpensePayment::class;
+    Event::listen('eloquent.creating: '.$model, function () use ($probe, &$sawInsert): void {
+        $sawInsert = true;
+        expect($probe->get())->toBeFalse();
+    });
+    Event::listen(TransactionCommitted::class, function () use ($probe, &$sawCommit): void {
+        $sawCommit = true;
+        expect($probe->get())->toBeFalse();
+    });
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/'.$path, studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id, 'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'BKLOCK123', 'payer_phone' => '01700000000',
+    ]))->assertCreated();
+    expect($sawInsert)->toBeTrue()->and($sawCommit)->toBeTrue();
+    expect($probe->get())->toBeTrue();
+    $probe->release();
+})->with(['tuition', 'other-expenses']);
+
+it('keeps the lock across an outer enrollment-style transaction without reacquiring it', function (): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BKNEST123', '100.00');
+    $payload = studentPaymentPayload($fixture, [
+        'payment_method_id' => $fixture['mobile']->id, 'transaction_reference' => 'BKNEST123', 'payer_phone' => '01700000000',
+    ]);
+    $service = app(StudentPaymentService::class);
+    $probe = Cache::lock('bkash-payment-processing', 180);
+    $service->withPaymentProcessingLock($payload, function () use ($service, $payload, $fixture, $probe): void {
+        DB::transaction(function () use ($service, $payload, $fixture, $probe): void {
+            $service->createTuitionPayment($payload, $fixture['user']);
+            expect($probe->get())->toBeFalse();
+        });
+        expect($probe->get())->toBeFalse();
+    });
+    expect($probe->get())->toBeTrue();
+    $probe->release();
+});
+
+it('releases the bKash processing lock when verification fails', function (): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BKLOCK123', '99.99');
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, [
+        'payment_method_id' => $fixture['mobile']->id, 'transaction_reference' => 'BKLOCK123', 'payer_phone' => '01700000000',
+    ]))->assertUnprocessable()->assertJsonValidationErrors('amount');
+    $probe = Cache::lock('bkash-payment-processing', 180);
+    expect($probe->get())->toBeTrue();
+    $probe->release();
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+});
+
+it('returns a retryable conflict without verifying or saving when the processing lock times out', function (string $path): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BKLOCK123', '100.00');
+    $lock = Mockery::mock(Lock::class);
+    $lock->shouldReceive('block')->once()->with(10, Mockery::type('callable'))->andThrow(new LockTimeoutException);
+    Cache::partialMock()->shouldReceive('lock')->once()->with('bkash-payment-processing', 180)->andReturn($lock);
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/'.$path, studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id, 'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'BKLOCK123', 'payer_phone' => '01700000000',
+    ]))->assertStatus(409)->assertHeader('Retry-After', '10')
+        ->assertJsonPath('message', 'Another bKash payment is being processed. Please try again shortly.');
+    Http::assertNothingSent();
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+    $this->assertDatabaseCount('student_other_payments', 0);
+    $this->assertDatabaseCount('student_expenses', 0);
+})->with(['tuition', 'other-expenses']);
+
+it('allows cash collection while the bKash processing lock is occupied', function (): void {
+    $fixture = studentPaymentApiFixture();
+    Http::fake();
+    $lock = Cache::lock('bkash-payment-processing', 180);
+    expect($lock->get())->toBeTrue();
+    try {
+        $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture))->assertCreated();
+        Http::assertNothingSent();
+    } finally {
+        $lock->release();
+    }
+});
+
+it('allows each verification permission and returns the new service response', function (string $permission): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['user']->permissions()->sync(Permission::query()->where('name', $permission)->where('guard_name', 'web')->pluck('id'));
+    fakeStudentPaymentBkashVerification('BK123456', '100.00');
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
+        'trx_id' => ' bk123456 ', 'amount' => '100.00',
+    ])->assertOk()->assertJsonPath('data.verified', true)
+        ->assertJsonPath('data.trx_id', 'BK123456')
+        ->assertJsonPath('data.actual_amount', '100.00');
+})->with(['finance.student_tuition_payments.create', 'finance.student_other_payments.create', 'academy.enrollments.create']);
+
+it('uses the environment-selected base URL in the verification controller', function (): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BKBASE123', '100.00');
+    Config::set('services.bkash.base_url', 'https://tokenized.sandbox.bka.sh/v1.2.0-beta/');
+    Config::set('services.bkash.token_url', null);
+    Config::set('services.bkash.transaction_search_url', null);
+    Http::preventStrayRequests();
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
+        'trx_id' => 'BKBASE123', 'amount' => '100.00',
+    ])->assertOk()->assertJsonPath('data.verified', true);
+});
+
+it('rejects unauthorized verification before contacting bKash', function (): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['user']->permissions()->detach();
+    Http::fake();
+    $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
+        'trx_id' => 'BK123456', 'amount' => '100.00',
+    ])->assertForbidden();
+    Http::assertNothingSent();
+});
+
+it('verifies then records student payments using the same bKash module', function (string $path): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BKFLOW123', '100.00');
+    Http::preventStrayRequests();
+    $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
+        'trx_id' => 'BKFLOW123', 'amount' => '100.00',
+    ])->assertOk()->assertJsonPath('data.verified', true);
+
+    $payload = studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id,
+        'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'BKFLOW123', 'payer_phone' => '01700000000',
+    ]);
+    $this->postJson('/api/v1/student-payments/'.$path, $payload)->assertCreated();
+    $payment = $path === 'tuition' ? StudentTuitionPayment::query()->firstOrFail() : StudentExpensePayment::query()->firstOrFail();
+    expect($payment->verification_method)->toBe('bkash_api')
+        ->and($payment->verification_response['verified'])->toBeTrue()
+        ->and($payment->verification_reference)->toBe('BKFLOW123')
+        ->and($payment->status)->toBe('confirmed');
+    Http::assertSentCount(4);
+
+    $this->postJson('/api/v1/student-payments/'.$path, $payload)->assertOk()->assertJsonPath('data.idempotent_replay', true);
+    Http::assertSentCount(4);
+})->with(['tuition', 'other-expenses']);
+
+it('rechecks the amount at save time after a successful bKash preview', function (string $path): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BKFLOW123', '100.00');
+    Http::preventStrayRequests();
+    $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
+        'trx_id' => 'BKFLOW123', 'amount' => '100.00',
+    ])->assertOk()->assertJsonPath('data.verified', true);
+
+    $this->postJson('/api/v1/student-payments/'.$path, studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id,
+        'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'BKFLOW123', 'payer_phone' => '01700000000', 'amount' => '100.01',
+        'verified' => true,
+    ]))->assertUnprocessable()->assertJsonValidationErrors('amount');
+    Http::assertSentCount(4);
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+    $this->assertDatabaseCount('student_other_payments', 0);
+    $this->assertDatabaseCount('student_expenses', 0);
+})->with(['tuition', 'other-expenses']);
+
+it('requires the matching permission to save student payments', function (string $path, string $permission): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['user']->permissions()->sync(Permission::query()->where('name', $permission)->where('guard_name', 'web')->pluck('id'));
+    Http::fake();
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/'.$path, studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id,
+    ]))->assertForbidden();
+    Http::assertNothingSent();
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+    $this->assertDatabaseCount('student_other_payments', 0);
+})->with([
+    'read permission cannot collect tuition' => ['tuition', 'finance.student_payments.view'],
+    'expense permission cannot collect tuition' => ['tuition', 'finance.student_other_payments.create'],
+    'tuition permission cannot collect expenses' => ['other-expenses', 'finance.student_tuition_payments.create'],
+]);
+
+it('does not persist student payments when bKash is unavailable', function (string $path, string $failure, int $status): void {
+    $fixture = studentPaymentApiFixture();
+    Config::set('services.bkash', [
+        'token_url' => 'https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/token/grant',
+        'transaction_search_url' => 'https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/general/searchTransaction',
+        'app_key' => 'test-app-key', 'app_secret' => 'test-app-secret',
+        'username' => 'test-username', 'password' => 'test-password',
+    ]);
+    Http::preventStrayRequests();
+    Http::fake([
+        '*/tokenized/checkout/token/grant' => Http::response(['id_token' => 'test-token']),
+        '*/tokenized/checkout/general/searchTransaction' => $failure === 'connection'
+            ? Http::failedConnection() : Http::response('upstream failure', 500),
+    ]);
+
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/'.$path, studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id,
+        'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'BKFAIL123', 'payer_phone' => '01700000000',
+    ]))->assertStatus($status);
+    $this->assertDatabaseCount('student_tuition_payments', 0);
+    $this->assertDatabaseCount('student_other_payments', 0);
+    $this->assertDatabaseCount('student_expenses', 0);
+})->with([
+    'tuition connection failure' => ['tuition', 'connection', 503],
+    'expense connection failure' => ['other-expenses', 'connection', 503],
+    'tuition provider failure' => ['tuition', 'http', 502],
+    'expense provider failure' => ['other-expenses', 'http', 502],
+]);
+
+it('stores normalized bKash references and rejects reuse across receipt types', function (): void {
+    $fixture = studentPaymentApiFixture();
+    fakeStudentPaymentBkashVerification('BK123456', '100.00');
+    $this->actingAs($fixture['user'])->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, [
+        'payment_method_id' => $fixture['mobile']->id, 'transaction_reference' => 'bk123456', 'payer_phone' => '01700000000',
+    ]))->assertCreated();
+    expect(StudentTuitionPayment::query()->firstOrFail()->transaction_reference)->toBe('BK123456');
+
+    $this->postJson('/api/v1/student-payments/other-expenses', studentPaymentPayload($fixture, [
+        'student_expense_type_id' => $fixture['item']->id, 'payment_method_id' => $fixture['mobile']->id,
+        'transaction_reference' => 'bK123456', 'payer_phone' => '01700000000', 'amount' => '200.00',
+    ]))->assertUnprocessable()->assertJsonValidationErrors('transaction_reference');
+    $this->assertDatabaseCount('student_other_payments', 0);
+    $this->assertDatabaseCount('student_expenses', 0);
+});
+
+it('rejects malformed verification input before contacting bKash', function (array $payload, string $field): void {
+    $fixture = studentPaymentApiFixture();
+    $fixture['user']->permissions()->attach(Permission::query()->where('name', 'academy.enrollments.create')->where('guard_name', 'web')->firstOrFail());
+    Http::fake();
+    $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', $payload)
+        ->assertUnprocessable()->assertJsonValidationErrors($field);
+    Http::assertNothingSent();
+})->with([
+    'invalid id' => [['trx_id' => 'BAD-ID', 'amount' => '100.00'], 'trx_id'],
+    'array id' => [['trx_id' => [], 'amount' => '100.00'], 'trx_id'],
+    'zero amount' => [['trx_id' => 'BK123456', 'amount' => '0'], 'amount'],
+    'scientific amount' => [['trx_id' => 'BK123456', 'amount' => '1e2'], 'amount'],
+    'precision' => [['trx_id' => 'BK123456', 'amount' => '100.001'], 'amount'],
+]);
 
 it('rejects tuition collection when the enrollment has no fixed course fee', function (): void {
     $fixture = studentPaymentApiFixture();
@@ -158,7 +470,7 @@ it('verifies mobile payments before counting confirmed tuition receipts toward t
     foreach ([$fixture['cash']->id, $fixture['mobile']->id] as $methodId) {
         $this->postJson('/api/v1/student-payments/tuition', studentPaymentPayload($fixture, [
             ...$mobile, 'amount' => '300.01', 'payment_method_id' => $methodId,
-            'idempotency_key' => (string) Illuminate\Support\Str::uuid(),
+            'idempotency_key' => (string) Str::uuid(),
         ]))->assertUnprocessable()->assertJsonValidationErrors('amount');
     }
     $verified = StudentTuitionPayment::query()->firstOrFail();
@@ -251,7 +563,7 @@ it('requires a matching server-verified bKash transaction before creating tuitio
         ->and($payment->verified_by)->toBe($fixture['user']->id)
         ->and($payment->verification_method)->toBe('bkash_api')
         ->and($payment->verification_reference)->toBe('BK123456')
-        ->and($payment->verification_response['valid'])->toBeTrue()
+        ->and($payment->verification_response['verified'])->toBeTrue()
         ->and($payment->financial_account_id)->toBeNull();
 });
 

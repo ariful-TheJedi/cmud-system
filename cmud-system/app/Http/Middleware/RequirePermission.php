@@ -25,7 +25,7 @@ class RequirePermission
 
         if (! $user->is_super_admin) {
             abort_unless(
-                $user->permissions()->where('guard_name', 'web')->where('name', $permission)->exists(),
+                $user->permissions()->where('guard_name', 'web')->whereIn('name', explode('|', $permission))->exists(),
                 403,
                 'You do not have permission to perform this action.',
             );
