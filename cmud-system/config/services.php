@@ -68,6 +68,7 @@ return [
             : true,
 
         'timeout' => (int) env('BKASH_TIMEOUT', 30),
+        'merchant_account' => env('BKASH_MERCHANT_ACCOUNT'),
     ],
 
 ];

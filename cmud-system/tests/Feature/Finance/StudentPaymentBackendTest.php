@@ -87,6 +87,7 @@ function fakeStudentPaymentBkashVerification(string $trxId, string $amount, arra
             'amount' => $amount,
             'currency' => 'BDT',
             'transactionStatus' => 'Completed',
+            'customerMsisdn' => '01700000000',
         ], $transactionOverrides)),
     ]);
 }
@@ -101,7 +102,7 @@ it('limits verification per user and resets the quota after a minute', function 
     $other->permissions()->sync($fixture['user']->permissions()->pluck('permissions.id'));
     fakeStudentPaymentBkashVerification('BKRATE123', '100.00');
     Http::preventStrayRequests();
-    $payload = ['trx_id' => 'BKRATE123', 'amount' => '100.00'];
+    $payload = ['trx_id' => 'BKRATE123', 'amount' => '100.00', 'payer_phone' => '01700000000'];
     $this->actingAs($fixture['user']);
     for ($attempt = 0; $attempt < 30; $attempt++) {
         $this->postJson('/api/v1/bkash/verify-transaction', $payload)->assertOk();
@@ -138,7 +139,7 @@ it('shares the payment submission limit across tuition expenses and initial enro
     Http::assertNothingSent();
 
     // Reaching the submission quota does not consume the verification quota.
-    $this->postJson('/api/v1/bkash/verify-transaction', ['trx_id' => 'BKRATE123', 'amount' => '100.00'])->assertOk();
+    $this->postJson('/api/v1/bkash/verify-transaction', ['trx_id' => 'BKRATE123', 'amount' => '100.00', 'payer_phone' => '01700000000'])->assertOk();
     Http::assertSentCount(2);
     $this->travel(61)->seconds();
     $this->postJson('/api/v1/student-payments/tuition', $payload)->assertOk();
@@ -238,7 +239,7 @@ it('allows each verification permission and returns the new service response', f
     fakeStudentPaymentBkashVerification('BK123456', '100.00');
 
     $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
-        'trx_id' => ' bk123456 ', 'amount' => '100.00',
+        'trx_id' => ' bk123456 ', 'amount' => '100.00', 'payer_phone' => '01700000000',
     ])->assertOk()->assertJsonPath('data.verified', true)
         ->assertJsonPath('data.trx_id', 'BK123456')
         ->assertJsonPath('data.actual_amount', '100.00');
@@ -253,7 +254,7 @@ it('uses the environment-selected base URL in the verification controller', func
     Http::preventStrayRequests();
 
     $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
-        'trx_id' => 'BKBASE123', 'amount' => '100.00',
+        'trx_id' => 'BKBASE123', 'amount' => '100.00', 'payer_phone' => '01700000000',
     ])->assertOk()->assertJsonPath('data.verified', true);
 });
 
@@ -262,7 +263,7 @@ it('rejects unauthorized verification before contacting bKash', function (): voi
     $fixture['user']->permissions()->detach();
     Http::fake();
     $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
-        'trx_id' => 'BK123456', 'amount' => '100.00',
+        'trx_id' => 'BK123456', 'amount' => '100.00', 'payer_phone' => '01700000000',
     ])->assertForbidden();
     Http::assertNothingSent();
 });
@@ -272,7 +273,7 @@ it('verifies then records student payments using the same bKash module', functio
     fakeStudentPaymentBkashVerification('BKFLOW123', '100.00');
     Http::preventStrayRequests();
     $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
-        'trx_id' => 'BKFLOW123', 'amount' => '100.00',
+        'trx_id' => 'BKFLOW123', 'amount' => '100.00', 'payer_phone' => '01700000000',
     ])->assertOk()->assertJsonPath('data.verified', true);
 
     $payload = studentPaymentPayload($fixture, [
@@ -297,7 +298,7 @@ it('rechecks the amount at save time after a successful bKash preview', function
     fakeStudentPaymentBkashVerification('BKFLOW123', '100.00');
     Http::preventStrayRequests();
     $this->actingAs($fixture['user'])->postJson('/api/v1/bkash/verify-transaction', [
-        'trx_id' => 'BKFLOW123', 'amount' => '100.00',
+        'trx_id' => 'BKFLOW123', 'amount' => '100.00', 'payer_phone' => '01700000000',
     ])->assertOk()->assertJsonPath('data.verified', true);
 
     $this->postJson('/api/v1/student-payments/'.$path, studentPaymentPayload($fixture, [
@@ -383,11 +384,11 @@ it('rejects malformed verification input before contacting bKash', function (arr
         ->assertUnprocessable()->assertJsonValidationErrors($field);
     Http::assertNothingSent();
 })->with([
-    'invalid id' => [['trx_id' => 'BAD-ID', 'amount' => '100.00'], 'trx_id'],
-    'array id' => [['trx_id' => [], 'amount' => '100.00'], 'trx_id'],
-    'zero amount' => [['trx_id' => 'BK123456', 'amount' => '0'], 'amount'],
-    'scientific amount' => [['trx_id' => 'BK123456', 'amount' => '1e2'], 'amount'],
-    'precision' => [['trx_id' => 'BK123456', 'amount' => '100.001'], 'amount'],
+    'invalid id' => [['trx_id' => 'BAD-ID', 'amount' => '100.00', 'payer_phone' => '01700000000'], 'trx_id'],
+    'array id' => [['trx_id' => [], 'amount' => '100.00', 'payer_phone' => '01700000000'], 'trx_id'],
+    'zero amount' => [['trx_id' => 'BK123456', 'amount' => '0', 'payer_phone' => '01700000000'], 'amount'],
+    'scientific amount' => [['trx_id' => 'BK123456', 'amount' => '1e2', 'payer_phone' => '01700000000'], 'amount'],
+    'precision' => [['trx_id' => 'BK123456', 'amount' => '100.001', 'payer_phone' => '01700000000'], 'amount'],
 ]);
 
 it('rejects tuition collection when the enrollment has no fixed course fee', function (): void {

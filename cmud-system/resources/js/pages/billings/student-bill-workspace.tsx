@@ -252,7 +252,7 @@ export default function StudentBillWorkspace() {
     const [saving, setSaving] = useState(false);
     const [verifyingBkash, setVerifyingBkash] = useState(false);
     const bkashRequest = useRef<AbortController | null>(null);
-    const [bkashVerification, setBkashVerification] = useState<{ source: "tuition" | "expense"; trxId: string; amount: string; result: BkashVerificationResult } | null>(null);
+    const [bkashVerification, setBkashVerification] = useState<{ source: "tuition" | "expense"; trxId: string; amount: string; payerPhone: string; result: BkashVerificationResult } | null>(null);
     const [bkashSelected, setBkashSelected] = useState(true);
     const [paymentStudentId, setPaymentStudentId] = useState("");
     const [expenseStudentId, setExpenseStudentId] = useState("");
@@ -480,8 +480,8 @@ export default function StudentBillWorkspace() {
             setError("Find the student and choose an enrollment before submitting.");
             return;
         }
-        if (isTuitionBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount)?.verified)) {
-            setError("Verify the bKash transaction ID and amount before recording this payment.");
+        if (isTuitionBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount, paymentForm.payer_phone)?.verified)) {
+            setError("Verify the bKash transaction ID, amount, and payer phone before recording this payment.");
             return;
         }
         setSaving(true);
@@ -526,9 +526,10 @@ export default function StudentBillWorkspace() {
     const verifyBkashPayment = useCallback(async (source: "tuition" | "expense") => {
         const trxId = source === "tuition" ? paymentForm.reference.trim() : expenseForm.payment_reference.trim();
         const amount = source === "tuition" ? paymentForm.amount : expenseForm.payment_amount;
+        const payerPhone = source === "tuition" ? paymentForm.payer_phone.trim() : expenseForm.payer_phone.trim();
         if (bkashRequest.current) return;
-        if (!trxId || !amount) {
-            setError("Enter the bKash transaction ID and amount before verification.");
+        if (!trxId || !amount || !payerPhone) {
+            setError("Enter the bKash transaction ID, amount, and payer phone before verification.");
             return;
         }
 
@@ -540,11 +541,11 @@ export default function StudentBillWorkspace() {
         try {
             const response = await request<Envelope<BkashVerificationResult>>("/bkash/verify-transaction", {
                 method: "POST",
-                data: { trx_id: trxId, amount },
+                data: { trx_id: trxId, amount, payer_phone: payerPhone },
                 signal: controller.signal,
             });
             if (controller.signal.aborted) return;
-            setBkashVerification({ source, trxId, amount, result: response.data.data });
+            setBkashVerification({ source, trxId, amount, payerPhone, result: response.data.data });
         } catch (reason) {
             if (controller.signal.aborted) return;
             setBkashVerification(null);
@@ -555,7 +556,7 @@ export default function StudentBillWorkspace() {
                 setVerifyingBkash(false);
             }
         }
-    }, [request, paymentForm.reference, paymentForm.amount, expenseForm.payment_reference, expenseForm.payment_amount]);
+    }, [request, paymentForm.reference, paymentForm.amount, paymentForm.payer_phone, expenseForm.payment_reference, expenseForm.payment_amount, expenseForm.payer_phone]);
 
     useEffect(() => {
         setBkashVerification(null);
@@ -564,9 +565,10 @@ export default function StudentBillWorkspace() {
             : dialog === "expense" && isBkashPayment ? "expense" : null;
         const trxId = source === "tuition" ? paymentForm.reference.trim() : expenseForm.payment_reference.trim();
         const amount = source === "tuition" ? paymentForm.amount : expenseForm.payment_amount;
+        const payerPhone = source === "tuition" ? paymentForm.payer_phone.trim() : expenseForm.payer_phone.trim();
         const ready = source && bkashSelected && canVerifyBkash
             && /^[a-z0-9]{1,32}$/i.test(trxId)
-            && /^\d{1,10}(?:\.\d{1,2})?$/.test(amount) && Number(amount) > 0;
+            && /^\d{1,10}(?:\.\d{1,2})?$/.test(amount) && Number(amount) > 0 && payerPhone.length > 0;
         const timer = ready ? window.setTimeout(() => void verifyBkashPayment(source), 600) : null;
 
         return () => {
@@ -574,7 +576,7 @@ export default function StudentBillWorkspace() {
             bkashRequest.current?.abort();
             bkashRequest.current = null;
         };
-    }, [dialog, isTuitionBkashPayment, isBkashPayment, bkashSelected, canVerifyBkash, paymentForm.reference, paymentForm.amount, expenseForm.payment_reference, expenseForm.payment_amount, verifyBkashPayment]);
+    }, [dialog, isTuitionBkashPayment, isBkashPayment, bkashSelected, canVerifyBkash, paymentForm.reference, paymentForm.amount, paymentForm.payer_phone, expenseForm.payment_reference, expenseForm.payment_amount, expenseForm.payer_phone, verifyBkashPayment]);
 
     async function submitExpense(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -582,8 +584,8 @@ export default function StudentBillWorkspace() {
             setError("Find the student and choose an enrollment before submitting.");
             return;
         }
-        if (isBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount)?.verified)) {
-            setError("Verify the bKash transaction ID and amount before creating this bill and payment.");
+        if (isBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount, expenseForm.payer_phone)?.verified)) {
+            setError("Verify the bKash transaction ID, amount, and payer phone before creating this bill and payment.");
             return;
         }
         setSaving(true);
@@ -624,10 +626,11 @@ export default function StudentBillWorkspace() {
         }
     }
 
-    function displayedBkashVerification(source: "tuition" | "expense", trxId: string, amount: string): BkashVerificationResult | null {
+    function displayedBkashVerification(source: "tuition" | "expense", trxId: string, amount: string, payerPhone: string): BkashVerificationResult | null {
         return bkashVerification?.source === source
             && bkashVerification.trxId === trxId.trim()
             && bkashVerification.amount === amount
+            && bkashVerification.payerPhone === payerPhone.trim()
             ? bkashVerification.result
             : null;
     }
@@ -1100,10 +1103,10 @@ export default function StudentBillWorkspace() {
                                             bKash
                                         </label>
                                         <div className="flex items-center gap-2">
-                                            <BkashVerificationStatus result={displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount)} checking={verifyingBkash} />
+                                            <BkashVerificationStatus result={displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount, paymentForm.payer_phone)} checking={verifyingBkash} />
                                             {canVerifyBkash && <button
                                                 type="button"
-                                                disabled={saving || verifyingBkash || !paymentForm.reference.trim() || !paymentForm.amount}
+                                                disabled={saving || verifyingBkash || !paymentForm.reference.trim() || !paymentForm.amount || !paymentForm.payer_phone.trim()}
                                                 onClick={() => void verifyBkashPayment("tuition")}
                                                 className="rounded-md border border-pink-200 bg-white px-2 py-1 text-[11px] font-semibold text-pink-700 hover:bg-pink-100 disabled:cursor-not-allowed disabled:opacity-50"
                                             >
@@ -1111,8 +1114,8 @@ export default function StudentBillWorkspace() {
                                             </button>}
                                         </div>
                                     </div>
-                                    <p className="text-xs text-slate-600">Verification starts automatically after you enter the transaction ID and amount. The payment is checked again before saving.</p>
-                                    {displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount) && <BkashVerificationNotice result={displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount)!} />}
+                                    <p className="text-xs text-slate-600">Verification starts automatically after you enter the transaction ID, amount, and payer phone. The payment is checked again before saving.</p>
+                                    {displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount, paymentForm.payer_phone) && <BkashVerificationNotice result={displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount, paymentForm.payer_phone)!} />}
                                     <label className="block text-xs font-medium text-slate-600">
                                         Payment amount (BDT)
                                         <input
@@ -1215,7 +1218,7 @@ export default function StudentBillWorkspace() {
                                     disabled={
                                         saving ||
                                         !student || !paymentEnrollmentId || !paymentOptions.payment_methods.length || !paymentForm.amount || !paymentForm.method_id ||
-                                        (isTuitionBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount)?.verified))
+                                        (isTuitionBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("tuition", paymentForm.reference, paymentForm.amount, paymentForm.payer_phone)?.verified))
                                     }
                                     className={primary}
                                 >
@@ -1361,10 +1364,10 @@ export default function StudentBillWorkspace() {
                                             bKash
                                         </label>
                                         <div className="flex items-center gap-2">
-                                            <BkashVerificationStatus result={displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount)} checking={verifyingBkash} />
+                                            <BkashVerificationStatus result={displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount, expenseForm.payer_phone)} checking={verifyingBkash} />
                                             {canVerifyBkash && <button
                                                 type="button"
-                                                disabled={saving || verifyingBkash || !expenseForm.payment_reference.trim() || !expenseForm.payment_amount}
+                                                disabled={saving || verifyingBkash || !expenseForm.payment_reference.trim() || !expenseForm.payment_amount || !expenseForm.payer_phone.trim()}
                                                 onClick={() => void verifyBkashPayment("expense")}
                                                 className="rounded-md border border-pink-200 bg-white px-2 py-1 text-[11px] font-semibold text-pink-700 hover:bg-pink-100 disabled:cursor-not-allowed disabled:opacity-50"
                                             >
@@ -1372,8 +1375,8 @@ export default function StudentBillWorkspace() {
                                             </button>}
                                         </div>
                                     </div>
-                                    <p className="text-xs text-slate-600">Verification starts automatically after you enter the transaction ID and amount. The payment is checked again before saving.</p>
-                                    {displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount) && <BkashVerificationNotice result={displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount)!} />}
+                                    <p className="text-xs text-slate-600">Verification starts automatically after you enter the transaction ID, amount, and payer phone. The payment is checked again before saving.</p>
+                                    {displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount, expenseForm.payer_phone) && <BkashVerificationNotice result={displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount, expenseForm.payer_phone)!} />}
                                     <label className="block text-xs font-medium text-slate-600">
                                         Payment amount (BDT)
                                         <input
@@ -1456,7 +1459,7 @@ export default function StudentBillWorkspace() {
                                         !expenseForm.type_id ||
                                         !expenseForm.payment_amount ||
                                         !expenseForm.payment_method_id ||
-                                        (isBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount)?.verified))
+                                        (isBkashPayment && (!bkashSelected || verifyingBkash || !displayedBkashVerification("expense", expenseForm.payment_reference, expenseForm.payment_amount, expenseForm.payer_phone)?.verified))
                                     }
                                     className={primary}
                                 >

@@ -63,8 +63,8 @@ it('builds verification endpoints from the selected base URL', function (): void
 it('checks every verification condition using exact decimal amounts', function (array $overrides, string $amount, ?string $reason): void {
     $result = app(BkashPaymentService::class)->validateTransaction(array_merge([
         'statusCode' => '0000', 'trxID' => 'TRX123ABC', 'amount' => '0.10',
-        'currency' => 'BDT', 'transactionStatus' => 'Completed',
-    ], $overrides), $amount, ' trx123abc ');
+        'currency' => 'BDT', 'transactionStatus' => 'Completed', 'customerMsisdn' => '01700000000',
+    ], $overrides), $amount, ' trx123abc ', '01700000000');
 
     expect($result['verified'])->toBe($reason === null)
         ->and($result['reason'])->toBe($reason);
@@ -81,6 +81,8 @@ it('checks every verification condition using exact decimal amounts', function (
     'scientific notation' => [[], '1e2', 'invalid_expected_amount'],
     'excess precision' => [[], '0.100', 'invalid_expected_amount'],
     'maximum decimal' => [['amount' => '9999999999.99'], '9999999999.99', null],
+    'payer mismatch' => [['customerMsisdn' => '01800000000'], '0.10', 'payer_phone_mismatch'],
+    'missing payer' => [['customerMsisdn' => null], '0.10', 'payer_phone_unavailable'],
 ]);
 
 it('maps upstream failures to safe HTTP errors', function (string $failure, int $status): void {
@@ -94,7 +96,7 @@ it('maps upstream failures to safe HTTP errors', function (string $failure, int 
     ]);
 
     try {
-        app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '100.00');
+        app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '100.00', '01700000000');
         $this->fail('Expected an upstream exception.');
     } catch (HttpException $exception) {
         expect($exception->getStatusCode())->toBe($status)
@@ -110,7 +112,7 @@ it('uses configured endpoint overrides and normalizes lookup IDs', function (): 
         'https://example.test/search' => Http::response(['statusCode' => '2033', 'statusMessage' => 'Transaction Not Found']),
     ]);
 
-    app(BkashPaymentService::class)->verifyTransaction(' trx123abc ', '100.00');
+    app(BkashPaymentService::class)->verifyTransaction(' trx123abc ', '100.00', '01700000000');
     Http::assertSent(fn (Request $request): bool => $request->url() === 'https://example.test/search' && $request['trxID'] === 'TRX123ABC');
 });
 
@@ -118,7 +120,7 @@ it('returns a service unavailable error for missing configuration', function ():
     Config::set('services.bkash.app_key', '');
     Http::fake();
     try {
-        app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '100.00');
+        app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '100.00', '01700000000');
         $this->fail('Expected a configuration exception.');
     } catch (ServiceUnavailableHttpException $exception) {
         expect($exception->getStatusCode())->toBe(503);
@@ -129,7 +131,7 @@ it('returns a service unavailable error for missing configuration', function ():
 it('rejects invalid authentication without searching for the transaction', function (): void {
     Http::fake(['*/token/grant' => Http::response(['statusCode' => '2005', 'statusMessage' => 'Invalid credentials'])]);
     try {
-        app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '100.00');
+        app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '100.00', '01700000000');
         $this->fail('Expected an authentication exception.');
     } catch (HttpException $exception) {
         expect($exception->getStatusCode())->toBe(502);
@@ -141,7 +143,7 @@ it('verifies a completed bKash transaction when its ID and amount match', functi
     Http::fake([
         '*/tokenized/checkout/token/grant' => Http::response(['id_token' => 'sandbox-token', 'expires_in' => 3600]),
         '*/tokenized/checkout/general/searchTransaction' => Http::response([
-            'trxID' => 'TRX123ABC',
+            'statusCode' => '0000', 'trxID' => 'TRX123ABC',
             'amount' => '1250.00',
             'currency' => 'BDT',
             'transactionStatus' => 'Completed',
@@ -150,7 +152,7 @@ it('verifies a completed bKash transaction when its ID and amount match', functi
         ]),
     ]);
 
-    $result = app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '1250.00');
+    $result = app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '1250.00', '01700000000');
 
     expect($result['verified'])->toBeTrue()
         ->and($result['actual_amount'])->toBe('1250.00')
@@ -167,32 +169,32 @@ it('does not verify a transaction when the amount differs', function (): void {
     Http::fake([
         '*/tokenized/checkout/token/grant' => Http::response(['id_token' => 'sandbox-token', 'expires_in' => 3600]),
         '*/tokenized/checkout/general/searchTransaction' => Http::response([
-            'trxID' => 'TRX123ABC',
+            'statusCode' => '0000', 'trxID' => 'TRX123ABC',
             'amount' => '1249.99',
             'currency' => 'BDT',
             'transactionStatus' => 'Completed',
         ]),
     ]);
 
-    $result = app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '1250.00');
+    $result = app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '1250.00', '01700000000');
 
     expect($result['verified'])->toBeFalse()
         ->and($result['reason'])->toBe('amount_mismatch')
-        ->and($result['message'])->toContain('BDT 1250.00', 'BDT 1249.99', 'Enter the matching amount');
+        ->and($result['message'])->toContain('BDT 1250.00', 'BDT 1249.99');
 });
 
 it('does not verify transactions that are not completed or use another currency', function (): void {
     Http::fake([
         '*/tokenized/checkout/token/grant' => Http::response(['id_token' => 'sandbox-token', 'expires_in' => 3600]),
         '*/tokenized/checkout/general/searchTransaction' => Http::response([
-            'trxID' => 'TRX123ABC',
+            'statusCode' => '0000', 'trxID' => 'TRX123ABC',
             'amount' => '1250.00',
             'currency' => 'USD',
             'transactionStatus' => 'Initiated',
         ]),
     ]);
 
-    $result = app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '1250.00');
+    $result = app(BkashPaymentService::class)->verifyTransaction('TRX123ABC', '1250.00', '01700000000');
 
     expect($result['verified'])->toBeFalse()
         ->and($result['reason'])->toBe('transaction_not_completed');
@@ -207,7 +209,7 @@ it('returns a clear invalid-transaction result when bKash does not recognize the
         ]),
     ]);
 
-    $result = app(BkashPaymentService::class)->verifyTransaction('BADTRX', '1250.00');
+    $result = app(BkashPaymentService::class)->verifyTransaction('BADTRX', '1250.00', '01700000000');
 
     expect($result['verified'])->toBeFalse()
         ->and($result['reason'])->toBe('provider_error')

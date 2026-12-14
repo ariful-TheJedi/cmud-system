@@ -292,7 +292,7 @@ export function StudentEnrollmentForm({
     useEffect(() => {
         setBkashVerification(null);
         setPaymentNotice('');
-    }, [transactionReference, amount, paymentMethodId]);
+    }, [transactionReference, amount, payerPhone, paymentMethodId]);
 
     // Prefill the actual course fee; staff can replace it with the final agreed total.
     useEffect(() => {
@@ -310,8 +310,11 @@ export function StudentEnrollmentForm({
             setError('Complete student phone lookup before submitting enrollment.');
             return;
         }
-        if (isMobileBanking && !bkashVerification?.verified) {
-            setError('Verify this bKash transaction before recording the enrollment payment.');
+        if (isMobileBanking && (!bkashVerification?.verified
+            || bkashVerification.trx_id.toUpperCase() !== transactionReference.trim().toUpperCase()
+            || bkashVerification.expected_amount !== amount
+            || bkashVerification.expected_payer_phone !== payerPhone.trim())) {
+            setError('Verify the bKash transaction ID, amount, and payer phone before recording the enrollment payment.');
             return;
         }
         setBusy(true);
@@ -381,15 +384,15 @@ export function StudentEnrollmentForm({
     async function verifyBkashTransaction() {
         setPaymentNotice('');
         setBkashVerification(null);
-        if (!transactionReference.trim() || Number(amount) <= 0) {
-            setPaymentNotice('Enter the bKash transaction ID and payment amount first.');
+        if (!transactionReference.trim() || Number(amount) <= 0 || !payerPhone.trim()) {
+            setPaymentNotice('Enter the bKash transaction ID, payment amount, and payer phone first.');
             return;
         }
         setVerifyingBkash(true);
         try {
             const response = await request<{ data: BkashVerificationResult }>(
                 '/bkash/verify-transaction',
-                { method: 'POST', data: { trx_id: transactionReference.trim(), amount } },
+                { method: 'POST', data: { trx_id: transactionReference.trim(), amount, payer_phone: payerPhone.trim() } },
             );
             const result = response.data.data;
             setBkashVerification(result);

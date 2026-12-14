@@ -37,6 +37,7 @@ class AppServiceProvider extends ServiceProvider
                 transactionSearchUrl: (string) ($config['transaction_search_url'] ?? ($baseUrl !== '' ? $baseUrl.'/tokenized/checkout/general/searchTransaction' : '')),
                 caBundle: $caBundle,
                 timeout: (int) ($config['timeout'] ?? 30),
+                merchantAccount: isset($config['merchant_account']) ? (string) $config['merchant_account'] : null,
             );
         });
     }

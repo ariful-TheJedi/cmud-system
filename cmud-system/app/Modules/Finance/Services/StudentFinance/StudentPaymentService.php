@@ -487,10 +487,15 @@ class StudentPaymentService
         $verificationResult = app(BkashPaymentService::class)->verifyTransaction(
             $transactionReference,
             (string) $data['amount'],
+            (string) $data['payer_phone'],
         );
 
         if (! $verificationResult['verified']) {
-            $field = $verificationResult['reason'] === 'amount_mismatch' ? 'amount' : 'transaction_reference';
+            $field = match ($verificationResult['reason']) {
+                'amount_mismatch' => 'amount',
+                'payer_phone_mismatch', 'payer_phone_unavailable', 'invalid_transaction_payer_phone' => 'payer_phone',
+                default => 'transaction_reference',
+            };
             throw ValidationException::withMessages([$field => $verificationResult['message']]);
         }
 

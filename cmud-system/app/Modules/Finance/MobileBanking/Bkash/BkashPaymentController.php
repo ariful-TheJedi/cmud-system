@@ -24,13 +24,18 @@ class BkashPaymentController extends Controller
             transactionSearchUrl: (string) ($config['transaction_search_url'] ?? ($baseUrl !== '' ? $baseUrl.'/tokenized/checkout/general/searchTransaction' : '')),
             caBundle: $config['ca_bundle'],
             timeout: $config['timeout'],
+            merchantAccount: isset($config['merchant_account']) ? (string) $config['merchant_account'] : null,
         );
     }
 
     public function verify(BkashPaymentRequest $request): JsonResponse
     {
         $data = $request->validated();
-        $result = $this->bkash->verifyTransaction($data['trx_id'], (string) $data['amount']);
+        $result = $this->bkash->verifyTransaction(
+            $data['trx_id'],
+            (string) $data['amount'],
+            $data['payer_phone'],
+        );
 
         return response()->json(['data' => $result]);
     }

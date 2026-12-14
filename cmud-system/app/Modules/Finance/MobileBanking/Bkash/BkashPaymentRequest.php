@@ -26,6 +26,7 @@ class BkashPaymentRequest extends FormRequest
         return [
             'trx_id' => ['required', 'string', 'max:32', 'regex:/^[A-Za-z0-9]+$/'],
             'amount' => ['required', 'numeric', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/', 'gt:0', 'max:9999999999.99'],
+            'payer_phone' => ['required', 'string', 'max:32', 'regex:/^[+\d][+\d\s().-]*$/'],
         ];
     }
 }
