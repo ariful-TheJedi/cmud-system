@@ -612,7 +612,7 @@ export default function Students() {
                                         <td className="px-5 py-4"><StatusPill status={statusLabel(student.status)} /></td>
                                         <td className="px-5 py-4 text-xs text-slate-500">{student.admitted}</td>
                                         <td className="px-5 py-4"><div className="flex items-center gap-1">
-                                            <button type="button" onClick={() => setSelectedStudentCode(student.code)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#008295] opacity-80 transition hover:bg-[#EAF6F7] hover:opacity-100">View <span aria-hidden="true">↗</span></button>
+                                            <button type="button" onClick={() => setSelectedStudentCode(student.code)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#008295] transition hover:bg-[#EAF6F7]">View <span aria-hidden="true">↗</span></button>
                                             {canUpdateStudent && <button type="button" onClick={() => setEditingStudentCode(student.code)} className="inline-flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1B365D] transition hover:bg-[#EDF1F7]">Update</button>}
                                         </div></td>
                                     </tr>)}

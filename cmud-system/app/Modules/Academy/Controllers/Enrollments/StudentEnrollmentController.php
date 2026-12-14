@@ -48,7 +48,8 @@ class StudentEnrollmentController extends Controller
         $student = $students->findByCode($studentCode);
         $validated = $request->validated();
         // Enrollment and initial receipt are one unit: a failed payment leaves no enrollment behind.
-        [$enrollment, $initialPayment] = DB::transaction(function () use ($student, $validated, $enrollments, $payments, $request): array {
+        // Hold the shared mobile-payment lock until enrollment and receipt both commit.
+        [$enrollment, $initialPayment] = $payments->withPaymentProcessingLock($validated, fn (): array => DB::transaction(function () use ($student, $validated, $enrollments, $payments, $request): array {
             $enrollment = $enrollments->enroll($student, [
                 'enrollment_code' => trim((string) $validated['enrollment_code']),
                 'course_id' => (int) $validated['course_id'],
@@ -70,7 +71,7 @@ class StudentEnrollmentController extends Controller
             ], $request->user());
 
             return [$enrollment->fresh(), $payment];
-        });
+        }));
 
         return response()->json([
             'data' => [

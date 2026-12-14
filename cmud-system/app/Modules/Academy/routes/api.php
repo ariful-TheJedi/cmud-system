@@ -103,7 +103,7 @@ Route::post('students/admissions', [StudentAdmissionController::class, 'store'])
 Route::post('student/admission', [StudentAdmissionController::class, 'store'])
     ->middleware('permission:academy.students.admit')->name('student.admission.store');
 Route::post('students/{studentCode}/enrollments', [StudentEnrollmentController::class, 'store'])
-    ->middleware('permission:academy.enrollments.create')
+    ->middleware(['permission:academy.enrollments.create', 'throttle:student-payment-submissions'])
     ->name('students.enrollments.store');
 
 // Enrollment assignment and status changes are recorded independently per enrollment.
