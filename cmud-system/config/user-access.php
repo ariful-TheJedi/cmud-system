@@ -591,6 +591,24 @@ return [
                     ],
                 ],
             ],
+            [
+                'id' => 'class-rooms',
+                'name' => 'Class rooms',
+                'path' => '/institute/class-rooms',
+                'description' => 'Manage branch rooms, seating, capacity, and machines.',
+                'access_keys' => ['institute.class_rooms.view'],
+                'categories' => [
+                    [
+                        'name' => 'Room records',
+                        'keys' => [
+                            'institute.class_rooms.view',
+                            'institute.class_rooms.create',
+                            'institute.class_rooms.update',
+                            'institute.class_rooms.delete',
+                        ],
+                    ],
+                ],
+            ],
         ],
     ],
 ];

@@ -18,6 +18,9 @@ class Room extends Model
         'room_type',
         'floor',
         'capacity',
+        'seat_count',
+        'machines',
+        'note',
         'description',
         'is_active',
     ];
@@ -26,6 +29,8 @@ class Room extends Model
     {
         return [
             'capacity' => 'integer',
+            'seat_count' => 'integer',
+            'machines' => 'array',
             'is_active' => 'boolean',
         ];
     }

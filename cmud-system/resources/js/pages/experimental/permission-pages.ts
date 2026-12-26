@@ -313,6 +313,14 @@ export const permissionPages: Record<Module, PermissionPage[]> = {
                 category('Assets', 'institute.inventory.assets'),
             ],
         },
+        {
+            id: 'class-rooms',
+            name: 'Class rooms',
+            path: '/institute/class-rooms',
+            description: 'Manage branch rooms, seating, capacity, and machines.',
+            accessKeys: ['institute.class_rooms.view'],
+            categories: [category('Room records', 'institute.class_rooms')],
+        },
     ],
 };
 

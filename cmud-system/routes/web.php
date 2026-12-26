@@ -72,6 +72,7 @@ Route::middleware(['auth'])->group(function (): void {
 
     // Inventory has its own authenticated page while the module workflows are built out.
     Route::inertia('/inventory', 'inventory/index')->middleware('page-access:institute,inventory')->name('inventory.index');
+    Route::inertia('/institute/class-rooms', 'institute/class-rooms')->middleware('page-access:institute,class-rooms')->name('institute.class-rooms');
 
     // Finance report pages load their branch-scoped data from the Report API module.
     Route::redirect('/finance', '/report')->name('finance.index');

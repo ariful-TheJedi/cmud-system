@@ -450,4 +450,14 @@ There are two page
 
 
 
+
+# certificate management
+===========================
+- admin able issue diffrent type certificate for a single enrollment
+- different certificate tempale will be store on system
+- user can chooge mutiple teplate for student enrollment and issue and print 
+
+
+
+
      

@@ -319,20 +319,13 @@ export default function InstituteSettings() {
             <Head title="Institute settings | CMUD" />
             <main className="min-h-screen bg-[#F7F9FC] px-4 py-8 text-slate-800 sm:px-7 lg:px-10">
                 <div className="mx-auto max-w-6xl space-y-6">
-                    <header className="flex flex-wrap items-end justify-between gap-4">
+                    {!managingBranches && <header className="flex flex-wrap items-end justify-between gap-4">
                         <div>
-                            <p className="text-xs font-semibold tracking-[0.16em] text-[#087586] uppercase">
-                                Organization settings
-                            </p>
                             <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#17375C]">
-                                {managingBranches
-                                    ? 'Manage branches'
-                                    : 'Institute profile'}
+                                Institute profile
                             </h1>
                             <p className="mt-2 max-w-2xl text-sm text-slate-500">
-                                {managingBranches
-                                    ? 'Update branch contact details and active status.'
-                                    : 'View your institute details and manage its branches.'}
+                                View your institute details and manage its branches.
                             </p>
                         </div>
                         {institute && !editing && !managingBranches && (
@@ -359,7 +352,7 @@ export default function InstituteSettings() {
                                 </button>
                             </div>
                         )}
-                    </header>
+                    </header>}
 
                     {!managingBranches && institutes.length > 1 && (
                         <label className="block max-w-sm text-sm font-medium text-slate-600">
@@ -409,7 +402,6 @@ export default function InstituteSettings() {
                     ) : institute && managingBranches ? (
                         <BranchManager
                             instituteId={institute.id}
-                            instituteName={institute.name}
                             branches={institute.branches}
                             onBranchesChange={(branches) =>
                                 setInstitute((current) =>

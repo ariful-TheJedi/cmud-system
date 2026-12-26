@@ -10,6 +10,7 @@ use App\Support\Access\BranchAccess;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Build branch-scoped finance reports from confirmed money movements. */
 class ReportService
@@ -113,23 +114,57 @@ class ReportService
     {
         $income = $this->studentPayments->revenueReportSummary($filters, $user);
         $expenses = $this->instituteExpenditure($filters, $user);
+        $otherBillIncome = $this->instituteOtherBillIncome($filters, $user);
+        $incomeCategories = array_map(fn (array $item): array => [
+            'head' => $item['category'],
+            'total' => (float) $item['total'],
+            'transaction_count' => $item['count'],
+        ], $income['categories']);
+        if ($otherBillIncome['transaction_count'] > 0) {
+            $incomeCategories[] = $otherBillIncome;
+        }
 
         return [
             'branches' => $income['branches'],
-            'income' => array_map(fn (array $item): array => [
-                'head' => $item['category'],
-                'total' => (float) $item['total'],
-                'transaction_count' => $item['count'],
-            ], $income['categories']),
+            'income' => $incomeCategories,
             'expenses' => array_map(fn (array $item): array => [
                 'head' => $item['category'],
                 'total' => (float) $item['total'],
                 'transaction_count' => $item['count'],
             ], $expenses['categories']),
-            'total_income' => (float) $income['total'],
+            'total_income' => (float) $income['total'] + $otherBillIncome['total'],
             'total_expense' => (float) $expenses['total'],
-            'income_transaction_count' => $income['transaction_count'],
+            'income_transaction_count' => $income['transaction_count'] + $otherBillIncome['transaction_count'],
             'expense_transaction_count' => $expenses['transaction_count'],
+        ];
+    }
+
+    /** Include approved Institute Other Bills under their issuing main branch. */
+    private function instituteOtherBillIncome(array $filters, User $user): array
+    {
+        $branchIds = BranchAccess::ids($user);
+        $mainBranch = Branch::query()->where('is_active', true)
+            ->when(Schema::hasColumn('branches', 'is_main_branch'), fn (EloquentBuilder $query) => $query->where('is_main_branch', true))
+            ->orderBy('id')->first(['id']);
+        $mainBranchId = $mainBranch === null ? null : (int) $mainBranch->id;
+
+        if ($mainBranchId === null
+            || ($branchIds !== null && ! in_array($mainBranchId, $branchIds, true))
+            || (! empty($filters['branch_id']) && (int) $filters['branch_id'] !== $mainBranchId)) {
+            return ['head' => 'Institute Other Bill', 'total' => 0.0, 'transaction_count' => 0];
+        }
+
+        $totals = DB::table('institute_income_bill')
+            ->where('status', 'approved')
+            ->when(! empty($filters['from_date']), fn (Builder $query) => $query->whereDate('bill_date', '>=', $filters['from_date']))
+            ->when(! empty($filters['to_date']), fn (Builder $query) => $query->whereDate('bill_date', '<=', $filters['to_date']))
+            ->selectRaw('COUNT(*) as transaction_count, COALESCE(SUM(total_amount), 0) as total')
+            ->first();
+
+        return [
+            'head' => 'Institute Other Bill',
+            'total' => (float) ($totals->total ?? 0),
+            'transaction_count' => (int) ($totals->transaction_count ?? 0),
         ];
     }
 

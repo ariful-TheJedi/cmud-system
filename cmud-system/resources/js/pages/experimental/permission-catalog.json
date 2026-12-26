@@ -378,5 +378,21 @@
     {
         "key": "institute.inventory.assets.move",
         "label": "Record an asset movement"
+    },
+    {
+        "key": "institute.class_rooms.view",
+        "label": "View class rooms and their equipment"
+    },
+    {
+        "key": "institute.class_rooms.create",
+        "label": "Create a class room"
+    },
+    {
+        "key": "institute.class_rooms.update",
+        "label": "Update a class room"
+    },
+    {
+        "key": "institute.class_rooms.delete",
+        "label": "Delete a class room without assigned assets"
     }
 ]

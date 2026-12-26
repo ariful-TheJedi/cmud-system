@@ -9,9 +9,9 @@ import { toRoutineArchiveRecord, type ClassRoutineApiRecord, type RoutineArchive
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Academy', href: '/academy/students' }, { title: 'Class routine', href: '/academy/class-routine' }];
 const blankPortion = (): RoutinePortion => ({ room_number: '', start_time: '', end_time: '', teacher: '', patient: '' });
-const blankEntry = (date: string, type: RoutineType): Omit<RoutineEntry, 'id'> => ({ date, routine_type: type, course_name: '', class_topic: '', theory: blankPortion(), practical: blankPortion() });
+const blankEntry = (date: string, type: RoutineType): Omit<RoutineEntry, 'id'> => ({ date, routine_type: type, course_name: '', class_topic: '', theory: blankPortion(), practical: blankPortion(), practical_enabled: false });
+const hasPortionDetails = (portion: RoutinePortion): boolean => Object.values(portion).some(value => value.trim() !== '');
 const inputClass = 'mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#087586] focus:ring-2 focus:ring-[#087586]/10';
-
 function dateKey(date: Date): string { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; }
 function labelDate(value: string, options: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }): string { return new Intl.DateTimeFormat('en', options).format(new Date(`${value}T12:00:00`)); }
 function addDays(value: string, count: number): string { const date = new Date(`${value}T12:00:00`); date.setDate(date.getDate() + count); return dateKey(date); }
@@ -28,6 +28,7 @@ export default function ClassRoutine() {
     const [routineId, setRoutineId] = useState<number | null>(null);
     const [status, setStatus] = useState<'draft' | 'published'>('draft');
     const [error, setError] = useState<string | null>(null);
+    const [validationErrors, setValidationErrors] = useState<Record<string, string[]>>({});
     const [saving, setSaving] = useState(false);
     const [loading, setLoading] = useState(false);
     const days = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(startDate, index)), [startDate]);
@@ -41,7 +42,7 @@ export default function ClassRoutine() {
             .then(({ data }) => {
                 const routine = toRoutineArchiveRecord(data.data);
                 setRoutineId(routine.id); setStartDate(routine.start_date); setRoutineType(routine.routine_type === 'mixed' ? 'all_classes' : routine.routine_type);
-                setStatus(routine.publication_status); setEntries(routine.entries);
+                setStatus(routine.publication_status); setEntries(routine.entries.map(entry => ({ ...entry, practical_enabled: hasPortionDetails(entry.practical) })));
             })
             .catch((reason: unknown) => { if (!(reason instanceof DOMException && reason.name === 'AbortError')) setError(reason instanceof Error ? reason.message : 'Unable to load the selected routine.'); })
             .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -51,22 +52,50 @@ export default function ClassRoutine() {
     function updateEntry(id: number, update: (entry: RoutineEntry) => RoutineEntry) { setEntries(current => current.map(entry => entry.id === id ? update(entry) : entry)); }
     function addEntry(date: string) { setEntries(current => [...current, { ...blankEntry(date, routineType), id: makeId() }]); }
     function updatePortion(id: number, portion: 'theory' | 'practical', field: keyof RoutinePortion, value: string) {
+        const entryIndex = entries.findIndex(entry => entry.id === id);
+        setValidationErrors(current => {
+            const next = { ...current };
+            delete next[`entries.${entryIndex}.${portion}.${field}`];
+            return next;
+        });
         updateEntry(id, entry => ({ ...entry, [portion]: { ...entry[portion], [field]: value } }));
     }
     async function save() {
         setError(null);
+        setValidationErrors({});
         const routineEntries = entries.map(entry => ({ ...entry, routine_type: routineType }));
         if (!startDate || routineEntries.length === 0) { setError('Choose a week and add at least one class before saving.'); return; }
         if (routineEntries.some(entry => entry.date < startDate || entry.date > days[6])) { setError('Every class date must be inside the selected seven-day week.'); return; }
+        if (routineEntries.some(entry => !entry.course_name.trim() || !entry.class_topic.trim())) {
+            setError('Enter the course or class name and topic for every class before saving.');
+            return;
+        }
+        const hasInvalidSessionRange = routineEntries.some(entry => [entry.theory, entry.practical].some(session => {
+            if (Boolean(session.start_time) !== Boolean(session.end_time)) return true;
+            return Boolean(session.start_time && session.end_time && session.end_time <= session.start_time);
+        }));
+        if (hasInvalidSessionRange) {
+            setError('For each session, enter both times and make sure the end time is later than the start time.');
+            return;
+        }
+        if (routineEntries.some(entry => ![entry.theory, entry.practical].some(session => session.start_time && session.end_time))) {
+            setError('Add a start and end time to at least one session for every class.');
+            return;
+        }
         setSaving(true);
         try {
             await request<{ data: ClassRoutineApiRecord }>(routineId ? `/class-routines/${routineId}` : '/class-routines', {
                 method: routineId ? 'PUT' : 'POST',
-                data: { name: routineType === 'course' ? `CMU routine · ${routineEntries[0].course_name}` : 'All course routine', routine_type: routineType, status, start_date: startDate, entries: routineEntries },
+                data: { name: routineType === 'course' ? `CMU routine · ${routineEntries[0].course_name}` : 'All course routine', routine_type: routineType, status, start_date: startDate, entries: routineEntries.map(({ practical_enabled: _practicalEnabled, ...entry }) => entry) },
             });
             window.location.assign('/academy/class-routine/archive');
         } catch (reason) {
-            setError(reason instanceof ApiRequestError ? reason.message : reason instanceof Error ? reason.message : 'Unable to save this routine.');
+            if (reason instanceof ApiRequestError) {
+                setError(reason.message);
+                setValidationErrors(reason.errors ?? {});
+            } else {
+                setError(reason instanceof Error ? reason.message : 'Unable to save this routine.');
+            }
         } finally { setSaving(false); }
     }
 
@@ -102,11 +131,17 @@ export default function ClassRoutine() {
                                 {dayEntries.length === 0 && <p className="py-3 text-center text-xs text-slate-400">No classes scheduled</p>}
                                 {dayEntries.map(entry => <div key={entry.id} className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                                     <div className="grid gap-3 sm:grid-cols-3">
-                                        <label className="text-xs font-semibold text-slate-600">Course / class<input className={inputClass} value={entry.course_name} onChange={event => updateEntry(entry.id, current => ({ ...current, course_name: event.target.value }))}/></label>
-                                        <label className="text-xs font-semibold text-slate-600">Class / topic<input className={inputClass} value={entry.class_topic} onChange={event => updateEntry(entry.id, current => ({ ...current, class_topic: event.target.value }))}/></label>
+                                        <label className="text-xs font-semibold text-slate-600">Course / class<input required className={inputClass} value={entry.course_name} onChange={event => updateEntry(entry.id, current => ({ ...current, course_name: event.target.value }))}/></label>
+                                        <label className="text-xs font-semibold text-slate-600">Class / topic<input required className={inputClass} value={entry.class_topic} onChange={event => updateEntry(entry.id, current => ({ ...current, class_topic: event.target.value }))}/></label>
                                         <label className="text-xs font-semibold text-slate-600">Class date<input type="date" min={startDate} max={days[6]} className={inputClass} value={entry.date} onChange={event => updateEntry(entry.id, current => ({ ...current, date: event.target.value }))}/></label>
                                     </div>
-                                    <div className="grid gap-4 lg:grid-cols-2">{(['theory', 'practical'] as const).map(kind => <fieldset key={kind} className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-white p-3"><legend className="px-1 text-xs font-bold capitalize text-[#087586]">{kind} session</legend>{([['start_time', 'Starts', 'time'], ['end_time', 'Ends', 'time'], ['room_number', 'Room', 'text'], ['teacher', 'Teacher', 'text'], ...(kind === 'practical' ? [['patient', 'Practice patient', 'text']] : [])] as [keyof RoutinePortion, string, string][]).map(([field, label, type]) => <label key={field} className="text-xs font-medium text-slate-600">{label}<input type={type} className={inputClass} value={entry[kind][field]} onChange={event => updatePortion(entry.id, kind, field, event.target.value)}/></label>)}</fieldset>)}</div>
+                                    <div className="grid grid-cols-1 gap-4">{(['theory', 'practical'] as const).map(kind => <div key={kind}>
+                                        {kind === 'practical' && <label className="mb-3 flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={entry.practical_enabled ?? hasPortionDetails(entry.practical)} onChange={event => updateEntry(entry.id, current => ({ ...current, practical_enabled: event.target.checked, practical: event.target.checked ? current.practical : blankPortion() }))} className="size-4 rounded border-slate-300 text-[#087586] focus:ring-[#087586]"/>Practical session scheduled</label>}
+                                        {(kind === 'theory' || entry.practical_enabled || hasPortionDetails(entry.practical)) && <fieldset className="grid min-w-0 grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-white p-4"><legend className="px-1 text-xs font-bold capitalize text-[#087586]">{kind} session</legend>{([['start_time', 'Starts', 'time'], ['end_time', 'Ends', 'time'], ['room_number', 'Room', 'text'], ['teacher', 'Teacher', 'text'], ...(kind === 'practical' ? [['patient', 'Practice patient', 'text']] : [])] as [keyof RoutinePortion, string, string][]).map(([field, label, type]) => {
+                                        const errorKey = `entries.${entries.indexOf(entry)}.${kind}.${field}`;
+                                        return <label key={field} className="text-xs font-medium text-slate-600">{label}<input type={type === 'time' ? 'time' : 'text'} step={type === 'time' ? 60 : undefined} aria-label={`${kind} ${label.toLowerCase()}`} aria-invalid={Boolean(validationErrors[errorKey])} className={`${inputClass} ${validationErrors[errorKey] ? 'border-rose-400' : ''}`} value={entry[kind][field]} onChange={event => updatePortion(entry.id, kind, field, event.target.value)}/>{validationErrors[errorKey] && <span className="mt-1 block text-[11px] text-rose-700">{validationErrors[errorKey][0]}</span>}</label>;
+                                    })}</fieldset>}
+                                    </div>)}</div>
                                     <button type="button" onClick={() => setEntries(current => current.filter(item => item.id !== entry.id))} className="inline-flex min-h-9 items-center gap-2 rounded-lg px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"><Trash2 size={14}/> Remove class</button>
                                 </div>)}
                                 <button type="button" onClick={() => addEntry(date)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-[#087586]/40 px-4 text-sm font-semibold text-[#087586] hover:bg-cyan-50"><Plus size={16}/> Add class to {labelDate(date, { weekday: 'long' })}</button>

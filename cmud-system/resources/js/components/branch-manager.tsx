@@ -1,4 +1,5 @@
 import {
+    Building2,
     Check,
     GitBranch,
     LoaderCircle,
@@ -8,8 +9,10 @@ import {
     Save,
     X,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { Link, usePage } from '@inertiajs/react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ApiRequestError, useApi } from '@/hooks/use-api';
+import type { Auth } from '@/types/auth';
 
 type Branch = {
     id: number;
@@ -25,10 +28,11 @@ type Branch = {
 type BranchDraft = Omit<Branch, 'id'> & { id?: number };
 type Institute = { branches: Branch[] };
 type ApiEnvelope<T> = { data: T; message?: string };
+type RoomSummary = { room_count: number; seat_count: number; machine_count: number };
+type RoomRecord = { branch_id: number; seat_count: number; machines?: { quantity: number }[] | null };
 
 type BranchManagerProps = {
     instituteId: number;
-    instituteName: string;
     branches: Branch[];
     onBranchesChange: (branches: Branch[]) => void;
     onClose: () => void;
@@ -63,18 +67,38 @@ function errorMessage(error: unknown): string {
 
 export default function BranchManager({
     instituteId,
-    instituteName,
     branches,
     onBranchesChange,
     onClose,
 }: BranchManagerProps) {
     const { request } = useApi();
+    const { auth } = usePage<{ auth: Auth }>().props;
     const [draft, setDraft] = useState<BranchDraft>(emptyBranch);
     const [editorOpen, setEditorOpen] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
+    const [roomSummaries, setRoomSummaries] = useState<Record<number, RoomSummary> | null>(null);
     const activeCount = branches.filter((branch) => branch.is_active).length;
+
+    useEffect(() => {
+        if (!auth.permission_keys.includes('institute.class_rooms.view')) return;
+        let active = true;
+        request<ApiEnvelope<RoomRecord[]>>('/class-rooms')
+            .then(({ data }) => {
+                const summaries: Record<number, RoomSummary> = {};
+                for (const room of data.data) {
+                    const current = summaries[room.branch_id] ?? { room_count: 0, seat_count: 0, machine_count: 0 };
+                    current.room_count += 1;
+                    current.seat_count += room.seat_count;
+                    current.machine_count += (room.machines ?? []).reduce((sum, machine) => sum + machine.quantity, 0);
+                    summaries[room.branch_id] = current;
+                }
+                if (active) setRoomSummaries(summaries);
+            })
+            .catch(() => { if (active) setRoomSummaries({}); });
+        return () => { active = false; };
+    }, [auth.permission_keys, request]);
 
     function beginCreate() {
         setDraft(emptyBranch());
@@ -132,15 +156,9 @@ export default function BranchManager({
         <div className="space-y-5">
             <header className="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                    <p className="text-xs font-semibold tracking-[0.16em] text-[#087586] uppercase">
-                        {instituteName}
-                    </p>
                     <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#17375C]">
                         Branch directory
                     </h2>
-                    <p className="mt-2 text-sm text-slate-500">
-                        Manage branch contact information and active status.
-                    </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <button
@@ -186,14 +204,7 @@ export default function BranchManager({
                             <span className="grid size-10 place-items-center rounded-xl bg-cyan-50 text-[#087586]">
                                 <GitBranch size={18} />
                             </span>
-                            <div>
-                                <h3 className="font-semibold text-[#17375C]">
-                                    {instituteName}
-                                </h3>
-                                <p className="mt-0.5 text-xs text-slate-500">
-                                    Branch records
-                                </p>
-                            </div>
+                            <h3 className="font-semibold text-[#17375C]">Branch records</h3>
                         </div>
                         <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
                             {branches.length} total · {activeCount} active
@@ -222,11 +233,11 @@ export default function BranchManager({
                             </button>
                         </div>
                     ) : (
-                        <div className="divide-y divide-slate-100">
+                        <div className="grid gap-3 p-4 sm:grid-cols-2">
                             {branches.map((branch) => (
                                 <article
                                     key={branch.id}
-                                    className="flex flex-wrap items-start justify-between gap-4 p-5"
+                                    className="flex min-w-0 flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
                                 >
                                     <div className="min-w-0 flex-1">
                                         <div className="flex flex-wrap items-center gap-2">
@@ -256,15 +267,34 @@ export default function BranchManager({
                                                 {branch.address}
                                             </p>
                                         </div>
+                                        {roomSummaries && auth.permission_keys.includes('institute.class_rooms.view') && (() => {
+                                            const rooms = roomSummaries[branch.id] ?? { room_count: 0, seat_count: 0, machine_count: 0 };
+                                            return <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                                                <span className="rounded-lg bg-cyan-50 px-2.5 py-1.5 font-medium text-cyan-900">{rooms.room_count} rooms</span>
+                                                <span className="rounded-lg bg-slate-100 px-2.5 py-1.5 font-medium text-slate-700">{rooms.seat_count} seats</span>
+                                                <span className="rounded-lg bg-slate-100 px-2.5 py-1.5 font-medium text-slate-700">{rooms.machine_count} machines</span>
+                                            </div>;
+                                        })()}
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => beginEdit(branch)}
-                                        className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-[#087586] hover:bg-cyan-50"
-                                    >
-                                        <Pencil size={14} />
-                                        Edit
-                                    </button>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                        {auth.permission_keys.includes('institute.class_rooms.view') && (
+                                            <Link
+                                                href={`/institute/class-rooms?branch_id=${branch.id}`}
+                                                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-[#087586] hover:bg-cyan-50"
+                                            >
+                                                <Building2 size={14} />
+                                                Manage rooms
+                                            </Link>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => beginEdit(branch)}
+                                            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-[#087586] hover:bg-cyan-50"
+                                        >
+                                            <Pencil size={14} />
+                                            Edit
+                                        </button>
+                                    </div>
                                 </article>
                             ))}
                         </div>

@@ -26,3 +26,4 @@ Route::prefix('stuff')->name('stuff.')->controller(StuffController::class)->grou
 });
 
 require __DIR__.'/../Inventory/Routes/api.php';
+require __DIR__.'/../ClassRoom/Routes/api.php';

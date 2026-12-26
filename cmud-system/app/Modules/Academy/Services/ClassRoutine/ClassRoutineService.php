@@ -105,6 +105,20 @@ class ClassRoutineService
         $end = $start->addDays(6);
         foreach ($data['entries'] as $index => $entry) {
             $date = CarbonImmutable::createFromFormat('!Y-m-d', $entry['date']);
+            foreach (['theory', 'practical'] as $portion) {
+                $sessionStart = $entry[$portion]['start_time'];
+                $sessionEnd = $entry[$portion]['end_time'];
+                if ((bool) $sessionStart !== (bool) $sessionEnd) {
+                    throw ValidationException::withMessages([
+                        "entries.{$index}.{$portion}.end_time" => 'Enter both a start time and an end time for this session.',
+                    ]);
+                }
+                if ($sessionStart !== '' && $sessionEnd !== '' && $sessionEnd <= $sessionStart) {
+                    throw ValidationException::withMessages([
+                        "entries.{$index}.{$portion}.end_time" => 'The end time must be later than the start time.',
+                    ]);
+                }
+            }
             if ($entry['routine_type'] !== $data['routine_type']) {
                 throw ValidationException::withMessages([
                     "entries.{$index}.routine_type" => 'Every class must match the routine type.',
