@@ -4,6 +4,7 @@ namespace App\Modules\Finance\InstituteBillingControl\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Finance\InstituteExpenseCategory;
+use App\Models\Finance\InstituteExpenseType;
 use App\Modules\Finance\InstituteBillingControl\Requests\StoreInstituteBillingCategoryRequest;
 use App\Modules\Finance\InstituteBillingControl\Requests\StoreInstituteBillingItemRequest;
 use App\Modules\Finance\InstituteBillingControl\Requests\StoreInstituteBillingPriceRequest;
@@ -38,7 +39,7 @@ class InstituteBillingControlController extends Controller
         return response()->json(['message' => 'Billing category created.', 'data' => $control->createCategory($request->validated())], Response::HTTP_CREATED);
     }
 
-    public function storeItem(StoreInstituteBillingItemRequest $request, InstituteExpenseCategory $category, InstituteBillingControlService $control): JsonResponse
+    public function storeItem(StoreInstituteBillingItemRequest $request, InstituteExpenseType $category, InstituteBillingControlService $control): JsonResponse
     {
         return response()->json(['message' => 'Billing item created.', 'data' => $control->createItem($category, $request->validated(), (int) $request->user()->id)], Response::HTTP_CREATED);
     }

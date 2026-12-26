@@ -15,7 +15,10 @@ import InstituteBilling from './pages/billings/institute-billing';
 import InstituteOtherBill from './pages/billings/institute-other-bill';
 import StudentRevenue from './pages/finance/student-revenue';
 import InstituteExpenditure from './pages/finance/institute-expenditure';
+import InstituteExpenditureTransactions from './pages/finance/institute-expenditure-transactions';
 import InstituteBillingControl from './pages/finance/institute-billing-control.tsx';
+import IncomeVsExpense from './pages/finance/income-vs-expense';
+import StudentTransactions from './pages/finance/student-transactions';
 import CoursesPage from './pages/academy/management/courses';
 import BatchesPage from './pages/academy/management/batches';
 import SubjectsPage from './pages/academy/management/subjects';
@@ -50,8 +53,12 @@ const pages = {
     'academy/certificates': Certificates,
     'finance/student-revenue': StudentRevenue,
     'finance/institute-expenditure': InstituteExpenditure,
+    'finance/institute-expenditure-transactions':
+        InstituteExpenditureTransactions,
     'finance/academic-control': FinanceControl,
     'finance/institute-billing-control': InstituteBillingControl,
+    'finance/income-vs-expense': IncomeVsExpense,
+    'finance/student-transactions': StudentTransactions,
     'billings/student-bill': StudentBill,
     'billings/institute-billing': InstituteBilling,
     'billings/institute-other-bill': InstituteOtherBill,

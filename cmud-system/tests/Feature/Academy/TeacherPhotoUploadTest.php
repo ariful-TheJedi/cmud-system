@@ -2,11 +2,19 @@
 
 use App\Models\Academy\Teacher;
 use App\Models\Institute\Institute;
+use App\Models\Security\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 uses(TestCase::class, Illuminate\Foundation\Testing\RefreshDatabase::class);
+
+beforeEach(function (): void {
+    $this->actingAs(User::query()->create([
+        'name' => 'Teacher Photo Admin', 'email' => 'teacher-photo-admin@example.test',
+        'password' => 'password', 'is_active' => true, 'is_super_admin' => true,
+    ]));
+});
 
 function teacherPhotoInstitute(): Institute
 {

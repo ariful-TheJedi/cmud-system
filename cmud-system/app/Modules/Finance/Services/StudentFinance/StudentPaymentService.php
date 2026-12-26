@@ -101,6 +101,93 @@ class StudentPaymentService
             ->simplePaginate(min((int) ($filters['per_page'] ?? 15), 100));
     }
 
+    /** Return confirmed, branch-scoped receipts for the student revenue reports. */
+    public function revenueReport(array $filters, User $user): array
+    {
+        return [
+            'branches' => $this->reportBranches($user),
+            'rows' => $this->revenueReportQuery($filters, $user)
+                ->orderByDesc('paid_at')->orderByDesc('id')->get()->all(),
+        ];
+    }
+
+    /** Return one server-paginated page of confirmed receipts for the report. */
+    public function revenueReportPage(array $filters, User $user): array
+    {
+        $perPage = min(max((int) ($filters['per_page'] ?? 20), 1), 100);
+        $payments = $this->revenueReportQuery($filters, $user)
+            ->orderByDesc('paid_at')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return [
+            'branches' => $this->reportBranches($user),
+            'rows' => $payments->items(),
+            'meta' => [
+                'current_page' => $payments->currentPage(),
+                'last_page' => $payments->lastPage(),
+                'per_page' => $payments->perPage(),
+                'total' => $payments->total(),
+            ],
+        ];
+    }
+
+    /** Aggregate confirmed receipts in SQL for the revenue summary report. */
+    public function revenueReportSummary(array $filters, User $user): array
+    {
+        $groups = $this->revenueReportQuery($filters, $user)
+            ->selectRaw('category, COUNT(*) as transaction_count, COALESCE(SUM(amount), 0) as total')
+            ->groupBy('category')
+            ->orderBy('category')
+            ->get();
+
+        return [
+            'branches' => $this->reportBranches($user),
+            'categories' => $groups->map(fn (object $group): array => [
+                'category' => (string) $group->category,
+                'count' => (int) $group->transaction_count,
+                'total' => number_format((float) $group->total, 2, '.', ''),
+            ])->all(),
+            'total' => number_format((float) $groups->sum(fn (object $group): float => (float) $group->total), 2, '.', ''),
+            'transaction_count' => (int) $groups->sum(fn (object $group): int => (int) $group->transaction_count),
+        ];
+    }
+
+    /** Build the common confirmed-receipt query for revenue summaries and rows. */
+    private function revenueReportQuery(array $filters, User $user): QueryBuilder
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+
+        return $this->registerQuery($user)
+            ->where('status', 'confirmed')
+            ->when(! empty($filters['branch_id']), fn (QueryBuilder $query) => $query->where('branch_id', (int) $filters['branch_id']))
+            ->when(! empty($filters['from_date']), fn (QueryBuilder $query) => $query->whereDate('paid_at', '>=', $filters['from_date']))
+            ->when(! empty($filters['to_date']), fn (QueryBuilder $query) => $query->whereDate('paid_at', '<=', $filters['to_date']))
+            ->when($search !== '', fn (QueryBuilder $query) => $query->where(function (QueryBuilder $matches) use ($search): void {
+                $pattern = '%'.$search.'%';
+                $matches->where('student_code', 'like', $pattern)
+                    ->orWhere('full_name', 'like', $pattern)
+                    ->orWhere('payment_number', 'like', $pattern)
+                    ->orWhere('category', 'like', $pattern)
+                    ->orWhere('branch_name', 'like', $pattern);
+            }));
+    }
+
+    /** @return array<int, array{id: int, name: string}> */
+    private function reportBranches(User $user): array
+    {
+        $branchIds = BranchAccess::ids($user);
+
+        return DB::table('branches')
+            ->where('is_active', true)
+            ->when($branchIds !== null, fn ($builder) => $builder->whereIn('id', $branchIds))
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn (object $branch): array => ['id' => (int) $branch->id, 'name' => $branch->name])
+            ->all();
+    }
+
     /** Resolve a visible student, enrollment choices, methods, and effective bill prices. */
     public function billingOptions(string $studentCode, User $user): array
     {

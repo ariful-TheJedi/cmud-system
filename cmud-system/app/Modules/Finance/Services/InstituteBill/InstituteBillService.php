@@ -124,7 +124,7 @@ class InstituteBillService
         return InstituteExpenseCategory::query()
             ->with([
                 'expenseType:id,institute_id,name,is_active',
-                'priceVersions' => function ($query) use ($user, $branch): void {
+                'priceVersions' => function ($query) use ($branchIds): void {
                     $query
                         ->select(['id', 'institute_expense_category_id', 'branch_id', 'amount', 'unit_name', 'effective_from', 'effective_to', 'status'])
                         ->where('status', 'approved')

@@ -34,6 +34,7 @@ it('serves separate admission and enrollment pages with their required options',
         'email' => 'admission-page-user@example.test',
         'password' => 'password',
         'is_active' => true,
+        'is_super_admin' => true,
         'branch_id' => $branch->id,
     ]);
     PaymentMethod::query()->create([
@@ -52,6 +53,7 @@ it('serves separate admission and enrollment pages with their required options',
         'status' => 'active',
         'is_available_for_enrollment' => true,
     ]);
+    $course->branches()->attach($branch);
     Batch::query()->create([
         'course_id' => $course->id,
         'branch_id' => $branch->id,

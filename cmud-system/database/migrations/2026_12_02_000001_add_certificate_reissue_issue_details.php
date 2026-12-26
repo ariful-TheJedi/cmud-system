@@ -13,6 +13,7 @@ return new class extends Migration
             $table->timestamp('reissued_at')->nullable();
             $table->foreignId('reissued_by')->nullable()->constrained('users')->restrictOnDelete();
         });
+
     }
 
     public function down(): void
@@ -21,5 +22,6 @@ return new class extends Migration
             $table->dropConstrainedForeignId('reissued_by');
             $table->dropColumn('reissued_at');
         });
+
     }
 };

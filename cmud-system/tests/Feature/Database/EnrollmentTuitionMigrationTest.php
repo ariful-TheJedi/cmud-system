@@ -12,7 +12,7 @@ use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
-use App\Modules\Finance\Services\StudentFinance\StudentTuitionPaymentService;
+use App\Modules\Finance\Services\StudentFinance\StudentPaymentService;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
@@ -84,7 +84,7 @@ class EnrollmentTuitionMigrationTest extends TestCase
             'created_at' => '2025-01-01 08:00:00', 'updated_at' => '2025-01-02 09:00:00',
         ];
         DB::table('student_tuitions')->insert($oldTuition);
-        $number = 'STP-'.strtoupper(substr(hash('sha256', 'tuition|'.$legacyId.'|migration-retry'), 0, 26));
+        $number = 'TUI-'.strtoupper(substr(hash('sha256', $enrollment->id.'|migration-retry'), 0, 30));
         $paymentId = DB::table('student_tuition_payments')->insertGetId([
             'student_tuition_id' => $legacyId, 'payment_number' => $number,
             'payment_method_id' => $this->paymentMethod->id, 'financial_account_id' => $this->financialAccount->id,
@@ -104,8 +104,11 @@ class EnrollmentTuitionMigrationTest extends TestCase
         $this->assertSame('650.00', $summary['outstanding_due']);
         $this->assertFalse($unbilled->fresh()->hasTuition());
 
-        $replay = app(StudentTuitionPaymentService::class)->recordCashPayment($enrollment, [
+        $replay = app(StudentPaymentService::class)->createTuitionPayment([
+            'student_id' => $enrollment->student->student_code,
+            'enrollment_id' => $enrollment->id,
             'amount' => '250.00', 'financial_account_id' => $this->financialAccount->id,
+            'payment_method_id' => $this->paymentMethod->id, 'paid_at' => '2025-02-01 10:00:00',
             'idempotency_key' => 'migration-retry', 'notes' => 'Preserve payment history',
         ], $this->user);
         $this->assertTrue($replay['idempotent_replay']);
@@ -129,10 +132,14 @@ class EnrollmentTuitionMigrationTest extends TestCase
                 'tuition_original_amount' => '1000.00', 'tuition_issued_on' => '2025-01-01', 'tuition_status' => 'issued']);
         }
         DB::table('enrollments')->where('id', $second->id)->update(['tuition_legacy_id' => $first->id]);
-        $service = app(StudentTuitionPaymentService::class);
-        $data = ['amount' => '100.00', 'financial_account_id' => $this->financialAccount->id, 'idempotency_key' => 'same-key'];
-        $service->recordCashPayment($first, $data, $this->user);
-        $service->recordCashPayment($second->fresh(), $data, $this->user);
+        $service = app(StudentPaymentService::class);
+        $data = [
+            'amount' => '100.00', 'financial_account_id' => $this->financialAccount->id,
+            'payment_method_id' => $this->paymentMethod->id, 'paid_at' => '2025-02-01 10:00:00',
+            'idempotency_key' => 'same-key',
+        ];
+        $service->createTuitionPayment([...$data, 'student_id' => $first->student->student_code, 'enrollment_id' => $first->id], $this->user);
+        $service->createTuitionPayment([...$data, 'student_id' => $second->student->student_code, 'enrollment_id' => $second->id], $this->user);
         $this->assertSame(2, StudentTuitionPayment::count());
         $this->assertSame(2, StudentTuitionPayment::distinct()->count('enrollment_id'));
     }

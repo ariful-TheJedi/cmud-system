@@ -5,6 +5,7 @@ use App\Models\Finance\InstituteExpenseType;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
+use App\Models\Security\Permission;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -47,6 +48,9 @@ function instituteBillStatusContext(): array
         'is_active' => true,
         'branch_id' => $branch->id,
     ]);
+    $user->branches()->sync([$branch->id]);
+    $permission = Permission::query()->firstOrCreate(['name' => 'finance.institute_bills.update_status', 'guard_name' => 'web'], ['label' => 'Update institute bill status']);
+    $user->permissions()->sync([$permission->id]);
     $bill = InstituteExpense::query()->create([
         'expense_number' => 'IB-'.fake()->unique()->numerify('########'),
         'bill_name' => 'Status Test Bill',
@@ -121,6 +125,9 @@ it('allows a branch user to change the status of a bill in their branch', functi
         'is_super_admin' => false,
         'branch_id' => $bill->branch_id,
     ]);
+    $otherUser->branches()->sync([$bill->branch_id]);
+    $permission = Permission::query()->firstOrCreate(['name' => 'finance.institute_bills.update_status', 'guard_name' => 'web'], ['label' => 'Update institute bill status']);
+    $otherUser->permissions()->sync([$permission->id]);
 
     $this->actingAs($otherUser)
         ->patchJson('/api/v1/institute-bills/'.$bill->id.'/status', ['status' => 'approved'])

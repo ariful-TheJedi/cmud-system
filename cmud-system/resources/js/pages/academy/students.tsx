@@ -153,11 +153,13 @@ type StudentDetails = {
     email: string | null;
     present_address: string | null;
     permanent_address: string | null;
+    notes: string | null;
     admission_date: string;
     qualification: string | null;
     graduation_year: number | null;
     bmdc_number: string | null;
     status: string;
+    is_admu: boolean;
     admission_branch: { id?: number; name: string } | null;
     medical_college: { name: string } | null;
     enrollments: EnrollmentRecord[];
@@ -186,6 +188,7 @@ type StudentUpdatePayload = {
     qualification: string | null;
     graduation_year: number | null;
     bmdc_number: string | null;
+    is_admu: boolean;
 };
 
 const avatarColors = [
@@ -612,7 +615,7 @@ export default function Students() {
                                         <td className="px-5 py-4"><StatusPill status={statusLabel(student.status)} /></td>
                                         <td className="px-5 py-4 text-xs text-slate-500">{student.admitted}</td>
                                         <td className="px-5 py-4"><div className="flex items-center gap-1">
-                                            <button type="button" onClick={() => setSelectedStudentCode(student.code)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#008295] transition hover:bg-[#EAF6F7]">View <span aria-hidden="true">↗</span></button>
+                                            <button type="button" onClick={() => setSelectedStudentCode(student.code)} className="inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold text-[#087586] transition hover:bg-cyan-50">View</button>
                                             {canUpdateStudent && <button type="button" onClick={() => setEditingStudentCode(student.code)} className="inline-flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1B365D] transition hover:bg-[#EDF1F7]">Update</button>}
                                         </div></td>
                                     </tr>)}
@@ -741,8 +744,10 @@ function StudentDetailModal({ student, loading, error, onClose }: { student: Stu
                         <DetailField label="Qualification" value={student.qualification} />
                         <DetailField label="Graduation year" value={student.graduation_year?.toString()} />
                         <DetailField label="BMDC number" value={student.bmdc_number} />
+                        <DetailField label="ADMU" value={student.is_admu ? 'Yes' : 'No'} />
                         <DetailField label="Present address" value={student.present_address} />
                         <DetailField label="Permanent address" value={student.permanent_address} />
+                        <DetailField label="Admission notes" value={student.notes} />
                     </div>
                 </section>
 
@@ -810,6 +815,7 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
                     qualification: result.data.qualification,
                     graduation_year: result.data.graduation_year,
                     bmdc_number: result.data.bmdc_number,
+                    is_admu: Boolean(result.data.is_admu),
                 });
             } catch (loadError) {
                 if (loadError instanceof DOMException && loadError.name === 'AbortError') return;
@@ -832,9 +838,14 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
         setSaving(true);
         setError('');
         try {
+            const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
             const response = await fetch(`/api/v1/student/${encodeURIComponent(studentCode)}/edit`, {
                 method: 'PUT',
-                headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+                },
                 credentials: 'same-origin',
                 body: JSON.stringify(form),
             });
@@ -887,6 +898,10 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
                     <StudentEditInput label="Qualification" value={form.qualification ?? ''} onChange={(value) => setField('qualification', value || null)} />
                     <StudentEditInput label="Graduation year" type="number" value={form.graduation_year?.toString() ?? ''} onChange={(value) => setField('graduation_year', value ? Number(value) : null)} />
                     <StudentEditInput label="BMDC number" value={form.bmdc_number ?? ''} onChange={(value) => setField('bmdc_number', value || null)} />
+                    <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm font-medium text-slate-700 sm:col-span-2">
+                        <input type="checkbox" checked={form.is_admu} onChange={(event) => setField('is_admu', event.target.checked)} className="size-4 rounded border-slate-300 text-[#008295] focus:ring-[#008295]" />
+                        ADMU student
+                    </label>
                     <label className="block text-xs font-medium text-slate-600 sm:col-span-2">Present address<textarea rows={2} value={form.present_address ?? ''} onChange={(event) => setField('present_address', event.target.value || null)} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#008295]" /></label>
                     <label className="block text-xs font-medium text-slate-600 sm:col-span-2">Permanent address<textarea rows={2} value={form.permanent_address ?? ''} onChange={(event) => setField('permanent_address', event.target.value || null)} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#008295]" /></label>
                 </div>

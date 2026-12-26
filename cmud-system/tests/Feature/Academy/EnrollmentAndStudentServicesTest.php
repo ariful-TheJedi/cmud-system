@@ -5,12 +5,15 @@ use App\Models\Academy\Certificate;
 use App\Models\Academy\CertificateTemplate;
 use App\Models\Academy\CommunicationGroup;
 use App\Models\Academy\Course;
+use App\Models\Academy\CoursePriceVersion;
 use App\Models\Academy\CourseStage;
 use App\Models\Academy\ExamRecord;
 use App\Models\Academy\Student;
 use App\Models\Academy\StudentGroupMembership;
+use App\Models\Academy\StudentStageRecord;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
+use App\Models\Security\User;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -18,6 +21,10 @@ use Tests\Support\EnrollmentTuition;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
+
+beforeEach(function (): void {
+    $this->actingAs(new User(['is_active' => true, 'is_super_admin' => true]));
+});
 
 function academyWorkflowFixture(): array
 {
@@ -45,6 +52,15 @@ function academyWorkflowFixture(): array
         'duration_months' => 12,
         'completion_period_months' => 15,
         'is_active' => true,
+    ]);
+    $course->branches()->attach($branch);
+    CoursePriceVersion::query()->create([
+        'course_id' => $course->id,
+        'branch_id' => $branch->id,
+        'version_number' => 1,
+        'amount' => '10000.00',
+        'effective_from' => '2026-01-01',
+        'status' => 'approved',
     ]);
     $batch = Batch::query()->create([
         'course_id' => $course->id,
@@ -151,8 +167,7 @@ it('preserves assignment changes in enrollment history', function (): void {
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
-    $enrollment->update(['tuition_original_amount' => '0.00', 'tuition_waiver_amount' => '0.00']);
-    app(StudentEnrollmentService::class)->updateStatus($enrollment, 'enrolled');
+    $enrollment->update(['status' => 'enrolled', 'is_active' => true]);
     $newBatch = Batch::query()->create([
         'course_id' => $fixture['course']->id,
         'branch_id' => $fixture['branch']->id,
@@ -197,9 +212,15 @@ it('requires a passing exam for configured stages and allows a passing retake', 
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
-    $enrollment->update(['tuition_original_amount' => '0.00', 'tuition_waiver_amount' => '0.00']);
-    app(StudentEnrollmentService::class)->updateStatus($enrollment, 'enrolled');
-    $stageRecord = $enrollment->stageRecords()->where('course_stage_id', $stage->id)->firstOrFail();
+    $enrollment->update(['status' => 'enrolled', 'is_active' => true]);
+    $stageRecord = StudentStageRecord::query()->create([
+        'enrollment_id' => $enrollment->id,
+        'course_stage_id' => $stage->id,
+        'batch_id' => $fixture['batch']->id,
+        'started_on' => '2026-12-01',
+        'expected_completion_on' => '2027-12-01',
+        'status' => 'pending',
+    ]);
     $stageRecord->update(['status' => 'completed', 'completed_on' => '2027-12-01']);
 
     $this->postJson('/api/v1/enrollments/'.$enrollment->id.'/complete')
@@ -284,8 +305,7 @@ it('synchronizes payment and completion alerts from their source records', funct
         'batch_id' => $fixture['batch']->id,
         'enrollment_date' => '2026-11-20',
     ]);
-    $enrollment->update(['tuition_original_amount' => '0.00', 'tuition_waiver_amount' => '0.00']);
-    app(StudentEnrollmentService::class)->updateStatus($enrollment, 'enrolled');
+    $enrollment->update(['status' => 'enrolled', 'is_active' => true]);
     EnrollmentTuition::set([
         'enrollment_id' => $enrollment->id,
         'tuition_number' => 'WF-TUITION-'.$fixture['suffix'],

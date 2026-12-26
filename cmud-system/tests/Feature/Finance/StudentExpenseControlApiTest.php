@@ -23,7 +23,7 @@ beforeEach(function (): void {
     expect(config('database.default'))->toBe('sqlite');
     expect(config('database.connections.sqlite.database'))->toBe(':memory:');
     $this->travelTo(CarbonImmutable::parse('2026-12-03 12:00:00', 'Asia/Dhaka'));
-    $this->operator = User::query()->create(['name' => 'Catalog Operator', 'email' => 'expense-control@example.invalid', 'password' => 'password', 'is_active' => true]);
+    $this->operator = User::query()->create(['name' => 'Catalog Operator', 'email' => 'expense-control@example.invalid', 'password' => 'password', 'is_active' => true, 'is_super_admin' => true]);
 });
 
 function expenseControlPayload(array $overrides = []): array

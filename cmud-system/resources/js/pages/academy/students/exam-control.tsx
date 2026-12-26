@@ -70,7 +70,7 @@ type RosterStudent = {
         code: string;
         name: string;
         starts_on: string;
-        expected_ends_on: string;
+        expected_ends_on: string | null;
     } | null;
     duration: {
         months: number;

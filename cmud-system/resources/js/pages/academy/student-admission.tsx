@@ -35,6 +35,7 @@ type AdmissionForm = {
     qualification: string;
     graduation_year: string;
     bmdc_number: string;
+    is_admu: boolean;
     notes: string;
 };
 
@@ -49,7 +50,7 @@ function initialForm(): AdmissionForm {
         admission_branch_id: '', admission_date: localToday(),
         full_name: '', father_name: '', mother_name: '', date_of_birth: '', gender: '',
         phone_numbers: [''], email: '', present_address: '', permanent_address: '',
-        medical_college_id: '', medical_college_name: '', qualification: '', graduation_year: '', bmdc_number: '', notes: '',
+        medical_college_id: '', medical_college_name: '', qualification: '', graduation_year: '', bmdc_number: '', is_admu: false, notes: '',
     };
 }
 
@@ -122,6 +123,7 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
             permanent_address: form.permanent_address || null,
             qualification: form.qualification || null,
             bmdc_number: form.bmdc_number || null,
+            is_admu: form.is_admu,
             notes: form.notes || null,
         };
 
@@ -225,6 +227,10 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                                 <InputField label="Qualification" name="qualification" value={form.qualification} error={errors.qualification} onChange={(value) => update('qualification', value)} />
                                 <InputField label="Graduation year" name="graduation_year" type="number" min="1900" max="2100" value={form.graduation_year} error={errors.graduation_year} onChange={(value) => update('graduation_year', value)} />
                                 <InputField label="BMDC number" name="bmdc_number" value={form.bmdc_number} error={errors.bmdc_number} onChange={(value) => update('bmdc_number', value)} />
+                                <label className="flex min-h-11 items-center gap-3 rounded-xl border border-slate-200 px-3 text-sm text-slate-700">
+                                    <input type="checkbox" checked={form.is_admu} onChange={(event) => update('is_admu', event.target.checked)} className="h-4 w-4 rounded border-slate-300 accent-[#008295]" />
+                                    <span>ADMU</span>
+                                </label>
                                 <div>
                                     <FieldLabel label="Medical college" htmlFor={addingMedicalCollege ? 'medical_college_name' : 'medical_college_id'} />
                                     {addingMedicalCollege ? (

@@ -10,7 +10,7 @@ use Inertia\Inertia;
 
 require app_path('Modules/Setting/routes/web.php');
 
-// Public entry point stays reachable and sends visitors to the protected app home.
+// Open the application at its dashboard by default.
 Route::redirect('/', '/dashboard')->name('home');
 
 Route::middleware(['auth'])->group(function (): void {
@@ -73,10 +73,23 @@ Route::middleware(['auth'])->group(function (): void {
     // Inventory has its own authenticated page while the module workflows are built out.
     Route::inertia('/inventory', 'inventory/index')->middleware('page-access:institute,inventory')->name('inventory.index');
 
-    // Demo finance reports; API integration will follow.
-    Route::redirect('/finance', '/finance/student-revenue')->name('finance.index');
-    Route::inertia('/finance/student-revenue', 'finance/student-revenue')->middleware('page-access:finance,revenue')->name('finance.student-revenue');
-    Route::inertia('/finance/institute-expenditure', 'finance/institute-expenditure')->middleware('page-access:finance,expenditure')->name('finance.institute-expenditure');
+    // Finance report pages load their branch-scoped data from the Report API module.
+    Route::redirect('/finance', '/report')->name('finance.index');
+    Route::redirect('/finance/income-vs-expense', '/report/income-vs-expense');
+    Route::redirect('/student-revenue', '/report/student-revenue');
+    Route::redirect('/finance/student-revenue', '/report/student-revenue');
+    Route::redirect('/finance/student-transactions', '/report/student-revenue-report');
+    Route::redirect('/student-revenue/transactions', '/report/student-revenue-report');
+    Route::redirect('/student-revenue-report', '/report/student-revenue-report');
+    Route::redirect('/finance/institute-expenditure', '/report/institute-expenditure');
+    Route::redirect('/finance/institute-expenditure-report', '/report/institute-expenditure-report');
+    Route::redirect('/institute-expenditure-report', '/report/institute-expenditure-report');
+    Route::redirect('/report', '/report/student-revenue')->name('report.index');
+    Route::inertia('/report/income-vs-expense', 'finance/income-vs-expense')->middleware('page-access:finance,income-vs-expense')->name('report.income-vs-expense');
+    Route::inertia('/report/student-revenue', 'finance/student-revenue')->middleware('page-access:finance,revenue')->name('report.student-revenue');
+    Route::inertia('/report/student-revenue-report', 'finance/student-transactions')->middleware('page-access:finance,student-transactions')->name('report.student-revenue.transactions');
+    Route::inertia('/report/institute-expenditure', 'finance/institute-expenditure')->middleware('page-access:finance,expenditure')->name('report.institute-expenditure');
+    Route::inertia('/report/institute-expenditure-report', 'finance/institute-expenditure-transactions')->middleware('page-access:finance,expenditure')->name('report.institute-expenditure.transactions');
     Route::inertia('/finance/academic-control', 'finance/academic-control')->middleware('page-access:finance,academic-finance')->name('finance.academic-control');
     Route::inertia('/finance/institute-billing-control', 'finance/institute-billing-control')->middleware('page-access:finance,billing-control')->name('finance.institute-billing-control');
 

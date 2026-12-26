@@ -13,6 +13,8 @@ use RuntimeException;
 /** Seed repeatable weekly routine examples for previewing draft and published records. */
 class ClassRoutineDemoSeeder extends Seeder
 {
+    private const SEEDED_AT = '2026-11-01 09:00:00';
+
     public function run(): void
     {
         if (! app()->environment(['local', 'testing'])) {
@@ -77,7 +79,7 @@ class ClassRoutineDemoSeeder extends Seeder
                 'status' => $routine['status'],
             ];
             $existingCreatedAt = DB::table('class_routines')->where($identity)->value('created_at');
-            $timestamp = now();
+            $timestamp = self::SEEDED_AT;
 
             DB::table('class_routines')->updateOrInsert($identity, [
                 'created_by' => (int) $userId,

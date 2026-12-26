@@ -9,6 +9,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Session\TokenMismatchException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -35,4 +36,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // A login page may stay open after its session expires or is replaced in
+        // another tab. Return the browser to a fresh login page so it receives a
+        // current session and CSRF token instead of leaving the user on a 419.
+        $exceptions->render(function (TokenMismatchException $exception, Request $request) {
+            if ($request->isMethod('POST') && $request->is('login') && ! $request->expectsJson()) {
+                return redirect()->route('login')->with('status', 'Your session expired. Please sign in again.');
+            }
+        });
     })->create();

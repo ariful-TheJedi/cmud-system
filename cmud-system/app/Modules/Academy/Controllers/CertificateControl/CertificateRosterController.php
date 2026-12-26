@@ -10,6 +10,11 @@ use Illuminate\Http\Request;
 
 class CertificateRosterController extends Controller
 {
+    public function options(Request $request, CertificateRecordService $records): JsonResponse
+    {
+        return response()->json(['data' => $records->options($request->user())]);
+    }
+
     public function index(CertificateRosterRequest $request, CertificateRecordService $records): JsonResponse
     {
         $roster = $records->roster($request->validated(), $request->user());

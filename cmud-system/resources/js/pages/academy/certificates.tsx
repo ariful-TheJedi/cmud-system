@@ -107,7 +107,7 @@ type BatchOption = {
     code: string;
     name: string;
 };
-type CourseCatalogPage = { data: CourseOption[]; last_page: number };
+type CertificateOptions = { courses: CourseOption[]; batches: BatchOption[] };
 type EnrollmentContext = {
     student: RosterRow['student'];
     enrollment: {
@@ -274,39 +274,13 @@ export default function Certificates() {
         async function loadFilters() {
             setFiltersLoading(true);
             try {
-                const [firstCourses, batchResponse] = await Promise.all([
-                    request<CourseCatalogPage>(
-                        '/academy-catalog/courses?page=1&per_page=100',
-                        { signal: controller.signal },
-                    ),
-                    request<{ data: { batches: BatchOption[] } }>(
-                        '/exam-control/batches',
-                        { signal: controller.signal },
-                    ),
-                ]);
-                const remainingPages = await Promise.all(
-                    Array.from(
-                        {
-                            length: Math.max(
-                                0,
-                                firstCourses.data.last_page - 1,
-                            ),
-                        },
-                        (_, index) =>
-                            request<CourseCatalogPage>(
-                                `/academy-catalog/courses?page=${index + 2}&per_page=100`,
-                                { signal: controller.signal },
-                            ),
-                    ),
+                const response = await request<{ data: CertificateOptions }>(
+                    `${ROOT}/options`,
+                    { signal: controller.signal },
                 );
                 if (controller.signal.aborted) return;
-                setCourses([
-                    ...firstCourses.data.data,
-                    ...remainingPages.flatMap(
-                        (pageResult) => pageResult.data.data,
-                    ),
-                ]);
-                setBatches(batchResponse.data.data.batches);
+                setCourses(response.data.data.courses);
+                setBatches(response.data.data.batches);
             } catch (cause) {
                 if (!controller.signal.aborted) setError(errorMessage(cause));
             } finally {

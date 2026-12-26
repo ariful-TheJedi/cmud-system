@@ -6,6 +6,12 @@ use Tests\Support\Academy\EnrollmentController\StudentOverviewTestCase;
 
 class StudentAcademicOverviewTest extends StudentOverviewTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->actingAs($this->user);
+    }
+
     public function test_student_academic_overview_keeps_multiple_enrollments_and_exam_attempts_independent(): void
     {
         $course = $this->createCourse('ACADEMIC-A');

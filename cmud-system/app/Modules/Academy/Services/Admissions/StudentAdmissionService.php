@@ -60,6 +60,7 @@ class StudentAdmissionService
                 'phone' => $phoneNumbers[0],
                 'alternative_phone' => $phoneNumbers[1] ?? null,
                 'phone_numbers' => $phoneNumbers,
+                'is_admu' => (bool) ($data['is_admu'] ?? false),
                 'status' => 'active',
             ]);
 

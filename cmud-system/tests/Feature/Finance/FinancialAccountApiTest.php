@@ -5,6 +5,7 @@ use App\Models\Institute\Institute;
 use App\Models\Finance\AccountTransfer;
 use App\Models\Finance\FinancialAccount;
 use App\Models\Security\User;
+use App\Models\Security\Permission;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -23,6 +24,10 @@ it('persists institute account information without creating transfer records', f
         'name' => 'Finance User', 'email' => 'finance-user@example.test', 'password' => 'password',
         'is_active' => true, 'branch_id' => $branch->id,
     ]);
+    $user->branches()->sync([$branch->id]);
+    $permissionIds = collect(['finance.financial_accounts.view', 'finance.financial_accounts.create', 'finance.financial_accounts.update', 'finance.financial_accounts.delete'])
+        ->map(fn (string $name): int => Permission::query()->firstOrCreate(['name' => $name, 'guard_name' => 'web'], ['label' => $name])->id);
+    $user->permissions()->sync($permissionIds);
 
     $this->actingAs($user)->postJson('/api/v1/financial-accounts', [
         'branch_id' => $branch->id,
@@ -42,7 +47,7 @@ it('persists institute account information without creating transfer records', f
         ->assertOk()->assertJsonCount(1, 'data');
     $accountId = (int) FinancialAccount::query()->value('id');
     $this->actingAs($user)->putJson("/api/v1/financial-accounts/{$accountId}", [
-        'branch_id' => null,
+        'branch_id' => $branch->id,
         'code' => 'BANK-001',
         'name' => 'Updated Main Bank',
         'account_type' => 'bank',
@@ -57,6 +62,7 @@ it('persists institute account information without creating transfer records', f
 
     $secondAccount = FinancialAccount::query()->create([
         'institute_id' => $institute->id,
+        'branch_id' => $branch->id,
         'code' => 'CASH-001',
         'name' => 'Office Cash',
         'account_type' => 'cash',

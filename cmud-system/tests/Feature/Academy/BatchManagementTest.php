@@ -6,12 +6,23 @@ use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
+use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class BatchManagementTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->actingAs(new User([
+            'is_active' => true,
+            'is_super_admin' => true,
+        ]));
+    }
 
     private function batch(): Batch
     {

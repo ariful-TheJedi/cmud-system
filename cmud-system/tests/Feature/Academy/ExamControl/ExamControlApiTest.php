@@ -9,6 +9,7 @@ use App\Models\Academy\Student;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
+use App\Models\Security\Permission;
 use App\Models\Security\User;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -79,7 +80,7 @@ function examControlWorkflowFixture(): array
 
 function examControlBranchUser(int $branchId): User
 {
-    return User::query()->create([
+    $user = User::query()->create([
         'name' => 'Exam Control Staff',
         'email' => 'exam-staff-'.Str::lower(Str::random(8)).'@example.test',
         'password' => 'test-password',
@@ -87,6 +88,15 @@ function examControlBranchUser(int $branchId): User
         'is_super_admin' => false,
         'branch_id' => $branchId,
     ]);
+    $user->branches()->sync([$branchId]);
+    $permissionIds = collect(['academy.exams.view', 'academy.exams.update_status'])
+        ->map(fn (string $name): int => (int) Permission::query()->firstOrCreate(
+            ['name' => $name, 'guard_name' => 'web'],
+            ['label' => $name, 'description' => $name],
+        )->id);
+    $user->permissions()->sync($permissionIds);
+
+    return $user;
 }
 
 /** Prepare an active academic fixture without coupling exam tests to billing behavior. */

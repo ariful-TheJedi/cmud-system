@@ -7,6 +7,8 @@ use App\Models\Academy\CertificateTemplate;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Academy\CertificateReissueRequest;
+use App\Models\Academy\Batch;
+use App\Models\Academy\Course;
 use App\Models\Security\User;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,6 +19,29 @@ use Illuminate\Support\Carbon;
 class CertificateRecordService
 {
     public function __construct(private readonly CertificateAccessService $access, private readonly StudentFinancialOverviewService $finances) {}
+
+    /** Return certificate filter choices from this user's branch-visible enrollments and batches. */
+    public function options(User $user): array
+    {
+        $courseIds = $this->access->scopeEnrollments(Enrollment::query(), $user)
+            ->select('course_id')->distinct()->pluck('course_id');
+        $courses = Course::query()->whereIn('id', $courseIds)->orderBy('name')->get(['id', 'code', 'name']);
+        $batches = Batch::query()->whereIn('course_id', $courseIds)->orderBy('name')->get(['id', 'course_id', 'code', 'name']);
+
+        return [
+            'courses' => $courses->map(fn (Course $course): array => [
+                'id' => (int) $course->id,
+                'code' => $course->code,
+                'name' => $course->name,
+            ])->all(),
+            'batches' => $batches->map(fn (Batch $batch): array => [
+                'id' => (int) $batch->id,
+                'course_id' => (int) $batch->course_id,
+                'code' => $batch->code,
+                'name' => $batch->name,
+            ])->all(),
+        ];
+    }
 
     /**
      * @param  array<string, mixed>  $filters

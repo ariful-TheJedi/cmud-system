@@ -24,6 +24,7 @@ function instituteOtherBillFixture(): array
         'institute_id' => $institute->id,
         'code' => 'IOBB-'.fake()->unique()->numerify('####'),
         'name' => 'Other Bill Test Branch',
+        'is_main_branch' => true,
         'phone' => '01710000002',
         'email' => 'main@example.invalid',
         'address' => 'Test branch',
@@ -36,6 +37,7 @@ function instituteOtherBillFixture(): array
         'is_active' => true,
         'branch_id' => $branch->id,
     ]);
+    $user->branches()->sync([$branch->id]);
 
     return compact('institute', 'branch', 'user');
 }
@@ -158,6 +160,8 @@ it('prints the main branch contacts and permits bill issuance only from that bra
         'institute_id' => $fixture['institute']->id,
         'code' => 'IOB-NONMAIN-'.fake()->unique()->numerify('###'),
         'name' => 'Non-main Branch',
+        'phone' => '01710000003',
+        'address' => 'Non-main address',
         'is_active' => true,
     ]);
     $otherUser = User::query()->create([

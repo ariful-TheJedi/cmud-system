@@ -11,6 +11,7 @@ Route::prefix('v1')->group(function (): void {
     require app_path('Modules/Institute/routes/api.php');
     require app_path('Modules/Academy/routes/api.php');
     require app_path('Modules/Finance/routes/api.php');
+    require app_path('Modules/Report/routes/api.php');
     require app_path('Modules/UserAccessControl/routes/api.php');
 });
 

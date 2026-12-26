@@ -424,9 +424,6 @@ class AcademyVolumeSeeder extends Seeder
     private function seedSubjects(array $courses): array
     {
         $subjects = [];
-        foreach (DB::table('subjects')->get(['id', 'code']) as $row) {
-            $subjects[$row->code] = (int) $row->id;
-        }
         $names = [
             'Clinical Communication', 'Patient Safety', 'Basic Anatomy', 'Emergency Response',
             'Infection Prevention', 'First Aid Practice', 'Community Health', 'Clinical Ethics',

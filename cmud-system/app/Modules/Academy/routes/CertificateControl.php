@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('certificate-control')->name('certificate-control.')->middleware(['web', 'auth'])
     ->where(['enrollment' => '[0-9]+', 'stageRecord' => '[0-9]+', 'certificate' => '[0-9]+', 'reissueRequest' => '[0-9]+'])
     ->group(function (): void {
+        Route::get('options', [CertificateRosterController::class, 'options'])->middleware('permission:academy.certificates.view')->name('options');
         Route::get('passed-students', [CertificateRosterController::class, 'index'])->middleware('permission:academy.certificates.view')->name('passed-students');
         Route::get('enrollments/{enrollment}', [CertificateRosterController::class, 'enrollment'])->middleware('permission:academy.certificates.view')->name('enrollments.show');
         Route::get('certificates/{certificate}', [CertificateRosterController::class, 'certificate'])->middleware('permission:academy.certificates.view')->name('certificates.show');

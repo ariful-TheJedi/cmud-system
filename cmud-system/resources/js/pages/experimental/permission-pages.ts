@@ -239,22 +239,46 @@ export const permissionPages: Record<Module, PermissionPage[]> = {
             ],
         },
         {
+            id: 'student-transactions',
+            name: 'Student transactions',
+            path: '/report/student-revenue-report',
+            description:
+                'View and export confirmed student payment transactions.',
+            accessKeys: ['finance.revenue.view'],
+            categories: [
+                category('Student payment transactions', 'finance.revenue'),
+            ],
+        },
+        {
+            id: 'income-vs-expense',
+            name: 'Income Vs Expense',
+            path: '/report/income-vs-expense',
+            description: 'Compare income with institute expenditure by month.',
+            accessKeys: ['finance.revenue.view', 'finance.expenditure.view'],
+            categories: [
+                {
+                    name: 'Income and expense comparison',
+                    keys: ['finance.revenue.view', 'finance.expenditure.view'],
+                },
+            ],
+        },
+        {
             id: 'revenue',
             name: 'Student revenue',
-            path: '/finance/student-revenue',
-            description:
-                'View the student revenue report.',
+            path: '/report/student-revenue',
+            description: 'View the student revenue report.',
             accessKeys: ['finance.revenue.view'],
             categories: [category('Student revenue report', 'finance.revenue')],
         },
         {
             id: 'expenditure',
             name: 'Institute expenditure',
-            path: '/finance/institute-expenditure',
-            description:
-                'View the institute expenditure report.',
+            path: '/report/institute-expenditure',
+            description: 'View the institute expenditure report.',
             accessKeys: ['finance.expenditure.view'],
-            categories: [category('Institute expenditure report', 'finance.expenditure')],
+            categories: [
+                category('Institute expenditure report', 'finance.expenditure'),
+            ],
         },
     ],
     institute: [

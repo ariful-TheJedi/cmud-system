@@ -18,6 +18,7 @@ class StudentAdmissionController extends Controller
                 'student' => [
                     'student_code' => $student->student_code,
                     'full_name' => $student->full_name,
+                    'is_admu' => $student->is_admu,
                 ],
             ],
         ], 201);

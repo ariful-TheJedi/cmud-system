@@ -457,9 +457,40 @@ return [
                 ],
             ],
             [
+                'id' => 'student-transactions',
+                'name' => 'Student transactions',
+                'path' => '/report/student-revenue-report',
+                'description' => 'View and export confirmed student payment transactions.',
+                'access_keys' => [
+                    'finance.revenue.view',
+                ],
+                'categories' => [
+                    [
+                        'name' => 'Student payment transactions',
+                        'keys' => ['finance.revenue.view'],
+                    ],
+                ],
+            ],
+            [
+                'id' => 'income-vs-expense',
+                'name' => 'Income Vs Expense',
+                'path' => '/report/income-vs-expense',
+                'description' => 'Compare income with institute expenditure by month.',
+                'access_keys' => [
+                    'finance.revenue.view',
+                    'finance.expenditure.view',
+                ],
+                'categories' => [
+                    [
+                        'name' => 'Income and expense comparison',
+                        'keys' => ['finance.revenue.view', 'finance.expenditure.view'],
+                    ],
+                ],
+            ],
+            [
                 'id' => 'revenue',
                 'name' => 'Student revenue',
-                'path' => '/finance/student-revenue',
+                'path' => '/report/student-revenue',
                 'description' => 'View the student revenue report.',
                 'access_keys' => [
                     'finance.revenue.view',
@@ -474,7 +505,7 @@ return [
             [
                 'id' => 'expenditure',
                 'name' => 'Institute expenditure',
-                'path' => '/finance/institute-expenditure',
+                'path' => '/report/institute-expenditure',
                 'description' => 'View the institute expenditure report.',
                 'access_keys' => [
                     'finance.expenditure.view',

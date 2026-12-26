@@ -842,7 +842,7 @@ class StudentEnrollmentRulesTest extends TestCase
             'password' => 'password', 'is_active' => true, 'is_super_admin' => false,
         ]));
         $this->postEnrollment()->assertForbidden();
-        $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'cancelled'])->assertForbidden();
+        $this->patchJson('/api/v1/enrollments/'.$id.'/status', ['status' => 'cancelled'])->assertNotFound();
     }
 
     public function test_enrollment_uses_the_student_admission_branch_even_for_super_admin(): void

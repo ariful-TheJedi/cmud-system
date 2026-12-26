@@ -231,7 +231,7 @@ export default function EnrollmentsPage({ branches, courses, batches, paymentMet
                             <h1 className="mt-1 text-2xl font-semibold text-[#17375C]">Enrollment management</h1>
                             <p className="mt-1 text-sm text-slate-500">Review and manage student enrollments across all branches.</p>
                         </div>
-                        {canCreate && <button type="button" onClick={() => setShowCreate((value) => !value)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#17375C] px-4 text-sm font-semibold text-white hover:bg-[#254878]"><Plus size={16} />{showCreate ? 'Close form' : 'Create enrollment'}</button>}
+                        {canCreate && <a href="/academy/students/enrollment" onClick={(event) => { event.preventDefault(); setShowCreate((value) => !value); }} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#17375C] px-4 text-sm font-semibold text-white hover:bg-[#254878]"><Plus size={16} />{showCreate ? 'Close form' : 'Create enrollment'}</a>}
                     </header>
 
                     {showCreate && canCreate && (

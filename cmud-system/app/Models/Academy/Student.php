@@ -71,6 +71,7 @@ class Student extends Model
         'photo_path',
         'documents',
         'status',
+        'is_admu',
         'notes',
     ];
 
@@ -83,6 +84,7 @@ class Student extends Model
             'documents' => 'array',
             'phone_numbers' => 'array',
             'status' => StudentStatus::class,
+            'is_admu' => 'boolean',
         ];
     }
 

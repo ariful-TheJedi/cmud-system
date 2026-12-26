@@ -2,6 +2,7 @@
 
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
+use App\Models\Security\User;
 use App\Modules\Academy\Services\Admissions\StudentAdmissionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -25,6 +26,7 @@ it('admits a student without creating an enrollment', function (): void {
         'address' => 'Test branch address',
         'is_active' => true,
     ]);
+    $this->actingAs(new User(['is_active' => true, 'is_super_admin' => true]));
 
     $this->postJson('/api/v1/students/admissions', [
         'admission_branch_id' => $branch->id,

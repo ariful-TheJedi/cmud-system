@@ -6,6 +6,7 @@ use App\Models\Academy\Certificate;
 use App\Models\Academy\CertificateReissueRequest;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\StudentStageRecord;
+use App\Models\Security\Permission;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
 use Tests\Support\Academy\EnrollmentController\StudentOverviewTestCase;
@@ -265,6 +266,18 @@ class CertificateControlApiTest extends StudentOverviewTestCase
         $otherBranch->code = 'CONTROL-OTHER-BRANCH';
         $otherBranch->save();
         $this->user->update(['is_super_admin' => false, 'branch_id' => $otherBranch->id]);
+        $this->user->branches()->sync([$otherBranch->id]);
+        $permissionIds = collect([
+            'academy.certificates.view',
+            'academy.certificates.issue',
+            'academy.certificate_reissues.view',
+            'academy.certificate_reissues.decide',
+        ])
+            ->map(fn (string $name): int => (int) Permission::query()->firstOrCreate(
+                ['name' => $name, 'guard_name' => 'web'],
+                ['label' => $name, 'description' => $name],
+            )->id);
+        $this->user->permissions()->syncWithoutDetaching($permissionIds);
         $this->actingAs($this->user);
         $this->getJson(self::ROOT.'/passed-students')->assertOk()->assertJsonPath('meta.total', 0);
         $this->getJson(self::ROOT.'/enrollments/'.$this->enrollment->id)->assertNotFound();

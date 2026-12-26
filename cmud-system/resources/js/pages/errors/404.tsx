@@ -2,23 +2,19 @@ import { Head, Link } from '@inertiajs/react';
 
 export default function NotFound() {
     return (
-        <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 py-16 text-white">
+        <main className="flex min-h-screen items-center justify-center bg-background px-6 py-12 text-foreground">
             <Head title="Page not found" />
-
-            <section className="w-full max-w-xl text-center">
-                <p className="text-sm font-semibold uppercase tracking-[0.24em] text-cyan-300">
-                    CMUD System
-                </p>
-                <p className="mt-8 text-8xl font-semibold tracking-tight text-white">404</p>
-                <h1 className="mt-4 text-3xl font-semibold tracking-tight">Page not found</h1>
-                <p className="mt-4 text-base leading-7 text-slate-300">
-                    The page you requested does not exist or may have moved.
+            <section className="w-full max-w-md text-center">
+                <p className="text-6xl font-semibold tracking-tight text-muted-foreground/50">404</p>
+                <h1 className="mt-4 text-2xl font-semibold">Page not found</h1>
+                <p className="mt-2 text-sm text-muted-foreground">
+                    The page you’re looking for doesn’t exist.
                 </p>
                 <Link
-                    href="/"
-                    className="mt-8 inline-flex rounded-xl bg-cyan-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-200"
+                    href="/login"
+                    className="mt-6 inline-flex rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                 >
-                    Back to home
+                    Go to sign in
                 </Link>
             </section>
         </main>

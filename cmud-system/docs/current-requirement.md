@@ -311,42 +311,6 @@ it looks cleaner) i hope u understannd
 
 
 
-
-## .env for baksh api 
-
-APP_ENV=local
-APP_DEBUG=true
-
-# ==========================================
-# bKash Sandbox - Transaction Verification
-# ==========================================
-# bKash Sandbox Configuration
-
-# Merchant API Credentials
-BKASH_USERNAME=01770618567
-BKASH_PASSWORD="D7DaC<*E*eG"
-BKASH_APP_KEY=0vWQuCRGiUX7EPVjQDr0EUAYtc
-BKASH_APP_SECRET=jcUNPBgbcqEDedNKdvE4G1cAK7D3hCjmJccNPZZBq96QIxxwAMEx
-
-# API Endpoints
-BKASH_TOKEN_URL=https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/token/grant
-BKASH_TRANSACTION_SEARCH_URL=https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout/general/searchTransaction
-
-# HTTP Configuration
-BKASH_CA_BUNDLE=storage/app/private/certs/cacert.pem
-BKASH_TIMEOUT=30
-# Environment-specific bKash sandbox configuration
-BKASH_SANDBOX_BASE_URL="https://tokenized.sandbox.bka.sh/v1.2.0-beta"
-BKASH_SANDBOX_USERNAME="01770618567"
-BKASH_SANDBOX_PASSWORD="D7DaC<*E*eG"
-BKASH_SANDBOX_APP_KEY="0vWQuCRGiUX7EPVjQDr0EUAYtc"
-BKASH_SANDBOX_APP_SECRET="jcUNPBgbcqEDedNKdvE4G1cAK7D3hCjmJccNPZZBq96QIxxwAMEx"
-
-
-
-
-
-
 # baksh dummy trx id
 01929918378
 otp 123456
@@ -375,10 +339,6 @@ DLA20QK5AQ
 
 
 4. Dashborad
-
-
-5. Finicial Audit
-
 
 6. Uaser Access control module
    
@@ -442,3 +402,52 @@ Settings- Profile
 --------------------------- done
 
 
+5. Finicial Audit(report)
+
+  - expendeture report using head, date range
+  - income report uing head date range
+  - daily transectionreport with income and expense
+  - Income vs expence 
+
+
+# ADMU curse
+ - add a student flage for admu(
+  if a student admission with check admu the student got 3 enrollment + 5 certificate in total
+ )
+      - student got 3 enrollment 
+      - 2 certificate for dmu, 2 certificate for two admvance curse and 1 certificate
+        for admu(it is only for admu and has not examrequired, i eman if a student complete those 3 curse he got a certificate for the completing admu) admu = dmu + 2 admvance curse
+      - so we need to create 1. a curse name admu that has no exam requirement, bt has a certificate a student completing the dmu + 2 advance curse we can issue the final certificate
+
+
+ # finance report
+  - voucher head category, only head
+  - same for expendeture, incomne
+  - date wise filter, day week and moth yeader and custom date rtange
+  - download report in csv or pdf, direct printable(pdf)
+  - income vs expendeture, total revenue year,month,week and day
+  - fiter should include all branch and particular branch as well
+
+
+1. Income Vs Expense
+   - 
+
+
+2. Expenses 
+
+3. Student revenue
+ucan download the report pdf,csv and printable(with nice formation)   
+There are two page
+ student revenue 
+   - show the total income by category like tution
+   - also show the other bill of student(student bill category)
+   - and at bellow show the all total revenue (Income)
+   - show transection with categroy tution, other bill category like that
+   - we can use the filter by branch, custom date range, 
+ student transection 
+   - student revenue all transection recport
+   - filter by branch, date range,day, week, month, year 
+
+
+
+     

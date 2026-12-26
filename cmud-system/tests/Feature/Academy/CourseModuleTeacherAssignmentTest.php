@@ -166,6 +166,29 @@ class CourseModuleTeacherAssignmentTest extends TestCase
         ]);
     }
 
+    public function test_course_stage_exam_requirement_can_be_enabled_and_disabled(): void
+    {
+        $institute = $this->createInstitute();
+        $course = $this->createCourse($institute, 'STAGE-EXAM-COURSE');
+
+        $stage = $this->postJson('/api/v1/academy-catalog/courses/'.$course->id.'/stages', [
+            'code' => 'EXAM-SEMESTER-ONE',
+            'name' => 'Exam Semester',
+            'sequence_number' => 1,
+            'duration_months' => 3,
+            'requires_exam' => true,
+        ])->assertCreated()->assertJsonPath('data.requires_exam', true);
+
+        $stageId = (int) $stage->json('data.id');
+        $this->assertDatabaseHas('course_stages', ['id' => $stageId, 'requires_exam' => true]);
+
+        $this->putJson('/api/v1/academy-catalog/courses/'.$course->id.'/stages/'.$stageId, [
+            'requires_exam' => false,
+        ])->assertOk()->assertJsonPath('data.requires_exam', false);
+
+        $this->assertDatabaseHas('course_stages', ['id' => $stageId, 'requires_exam' => false]);
+    }
+
     private function createInstitute(): Institute
     {
         return Institute::query()->create([

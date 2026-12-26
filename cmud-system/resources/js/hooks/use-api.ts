@@ -71,8 +71,13 @@ export function useApi() {
         config: ApiRequestConfig = {},
     ): Promise<ApiResponse<T>> {
         try {
+            const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
             const response = await apiClient.request<T>({
                 ...config,
+                headers: {
+                    ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+                    ...config.headers,
+                },
                 url: endpoint,
             });
 

@@ -4,7 +4,6 @@ import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
 import TextLink from '@/components/text-link';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
@@ -52,7 +51,7 @@ export default function Login({ status, canResetPassword }: Props) {
                                 </div>
 
                                 <div className="flex items-center gap-3">
-                                    <Checkbox id="remember" name="remember" className="rounded-md" />
+                                    <input id="remember" type="checkbox" name="remember" value="1" className="size-4 cursor-pointer rounded border-slate-300 text-[#17375C] accent-[#17375C] focus:ring-2 focus:ring-teal-700/20 dark:border-slate-700" />
                                     <Label htmlFor="remember" className="cursor-pointer text-sm font-normal text-slate-600 dark:text-slate-300">Keep me logged in</Label>
                                 </div>
 

@@ -13,6 +13,7 @@ use App\Models\Institute\Branch;
 use App\Models\Institute\Department;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
+use App\Models\Security\Permission;
 use App\Modules\Finance\Services\InstituteBill\InstituteBillNumberPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -53,6 +54,8 @@ class InstituteBillApiTest extends TestCase
             'is_active' => true,
             'branch_id' => $otherBranch->id,
         ]);
+        $otherBranchUser->branches()->sync([$otherBranch->id]);
+        $this->grantBillPermissions($otherBranchUser);
         $otherBill = $this->createBill($type, $otherBranch, $otherBranchUser, 'Other branch bill', '2026-03-06');
 
         $this->actingAs($branchUser)
@@ -420,6 +423,8 @@ class InstituteBillApiTest extends TestCase
             'is_super_admin' => false,
             'branch_id' => $bill->branch_id,
         ]);
+        $otherUser->branches()->sync([$bill->branch_id]);
+        $this->grantBillPermissions($otherUser);
 
         $this->actingAs($otherUser)
             ->postJson('/api/v1/institute-bills/'.$bill->id.'/payments', [
@@ -546,6 +551,8 @@ class InstituteBillApiTest extends TestCase
             'is_active' => true,
             'branch_id' => $branch->id,
         ]);
+        $user->branches()->sync([$branch->id]);
+        $this->grantBillPermissions($user);
         $paymentMethod = PaymentMethod::query()->create([
             'institute_id' => $institute->id,
             'code' => 'CASH-'.fake()->unique()->numerify('####'),
@@ -565,6 +572,19 @@ class InstituteBillApiTest extends TestCase
         ]);
 
         return [$institute, $branch, $type, $user, $department, $paymentMethod, $cashAccount];
+    }
+
+    private function grantBillPermissions(User $user): void
+    {
+        $permissionIds = collect([
+            'finance.institute_bills.view',
+            'finance.institute_bills.create',
+            'finance.institute_bill_payments.create',
+            'finance.institute_bills.update_status',
+        ])->map(fn (string $name): int => Permission::query()->firstOrCreate(
+            ['name' => $name, 'guard_name' => 'web'], ['label' => $name]
+        )->id);
+        $user->permissions()->sync($permissionIds);
     }
 
     /** Create a historical ledger bill to exercise register and detail responses. */

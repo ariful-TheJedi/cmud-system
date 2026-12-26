@@ -12,8 +12,8 @@ type PickerOption = { id: number; name: string; code?: string; course?: Pick<Cou
 type SubjectOption = { id: number; code: string; name: string; courses?: CourseOption[]; course_stages?: Array<{ id: number; code: string; name: string; course?: CourseOption }> };
 type CourseStageRecord = { id: number; code: string; name: string; sequence_number: number; duration_months: number; certificate_enabled: boolean; requires_exam: boolean; subjects: SubjectOption[] };
 type CoursePriceVersion = { id: number; amount: string; branch_id: number | null; version_number: number; effective_from: string; effective_to: string | null; status: string };
-type CourseRecord = CourseOption & { description: string | null; duration_months: number; completion_period_months: number; course_mode: string; is_active: boolean; price_versions?: CoursePriceVersion[]; subjects: SubjectOption[]; stages?: CourseStageRecord[]; batches: BatchRecord[]; branches?: BranchOption[] };
-type BatchRecord = { id: number; course_id: number; branch_id: number; code: string; name: string; admission_opens_on?: string | null; admission_closes_on?: string | null; starts_on: string; expected_ends_on: string; actual_ends_on?: string | null; status: string; capacity: number | null; enrolled_students_count?: number; course?: CourseOption; branch?: BranchOption };
+type CourseRecord = CourseOption & { description: string | null; duration_months: number; completion_period_months: number; course_mode: string; status: 'draft' | 'active' | 'inactive' | 'discontinued'; is_active: boolean; price_versions?: CoursePriceVersion[]; subjects: SubjectOption[]; stages?: CourseStageRecord[]; batches: BatchRecord[]; branches?: BranchOption[] };
+type BatchRecord = { id: number; course_id: number; branch_id: number; code: string; name: string; admission_opens_on?: string | null; admission_closes_on?: string | null; starts_on: string; expected_ends_on?: string | null; actual_ends_on?: string | null; status: string; capacity: number | null; enrolled_students_count?: number; course?: CourseOption; branch?: BranchOption };
 type SubjectRecord = SubjectOption & { description: string | null; is_active: boolean; teachers?: Array<{ id: number; full_name: string }> };
 type SubjectAssignment = { subject_id: number; teaching_role: string; is_active: boolean; notes: string };
 type TeacherRecord = { id: number; stuff_id: number | null; teacher_code: string; full_name: string; phone: string; email: string | null; qualification: string | null; specialization: string | null; designation: string | null; organization: string | null; bmdc_number: string | null; address: string | null; photo_path: string | null; photo_url: string | null; is_active: boolean; notes: string | null; subjects: Array<SubjectOption & { pivot: { teaching_role: string | null; is_active: boolean; notes: string | null } }>; branches: BranchOption[] };
@@ -66,7 +66,7 @@ function paginationItems(currentPage: number, lastPage: number): Array<number | 
 function createForm(section: Section): FormState {
     switch (section) {
         case 'courses':
-            return { code: '', name: '', description: '', duration_months: 1, completion_period_months: 2, course_duration: 1, course_duration_unit: 'months', course_validity: 2, course_validity_unit: 'months', structure_type: 'semesters', stages: [{ name: 'Semester 1', duration: 1, duration_unit: 'months', certificate_enabled: false, subject_ids: [] }], subject_ids: [], course_mode: 'offline', is_active: true };
+            return { code: '', name: '', description: '', duration_months: 1, completion_period_months: 2, course_duration: 1, course_duration_unit: 'months', course_validity: 2, course_validity_unit: 'months', structure_type: 'semesters', stages: [{ name: 'Semester 1', duration: 1, duration_unit: 'months', requires_exam: false, certificate_enabled: false, subject_ids: [] }], subject_ids: [], course_mode: 'offline', is_active: true };
         case 'batches':
             return { course_id: '', branch_id: '', code: '', name: '', admission_opens_on: '', admission_closes_on: '', starts_on: '', expected_ends_on: '', capacity: '', status: 'active', notes: '' };
         case 'subjects':
@@ -244,6 +244,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                         name: stage.name,
                         duration: stage.duration_months,
                         duration_unit: 'months',
+                        requires_exam: stage.requires_exam,
                         certificate_enabled: stage.certificate_enabled,
                         subject_ids: stage.subjects.map((subject) => subject.id),
                     })),
@@ -328,7 +329,15 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
     }
 
     function changeField(name: string, value: unknown) {
-        setEditor((current) => current ? { ...current, form: { ...current.form, [name]: value } } : current);
+        setEditor((current) => {
+            if (!current) return current;
+            if (current.section === 'courses' && name === 'is_active') {
+                const isActive = Boolean(value);
+                return { ...current, form: { ...current.form, is_active: isActive, status: isActive ? 'active' : 'inactive' } };
+            }
+
+            return { ...current, form: { ...current.form, [name]: value } };
+        });
     }
 
     // Convert numeric form values before sending JSON to the API validators.
@@ -386,12 +395,13 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
             }
             if (editor.section === 'courses' && editor.id !== null && Array.isArray(payload.stages)) {
                 // Stage links are synchronized on the stage endpoint, keeping modules independent.
-                const stageAssignments = payload.stages as Array<{ id?: number; subject_ids?: number[]; certificate_enabled?: boolean }>;
+                const stageAssignments = payload.stages as Array<{ id?: number; subject_ids?: number[]; requires_exam?: boolean; certificate_enabled?: boolean }>;
                 await Promise.all(stageAssignments.filter((stage) => stage.id !== undefined).map((stage) =>
                     apiRequest(`/api/v1/academy-catalog/courses/${editor.id}/stages/${stage.id}`, {
                         method: 'PUT',
                         body: JSON.stringify({
                             subject_ids: stage.subject_ids ?? [],
+                            requires_exam: stage.requires_exam ?? false,
                             certificate_enabled: stage.certificate_enabled ?? false,
                         }),
                     }),
@@ -440,7 +450,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
         }
 
         const stages = form.structure_type === 'semesters' && Array.isArray(form.stages)
-            ? form.stages as Array<{ name: string; duration: number; duration_unit: string; certificate_enabled?: boolean; subject_ids: number[] }>
+            ? form.stages as Array<{ name: string; duration: number; duration_unit: string; requires_exam?: boolean; certificate_enabled?: boolean; subject_ids: number[] }>
             : [];
         for (const [index, stage] of stages.entries()) {
             await apiRequest(`/api/v1/academy-catalog/courses/${course.id}/stages`, {
@@ -451,7 +461,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                     sequence_number: index + 1,
                     duration_months: asMonths(stage.duration, stage.duration_unit),
                     is_mandatory: true,
-                    requires_exam: true,
+                    requires_exam: stage.requires_exam ?? false,
                     certificate_enabled: stage.certificate_enabled ?? false,
                     is_active: true,
                     subject_ids: stage.subject_ids,
@@ -639,7 +649,7 @@ function RecordDetailsModal({ section, record, onClose }: { section: Section; re
         details.push(['Course code', course.code], ['Name', course.name], ['Course price', price ? `BDT ${Number(price.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Not set'], ['Price effective from', price?.effective_from.slice(0, 10) ?? '—'], ['Price scope', price ? 'Default for all branches without a branch-specific fee' : '—'], ['Mode', course.course_mode], ['Duration', `${course.duration_months} months`], ['Completion period', `${course.completion_period_months} months`], ['Status', course.is_active ? 'Active' : 'Inactive'], ['Description', course.description || '—']);
     } else if (section === 'batches') {
         const batch = record as BatchRecord;
-        details.push(['Batch code', batch.code], ['Name', batch.name], ['Course', batch.course ? `${batch.course.name} (${batch.course.code})` : '—'], ['Branch', batch.branch?.name ?? '—'], ['Status', batch.status], ['Enrolled students', String(batch.enrolled_students_count ?? 0)], ['Capacity', batch.capacity?.toString() ?? 'Unlimited'], ['Admission opens', dateOnly(batch.admission_opens_on) || '—'], ['Admission closes', dateOnly(batch.admission_closes_on) || '—'], ['Starts', dateOnly(batch.starts_on)], ['Expected end', dateOnly(batch.expected_ends_on)], ['Actual end', dateOnly(batch.actual_ends_on) || '—']);
+        details.push(['Batch code', batch.code], ['Name', batch.name], ['Course', batch.course ? `${batch.course.name} (${batch.course.code})` : '—'], ['Branch', batch.branch?.name ?? '—'], ['Status', batch.status], ['Enrolled students', String(batch.enrolled_students_count ?? 0)], ['Capacity', batch.capacity?.toString() ?? 'Unlimited'], ['Admission opens', dateOnly(batch.admission_opens_on) || '—'], ['Admission closes', dateOnly(batch.admission_closes_on) || '—'], ['Starts', dateOnly(batch.starts_on)], ['Expected end', dateOnly(batch.expected_ends_on) || 'Open-ended'], ['Actual end', dateOnly(batch.actual_ends_on) || '—']);
     } else if (section === 'subjects') {
         const subject = record as SubjectRecord;
         details.push(['Module code', subject.code], ['Name', subject.name], ['Status', subject.is_active ? 'Active' : 'Inactive'], ['Description', subject.description || '—'], ['Assigned teachers', subject.teachers?.map((teacher) => teacher.full_name).join(', ') || 'None']);
@@ -705,7 +715,7 @@ function CourseRelationships({ course }: { course: CourseRecord }) {
                 <span className="rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-[#087586]">{modules.length}</span>
             </header>
             {stages.length ? <div className="space-y-3 p-4">{stages.map((stage) => <section key={stage.id} className="rounded-xl border border-slate-200 bg-white">
-                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/60 px-3 py-2.5"><div><h4 className="text-sm font-semibold text-[#17375C]">{stage.name}</h4><p className="mt-0.5 text-xs text-slate-500">{stage.duration_months} months · {stage.subjects.length} modules</p></div><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stage.certificate_enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{stage.certificate_enabled ? 'Certificate available' : 'No certificate'}</span></header>
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/60 px-3 py-2.5"><div><h4 className="text-sm font-semibold text-[#17375C]">{stage.name}</h4><p className="mt-0.5 text-xs text-slate-500">{stage.duration_months} months · {stage.subjects.length} modules</p></div><div className="flex flex-wrap gap-2"><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stage.requires_exam ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>{stage.requires_exam ? 'Exam required' : 'No exam required'}</span><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stage.certificate_enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{stage.certificate_enabled ? 'Certificate available' : 'No certificate'}</span></div></header>
                 {stage.subjects.length ? <ul className="divide-y divide-slate-100">{stage.subjects.map((module) => <li key={module.id} className="flex items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0 truncate text-sm font-medium text-slate-700">{module.name}</span><span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] text-slate-500">{module.code}</span></li>)}</ul> : <p className="px-3 py-3 text-sm text-slate-500">No modules assigned to this semester.</p>}
             </section>)}</div> : modules.length ? <ul className="divide-y divide-slate-100">{modules.map((module) => <li key={module.id} className="flex items-center justify-between gap-3 px-4 py-3"><span className="min-w-0 truncate text-sm font-medium text-slate-700">{module.name}</span><span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] text-slate-500">{module.code}</span></li>)}</ul> : <p className="px-4 py-5 text-sm text-slate-500">No modules or subjects are linked to this course yet.</p>}
         </section>
@@ -798,7 +808,7 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
                     {id !== null && <CourseBatchManager courseId={id} batches={Array.isArray(form.batches) ? form.batches as BatchRecord[] : []} canCreateBatch={canCreateBatch} canDeleteBatch={canDeleteBatch} onDelete={onDeleteBatch} onAddBatch={onAddCourseBatch} />}
                 </>}
                 {section === 'batches' && <div className="grid gap-4 sm:grid-cols-2">
-                    <div className="rounded-xl border border-cyan-100 bg-cyan-50/60 p-4 sm:col-span-2">{select('course_id', 'Assign batch to course', courses, true, (value) => { const nextCourse = courses.find((course) => course.id === Number(value)); const currentBranchId = Number(form.branch_id); if (id === null && (!nextCourse || !(nextCourse.branches ?? []).some((branch) => branch.id === currentBranchId))) onChange('branch_id', ''); })}<p className="mt-2 text-xs text-slate-600">This batch links the course to one branch. That branch then shows the course as available for enrollment.</p></div>{select('branch_id', 'Branch', batchBranches, true, undefined, id !== null || !selectedBatchCourse)}{input('code', 'Batch code', 'text', true)}{input('name', 'Batch name', 'text', true)}{input('admission_opens_on', 'Admission opens', 'date')}{input('admission_closes_on', 'Admission closes', 'date')}{input('starts_on', 'Starts on', 'date', true)}{input('expected_ends_on', 'Expected end date', 'date', true)}{input('actual_ends_on', 'Actual end date', 'date')}{input('capacity', 'Student capacity (blank means unlimited)', 'number', false, { min: '1' })}
+                    <div className="rounded-xl border border-cyan-100 bg-cyan-50/60 p-4 sm:col-span-2">{select('course_id', 'Assign batch to course', courses, true, (value) => { const nextCourse = courses.find((course) => course.id === Number(value)); const currentBranchId = Number(form.branch_id); if (id === null && (!nextCourse || !(nextCourse.branches ?? []).some((branch) => branch.id === currentBranchId))) onChange('branch_id', ''); })}<p className="mt-2 text-xs text-slate-600">This batch links the course to one branch. That branch then shows the course as available for enrollment.</p></div>{select('branch_id', 'Branch', batchBranches, true, undefined, id !== null || !selectedBatchCourse)}{input('code', 'Batch code', 'text', true)}{input('name', 'Batch name', 'text', true)}{input('admission_opens_on', 'Admission opens', 'date')}{input('admission_closes_on', 'Admission closes', 'date')}{input('starts_on', 'Starts on', 'date', true)}<div>{input('expected_ends_on', 'Expected end date (optional)', 'date')}<p className="mt-1 text-[11px] text-slate-500">Leave blank for an open-ended batch.</p></div>{input('actual_ends_on', 'Actual end date', 'date')}{input('capacity', 'Student capacity (blank means unlimited)', 'number', false, { min: '1' })}
                     <label className="block text-xs font-medium text-slate-600">Batch status<div className="mt-1.5"><FormSelect required value={String(form.status ?? 'active')} placeholder="Select batch status" options={['active', 'open', 'upcoming', 'ongoing', 'inactive', 'completed', 'cancelled'].map((status) => ({ value: status, label: status.charAt(0).toUpperCase() + status.slice(1) }))} onChange={(value) => onChange('status', value)} /></div></label>
                     <div className="sm:col-span-2">{input('notes', 'Notes')}</div>
                 </div>}
@@ -845,12 +855,13 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
     toggleId: (field: string, idValue: number, checked: boolean) => void;
     canAddStage: boolean;
 }) {
-    const stages = Array.isArray(form.stages) ? form.stages as Array<{ name: string; duration: number; duration_unit: string; certificate_enabled?: boolean; subject_ids: number[] }> : [];
+    const stages = Array.isArray(form.stages) ? form.stages as Array<{ name: string; duration: number; duration_unit: string; requires_exam?: boolean; certificate_enabled?: boolean; subject_ids: number[] }> : [];
     const modules = subjects;
     const availableBranches = branches;
     const selectedBranchIds = Array.isArray(form.branch_ids) ? form.branch_ids as number[] : [];
     const assignedBranches = availableBranches.filter((branch) => selectedBranchIds.includes(branch.id));
     const unassignedBranches = availableBranches.filter((branch) => !selectedBranchIds.includes(branch.id));
+    const allBranchesSelected = availableBranches.length > 0 && unassignedBranches.length === 0;
     const setStage = (index: number, patch: Partial<(typeof stages)[number]>) => onChange('stages', stages.map((stage, current) => current === index ? { ...stage, ...patch } : stage));
     const durationField = (field: string, unitField: string, label: string) => <div className="grid grid-cols-[1fr_120px] gap-2">
         <label className="block text-xs font-medium text-slate-600">{label}<input type="number" min="1" required value={String(form[field] ?? 1)} onChange={(event) => onChange(field, Number(event.target.value))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" /></label>
@@ -870,16 +881,21 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div><h3 className="text-sm font-semibold text-[#17375C]">Course branch assignments</h3><p className="mt-1 text-xs text-slate-500">Add or remove the branches where this course is offered. Save the course to apply your changes.</p></div>
                 <label className="block min-w-52 text-xs font-medium text-slate-600">Add branch
-                    <select aria-label="Add branch to course" value="" disabled={unassignedBranches.length === 0} onChange={(event) => {
+                    <select aria-label="Add branch to course" value="" disabled={availableBranches.length === 0} onChange={(event) => {
+                        if (event.target.value === 'all') {
+                            onChange('branch_ids', availableBranches.map((branch) => branch.id));
+                            return;
+                        }
                         const branchId = Number(event.target.value);
                         if (branchId && !selectedBranchIds.includes(branchId)) onChange('branch_ids', [...selectedBranchIds, branchId]);
                     }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#16828D] disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400">
                         <option value="">{unassignedBranches.length ? 'Choose a branch' : 'All branches assigned'}</option>
+                        <option value="all" disabled={allBranchesSelected}>All branches</option>
                         {unassignedBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                     </select>
                 </label>
             </div>
-            {assignedBranches.length ? <ul className="mt-4 flex flex-wrap gap-2" aria-label="Assigned course branches">{assignedBranches.map((branch) => <li key={branch.id} className="inline-flex items-center gap-1 rounded-full border border-cyan-100 bg-cyan-50 py-1 pl-3 pr-1 text-sm font-medium text-cyan-900"><span>{branch.name}</span><button type="button" aria-label={`Remove ${branch.name} from course`} onClick={() => onChange('branch_ids', selectedBranchIds.filter((branchId) => branchId !== branch.id))} className="grid size-7 place-items-center rounded-full text-cyan-800 hover:bg-cyan-100"><X size={14} /></button></li>)}</ul> : <p className="mt-4 rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500">No branches are available for this system.</p>}
+            {allBranchesSelected ? <ul className="mt-4 flex flex-wrap gap-2" aria-label="Assigned course branches"><li className="inline-flex items-center gap-1 rounded-full border border-cyan-100 bg-cyan-50 py-1 pl-3 pr-1 text-sm font-medium text-cyan-900"><span>All branches ({availableBranches.length})</span><button type="button" aria-label="Remove all branches from course" onClick={() => onChange('branch_ids', [])} className="grid size-7 place-items-center rounded-full text-cyan-800 hover:bg-cyan-100"><X size={14} /></button></li></ul> : assignedBranches.length ? <ul className="mt-4 flex flex-wrap gap-2" aria-label="Assigned course branches">{assignedBranches.map((branch) => <li key={branch.id} className="inline-flex items-center gap-1 rounded-full border border-cyan-100 bg-cyan-50 py-1 pl-3 pr-1 text-sm font-medium text-cyan-900"><span>{branch.name}</span><button type="button" aria-label={`Remove ${branch.name} from course`} onClick={() => onChange('branch_ids', selectedBranchIds.filter((branchId) => branchId !== branch.id))} className="grid size-7 place-items-center rounded-full text-cyan-800 hover:bg-cyan-100"><X size={14} /></button></li>)}</ul> : <p className="mt-4 rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500">No branches are available for this system.</p>}
         </section>
         <section className="rounded-2xl border border-slate-200 bg-white p-4">
             <h3 className="text-sm font-semibold text-[#17375C]">Course structure</h3>
@@ -891,6 +907,24 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
                 <div className="flex items-center justify-between"><h4 className="text-sm font-semibold text-[#17375C]">Semester {index + 1}</h4>{stages.length > 1 && <button type="button" onClick={() => onChange('stages', stages.filter((_, current) => current !== index))} className="text-xs text-rose-600">Remove</button>}</div>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2"><FormInput name={`stage-${index}`} label="Semester name" type="text" required value={stage.name} extra={{}} onChange={(value) => setStage(index, { name: value })} />
                     <div className="grid grid-cols-[1fr_120px] gap-2"><FormInput name={`stage-duration-${index}`} label="Semester duration" type="number" required value={String(stage.duration)} extra={{ min: '1' }} onChange={(value) => setStage(index, { duration: Number(value) })} /><SelectTextField label="Unit" value={stage.duration_unit} options={['days', 'months']} onChange={(value) => setStage(index, { duration_unit: value })} /></div>
+                    <div className="sm:col-span-2">
+                        <label className={`flex cursor-pointer items-center justify-between gap-4 rounded-xl border p-4 transition ${stage.requires_exam ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
+                            <span>
+                                <span className="block text-sm font-semibold text-[#17375C]">Exam required for this semester</span>
+                                <span className="mt-1 block text-xs text-slate-600">{stage.requires_exam ? 'Students must pass an exam for this semester to meet exam and certificate requirements.' : 'No exam result is required for this semester.'}</span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-2">
+                                <span className={`text-xs font-semibold ${stage.requires_exam ? 'text-amber-700' : 'text-slate-500'}`}>{stage.requires_exam ? 'Exam required' : 'Exam optional'}</span>
+                                <input
+                                    type="checkbox"
+                                    aria-label={`Exam required for ${stage.name || `Semester ${index + 1}`}`}
+                                    checked={Boolean(stage.requires_exam)}
+                                    onChange={(event) => setStage(index, { requires_exam: event.target.checked })}
+                                    className="size-5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                                />
+                            </span>
+                        </label>
+                    </div>
                     <div className="sm:col-span-2">
                         <label className={`flex cursor-pointer items-center justify-between gap-4 rounded-xl border p-4 transition ${stage.certificate_enabled ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
                             <span>
@@ -914,7 +948,7 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
                     <div className="sm:col-span-2"><CheckList title="Modules in this semester" options={modules} selected={stage.subject_ids} onToggle={(subjectId, checked) => setStage(index, { subject_ids: checked ? [...stage.subject_ids, subjectId] : stage.subject_ids.filter((id) => id !== subjectId) })} emptyText="No modules loaded. They can be assigned after the course is created." /></div>
                 </div>
             </section>)}
-            {canAddStage && <button type="button" onClick={() => onChange('stages', [...stages, { name: `Semester ${stages.length + 1}`, duration: 1, duration_unit: 'months', certificate_enabled: false, subject_ids: [] }])} className="rounded-lg border border-dashed border-[#087586]/50 px-3 py-2 text-xs font-semibold text-[#087586]">+ Add semester</button>}
+            {canAddStage && <button type="button" onClick={() => onChange('stages', [...stages, { name: `Semester ${stages.length + 1}`, duration: 1, duration_unit: 'months', requires_exam: false, certificate_enabled: false, subject_ids: [] }])} className="rounded-lg border border-dashed border-[#087586]/50 px-3 py-2 text-xs font-semibold text-[#087586]">+ Add semester</button>}
         </div> : <CheckList title="Course modules / subjects" options={modules} selected={Array.isArray(form.subject_ids) ? form.subject_ids as number[] : []} onToggle={(id, checked) => toggleId('subject_ids', id, checked)} emptyText="No modules loaded. They can be assigned after the course is created." />}
         <p className="rounded-lg bg-cyan-50 px-3 py-2 text-xs text-cyan-900">Module selection links existing modules to the course or semester. It does not create duplicate module records.</p>
         <BooleanField label="Course is active" checked={Boolean(form.is_active)} onChange={(checked) => onChange('is_active', checked)} />

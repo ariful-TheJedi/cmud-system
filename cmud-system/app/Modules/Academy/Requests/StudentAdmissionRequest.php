@@ -45,6 +45,7 @@ class StudentAdmissionRequest extends FormRequest
             'graduation_year' => ['nullable', 'integer', 'between:1900,2100'],
             'bmdc_number' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string'],
+            'is_admu' => ['sometimes', 'boolean'],
         ];
     }
 }

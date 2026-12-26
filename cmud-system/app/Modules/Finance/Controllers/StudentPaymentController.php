@@ -5,6 +5,7 @@ namespace App\Modules\Finance\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Finance\Requests\StudentOtherPaymentStoreRequest;
 use App\Modules\Finance\Requests\StudentPaymentSearchRequest;
+use App\Modules\Finance\Requests\StudentRevenueReportRequest;
 use App\Modules\Finance\Requests\StudentTuitionPaymentStoreRequest;
 use App\Modules\Finance\Services\StudentFinance\StudentPaymentService;
 use Illuminate\Http\JsonResponse;
@@ -22,6 +23,27 @@ class StudentPaymentController extends Controller
                 'current_page' => $payments->currentPage(),
                 'per_page' => $payments->perPage(),
                 'has_more' => $payments->hasMorePages(),
+            ],
+        ]);
+    }
+
+    /** Return branch-scoped confirmed receipts and category totals for both report pages. */
+    public function revenueReport(StudentRevenueReportRequest $request, StudentPaymentService $service): JsonResponse
+    {
+        $report = $service->revenueReport($request->validated(), $request->user());
+        $rows = collect($report['rows'])->map(fn ($row): array => $this->formatRegisterRow($row));
+        $categories = $rows->groupBy('category')->map(fn ($items, $category): array => [
+            'category' => $category,
+            'count' => $items->count(),
+            'total' => number_format($items->sum(fn (array $item): float => (float) $item['amount']), 2, '.', ''),
+        ])->values();
+
+        return response()->json([
+            'data' => [
+                'branches' => $report['branches'],
+                'rows' => $rows->values(),
+                'categories' => $categories,
+                'total' => number_format($rows->sum(fn (array $item): float => (float) $item['amount']), 2, '.', ''),
             ],
         ]);
     }

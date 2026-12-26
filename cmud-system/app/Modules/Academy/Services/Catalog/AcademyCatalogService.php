@@ -231,13 +231,18 @@ class AcademyCatalogService
     public function deleteCourse(Course $course): bool
     {
         if ($course->stages()->exists() || $course->batches()->exists() || $course->enrollments()->exists()
-            || $course->certificateTemplates()->exists() || $course->communicationGroups()->exists()
+            || $course->certificateTemplates()->exists()
             || $course->priceVersions()->exists() || $course->studentExpensePriceVersions()->exists()
             || $course->subjects()->exists()) {
             return false;
         }
 
         DB::transaction(function () use ($course): void {
+            // Keep communication groups and memberships, but make the group independent
+            // when its optional course link is removed.
+            DB::table('communication_groups')
+                ->where('course_id', $course->id)
+                ->update(['course_id' => null, 'updated_at' => now()]);
             $course->delete();
         });
 
@@ -287,11 +292,17 @@ class AcademyCatalogService
     /** Return false when the batch is referenced by academic records or groups. */
     public function deleteBatch(Batch $batch): bool
     {
-        if ($batch->enrollments()->exists() || $batch->studentStageRecords()->exists() || $batch->communicationGroups()->exists()) {
+        if ($batch->enrollments()->exists() || $batch->studentStageRecords()->exists()) {
             return false;
         }
 
-        $batch->delete();
+        DB::transaction(function () use ($batch): void {
+            // Preserve any linked groups while removing the optional batch association.
+            DB::table('communication_groups')
+                ->where('batch_id', $batch->id)
+                ->update(['batch_id' => null, 'updated_at' => now()]);
+            $batch->delete();
+        });
 
         return true;
     }

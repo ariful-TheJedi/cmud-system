@@ -58,7 +58,11 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
 
     public function getAvatarAttribute(): ?string
     {
-        return $this->photo_path ? Storage::disk('public')->url($this->photo_path) : null;
+        $disk = Storage::disk('public');
+
+        return $this->photo_path && $disk->exists($this->photo_path)
+            ? $disk->url($this->photo_path)
+            : null;
     }
 
     /** @use HasFactory<UserFactory> */

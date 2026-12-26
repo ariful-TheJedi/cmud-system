@@ -36,7 +36,7 @@ class BatchRequest extends FormRequest
             'admission_opens_on' => ['sometimes', 'nullable', 'date'],
             'admission_closes_on' => ['sometimes', 'nullable', 'date', 'after_or_equal:admission_opens_on'],
             'starts_on' => [$required, 'date'],
-            'expected_ends_on' => [$required, 'date', 'after_or_equal:starts_on'],
+            'expected_ends_on' => ['sometimes', 'nullable', 'date', 'after_or_equal:starts_on'],
             'actual_ends_on' => ['sometimes', 'nullable', 'date'],
             'capacity' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'status' => [
