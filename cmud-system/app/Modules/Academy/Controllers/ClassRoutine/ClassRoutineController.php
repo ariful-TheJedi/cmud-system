@@ -13,6 +13,11 @@ use Illuminate\Http\Response;
 /** HTTP boundary for weekly routine CRUD endpoints. */
 class ClassRoutineController extends Controller
 {
+    public function options(ClassRoutineService $routines): JsonResponse
+    {
+        return response()->json(['data' => $routines->options()]);
+    }
+
     public function index(IndexClassRoutineRequest $request, ClassRoutineService $routines): JsonResponse
     {
         return response()->json(['data' => $routines->list($request->validated())]);

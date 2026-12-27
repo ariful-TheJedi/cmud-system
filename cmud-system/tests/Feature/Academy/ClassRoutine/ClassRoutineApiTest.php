@@ -2,6 +2,9 @@
 
 namespace Tests\Feature\Academy\ClassRoutine;
 
+use App\Models\Academy\Subject;
+use App\Models\Academy\Teacher;
+use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -83,6 +86,90 @@ class ClassRoutineApiTest extends TestCase
         auth()->logout();
 
         $this->getJson('/api/v1/class-routines')->assertUnauthorized();
+        $this->getJson('/api/v1/class-routines/options')->assertUnauthorized();
+    }
+
+    public function test_teacher_choices_include_only_active_teachers_in_accessible_branches(): void
+    {
+        $institute = Institute::query()->firstOrFail();
+        $branch = Branch::query()->create([
+            'institute_id' => $institute->id, 'code' => 'ROUTINE-BRANCH',
+            'name' => 'Accessible branch', 'is_active' => true,
+            'phone' => '01700001005', 'email' => 'routine-branch@example.test', 'address' => 'Test address',
+        ]);
+        $branch->users()->attach($this->user->id);
+
+        foreach (['Available teacher', 'Inactive teacher', 'Unassigned teacher'] as $index => $name) {
+            $teacher = Teacher::query()->create([
+                'institute_id' => $institute->id,
+                'teacher_code' => 'ROUTINE-TEACHER-'.$index,
+                'full_name' => $name, 'phone' => '0170000100'.$index,
+                'is_active' => $name !== 'Inactive teacher',
+            ]);
+            if ($name !== 'Unassigned teacher') {
+                $teacher->branches()->attach($branch->id);
+            }
+        }
+
+        $this->getJson('/api/v1/class-routines/options')->assertOk()
+            ->assertExactJson(['data' => ['modules' => [], 'teachers' => [
+                ['value' => 'Available teacher', 'label' => 'Available teacher', 'modules' => []],
+            ]]]);
+    }
+
+    public function test_module_choices_include_active_modules_in_alphabetical_order(): void
+    {
+        foreach (['Ultrasound basics', 'Inactive module', 'Anatomy'] as $index => $name) {
+            Subject::query()->create([
+                'code' => 'ROUTINE-MODULE-'.$index,
+                'name' => $name,
+                'is_active' => $name !== 'Inactive module',
+            ]);
+        }
+
+        $this->getJson('/api/v1/class-routines/options')->assertOk()
+            ->assertJsonPath('data.modules', [
+                ['value' => 'Anatomy', 'label' => 'Anatomy'],
+                ['value' => 'Ultrasound basics', 'label' => 'Ultrasound basics'],
+            ]);
+
+        $payload = $this->routinePayload();
+        $payload['entries'][0]['class_topic'] = 'Anatomy';
+        $this->postJson('/api/v1/class-routines', $payload)->assertCreated()
+            ->assertJsonPath('data.entries.0.class_topic', 'Anatomy');
+    }
+
+    public function test_each_teacher_has_only_their_active_assigned_modules(): void
+    {
+        $this->user->forceFill(['branch_access_mode' => 'all'])->save();
+        $institute = Institute::query()->firstOrFail();
+        $teachers = [];
+        foreach (['Teacher A', 'Teacher B'] as $index => $name) {
+            $teachers[] = Teacher::query()->create([
+                'institute_id' => $institute->id, 'teacher_code' => 'ASSIGNED-TEACHER-'.$index,
+                'full_name' => $name, 'phone' => '0170000200'.$index, 'is_active' => true,
+            ]);
+        }
+        $modules = [];
+        foreach (['Ultrasound', 'Anatomy', 'Inactive assignment', 'Inactive module', 'Other teacher module', 'Unassigned module'] as $index => $name) {
+            $modules[$name] = Subject::query()->create([
+                'code' => 'ASSIGNED-MODULE-'.$index, 'name' => $name,
+                'is_active' => $name !== 'Inactive module',
+            ]);
+        }
+        foreach (['Ultrasound', 'Anatomy', 'Inactive assignment', 'Inactive module'] as $name) {
+            $teachers[0]->subjects()->attach($modules[$name]->id, ['is_active' => $name !== 'Inactive assignment']);
+        }
+        $teachers[1]->subjects()->attach($modules['Other teacher module']->id, ['is_active' => true]);
+
+        $this->getJson('/api/v1/class-routines/options')->assertOk()
+            ->assertJsonPath('data.teachers.0.modules', [
+                ['value' => 'Anatomy', 'label' => 'Anatomy'],
+                ['value' => 'Ultrasound', 'label' => 'Ultrasound'],
+            ])
+            ->assertJsonPath('data.teachers.1.modules', [
+                ['value' => 'Other teacher module', 'label' => 'Other teacher module'],
+            ]);
     }
 
     public function test_theory_and_practical_portions_can_be_saved_as_null(): void

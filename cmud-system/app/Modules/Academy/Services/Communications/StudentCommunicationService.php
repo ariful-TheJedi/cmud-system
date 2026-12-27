@@ -2,13 +2,13 @@
 
 namespace App\Modules\Academy\Services\Communications;
 
-use App\Models\Academy\Certificate;
 use App\Models\Academy\CommunicationGroup;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
 use App\Models\Academy\StudentCommunication;
 use App\Models\Academy\StudentGroupMembership;
 use App\Models\Institute\Branch;
+use App\Modules\Academy\Certificate\Services\CertificateCommunicationService;
 use App\Modules\Academy\Services\AcademicProgress\AcademicProgressService;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -70,19 +70,7 @@ class StudentCommunicationService
                 ->map(fn (Enrollment $enrollment): array => $academics->overview($enrollment))
                 ->all(),
             'finances' => $finances->forStudent($student),
-            'certificates' => Certificate::query()
-                ->whereHas('enrollment', fn ($query) => $query->where('student_id', $student->id))
-                ->with('certificateTemplate:id,name')
-                ->orderByDesc('id')
-                ->get()
-                ->map(fn (Certificate $certificate): array => [
-                    'id' => $certificate->id,
-                    'enrollment_id' => $certificate->enrollment_id,
-                    'certificate_number' => $certificate->certificate_number,
-                    'name' => $certificate->certificateTemplate?->name,
-                    'status' => $certificate->getRawOriginal('status'),
-                ])
-                ->all(),
+            'certificates' => app(CertificateCommunicationService::class)->contactSummary($student),
         ];
     }
 

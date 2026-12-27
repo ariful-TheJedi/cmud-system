@@ -39,7 +39,7 @@ class CourseModuleTeacherAssignmentTest extends TestCase
             'duration_months' => 6,
             'completion_period_months' => 9,
             'course_mode' => 'offline',
-            'status' => 'active',
+            'status' => 'draft',
         ])->assertCreated()->assertJsonPath('data.institute_id', $institute->id);
 
         $this->assertDatabaseHas('courses', [

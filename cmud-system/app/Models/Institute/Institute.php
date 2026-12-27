@@ -2,7 +2,7 @@
 
 namespace App\Models\Institute;
 
-use App\Models\Academy\CertificateTemplate;
+use App\Models\Academy\Certificate\CertificateTemplate;
 use App\Models\Academy\ClassRoutine;
 use App\Models\Academy\CommunicationGroup;
 use App\Models\Academy\Course;

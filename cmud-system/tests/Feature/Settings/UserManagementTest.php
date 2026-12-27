@@ -41,6 +41,9 @@ beforeEach(function (): void {
     foreach (['2026_12_05_000000_add_multi_branch_access_to_users.php', '2026_12_05_000001_move_permissions_to_users.php', '2026_12_05_000002_populate_permission_catalog.php', '2026_12_08_000000_register_enrollment_delete_permission.php', '2026_12_08_000001_register_finance_report_permissions.php'] as $migration) {
         (require database_path('migrations/'.$migration))->up();
     }
+    foreach (['2026_12_25_000002_add_missing_documented_permissions.php', '2026_12_26_000001_register_class_room_permissions.php', '2026_12_27_000002_register_certificate_template_permissions.php'] as $migration) {
+        (require database_path('migrations/'.$migration))->up();
+    }
     Notification::fake();
     $this->admin = User::query()->create(['name' => 'Access Administrator', 'email' => 'admin@example.test', 'password' => 'test-password', 'is_active' => true, 'is_super_admin' => true]);
     $this->target = User::query()->create(['name' => 'Amina Rahman', 'email' => 'amina@example.test', 'phone' => '01700000001', 'photo_path' => 'avatars/amina.jpg', 'password' => 'original-password', 'is_active' => true, 'is_super_admin' => false]);
@@ -106,13 +109,14 @@ it('validates password confirmation and prevents changing a super admin password
 });
 
 it('returns the database-backed hierarchy with all documented permissions exactly once', function (): void {
-    $response = $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertOk()->assertJsonCount(100, 'data.permissions')->assertJsonCount(0, 'data.missing_permission_keys');
+    $count = count(app(\App\Modules\UserAccessControl\Services\UserAccessControl\AccessCatalogService::class)->managedKeys());
+    $response = $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertOk()->assertJsonCount($count, 'data.permissions')->assertJsonCount(0, 'data.missing_permission_keys');
     $keys = collect($response->json('data.modules'))->flatten(1)->flatMap(fn (array $page) => collect($page['categories'])->pluck('keys')->flatten())->all();
     $enrollmentPage = collect($response->json('data.modules.academy'))->firstWhere('id', 'enrollments');
     $revenuePage = collect($response->json('data.modules.finance'))->firstWhere('id', 'revenue');
     $expenditurePage = collect($response->json('data.modules.finance'))->firstWhere('id', 'expenditure');
-    expect(count($keys))->toBe(100)
-        ->and(count(array_unique($keys)))->toBe(100)
+    expect(count($keys))->toBe($count)
+        ->and(count(array_unique($keys)))->toBe($count)
         ->and($enrollmentPage['path'])->toBe('/academy/manage/enrollments')
         ->and($enrollmentPage['accessKeys'])->toBe(['academy.enrollment_management.view'])
         ->and($revenuePage['accessKeys'])->toBe(['finance.revenue.view'])
@@ -294,7 +298,8 @@ it('returns a useful setup error when access migrations are pending', function (
 });
 
 it('rejects actions on a page without configured opening permissions', function (): void {
-    config(['user-access.academy.pages.2.access_keys' => []]);
+    $index = collect(config('user-access.academy.pages'))->search(fn (array $page): bool => $page['id'] === 'courses');
+    config(['user-access.academy.pages.'.$index.'.access_keys' => []]);
     $this->actingAs($this->admin)
         ->putJson('/api/v1/users/'.$this->target->id.'/access', userAccessPayload($this->target, ['permission_keys' => ['academy.courses.view', 'academy.courses.update']]))
         ->assertUnprocessable()->assertJsonValidationErrors('permission_keys');

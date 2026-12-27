@@ -7,6 +7,7 @@ use App\Models\Academy\Course;
 use App\Models\Academy\CourseStage;
 use App\Models\Academy\Subject;
 use App\Models\Institute\Branch;
+use App\Modules\Academy\Certificate\Policies\CertificateCourseReadinessPolicy;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -19,9 +20,7 @@ use Illuminate\Validation\ValidationException;
  */
 class AcademyCatalogService
 {
-    public function __construct(private readonly InstituteProfile $instituteProfile)
-    {
-    }
+    public function __construct(private readonly InstituteProfile $instituteProfile) {}
 
     /** Return courses with their reusable direct modules and stage assignments. */
     /** @return LengthAwarePaginator<int, Course> */
@@ -165,6 +164,8 @@ class AcademyCatalogService
             $data['is_active'] = $status === 'active';
             $data['is_available_for_enrollment'] = (bool) ($data['is_available_for_enrollment'] ?? $status === 'active');
 
+            app(CertificateCourseReadinessPolicy::class)->assertNewCourseSetup($status, $data['is_available_for_enrollment']);
+
             $data['institute_id'] = $this->instituteProfile->requireCurrent()->id;
             $course = Course::query()->create($data);
             if ($subjectIds !== null) {
@@ -174,9 +175,14 @@ class AcademyCatalogService
                 $this->syncCourseBranches($course, $branchIds);
             }
             $relations = ['subjects:id,code,name'];
-            if (Schema::hasTable('course_branch')) $relations[] = 'branches:id,institute_id,name';
+            if (Schema::hasTable('course_branch')) {
+                $relations[] = 'branches:id,institute_id,name';
+            }
             $course->load($relations);
-            if (! Schema::hasTable('course_branch')) $course->setAttribute('branches', collect());
+            if (! Schema::hasTable('course_branch')) {
+                $course->setAttribute('branches', collect());
+            }
+
             return $course;
         });
     }
@@ -185,6 +191,8 @@ class AcademyCatalogService
     public function updateCourse(Course $course, array $data): Course
     {
         return DB::transaction(function () use ($course, $data): Course {
+            // Serialize activation with certificate template mutations using the same course row lock.
+            $course = Course::query()->lockForUpdate()->findOrFail($course->id);
             $subjectIds = $data['subject_ids'] ?? null;
             $branchIds = $data['branch_ids'] ?? null;
             unset($data['subject_ids'], $data['branch_ids'], $data['institute_id']);
@@ -199,6 +207,10 @@ class AcademyCatalogService
                 $data['status'] = $data['is_active'] ? 'active' : 'inactive';
             }
 
+            $activating = ($data['status'] ?? null) === 'active'
+                && ($course->getRawOriginal('status') !== 'active' || ! $course->is_active);
+            $openingEnrollment = ! $course->is_available_for_enrollment && (bool) ($data['is_available_for_enrollment'] ?? false);
+            app(CertificateCourseReadinessPolicy::class)->assertCanActivate($course, $activating, $openingEnrollment);
             $course->update($data);
             if ($subjectIds !== null) {
                 $currentSubjectIds = $course->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->sort()->values()->all();
@@ -214,11 +226,14 @@ class AcademyCatalogService
                 $this->syncCourseBranches($course, $branchIds);
             }
             $relations = ['subjects:id,code,name'];
-            if (Schema::hasTable('course_branch')) $relations[] = 'branches:id,institute_id,name';
+            if (Schema::hasTable('course_branch')) {
+                $relations[] = 'branches:id,institute_id,name';
+            }
             $course->refresh()->load($relations);
             if (! Schema::hasTable('course_branch')) {
                 $course->setAttribute('branches', $course->batches()->with('branch:id,institute_id,name')->get()->pluck('branch')->filter()->unique('id')->values());
             }
+
             return $course;
         });
     }

@@ -118,11 +118,4 @@ class AcademicProgressController extends Controller
     {
         return response()->json(['data' => $academics->completeEnrollment($enrollment)]);
     }
-
-    public function certificateEligibility(
-        Enrollment $enrollment,
-        AcademicProgressService $academics,
-    ): JsonResponse {
-        return response()->json(['data' => $academics->certificateEligibility($enrollment)]);
-    }
 }

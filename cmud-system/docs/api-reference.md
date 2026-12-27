@@ -220,7 +220,7 @@ The draft `FTR-SAM-03-003` academic-timeline endpoint is not registered yet. The
 
 ## Certificate Control — manual staff workflow
 
-The Academy backend is organized under `Controllers/CertificateControl`, `Requests/CertificateControl`, and `Services/CertificateControl`. Routes are registered in `app/Modules/Academy/routes/CertificateControl.php`.
+The certificate backend is owned by `app/Modules/Academy/Certificate/`, containing its controllers, requests, policies, services, enums, provider, configuration and routes. Eloquent models live in `app/Models/Academy/Certificate/`. API routes are registered in `app/Modules/Academy/Certificate/routes/api.php`; web routes are in the feature's `routes/web.php`. Root route/config files only load the feature.
 
 Every endpoint below uses `/api/v1/certificate-control`, requires the authenticated web session, and follows the standard web CSRF protection. Branch staff can access only their assigned branch; super administrators can access all branches in the configured institute. Inaccessible records return `404`. Validation and invalid workflow transitions return `422`.
 
@@ -307,4 +307,4 @@ php artisan migrate --path=database/migrations/2026_12_02_000000_create_certific
 php artisan migrate --path=database/migrations/2026_12_02_000001_add_certificate_reissue_issue_details.php
 ```
 
-The backend implementation does not run either migration on the application database. The existing certificate page still needs a separate frontend integration with these endpoints.
+The certificate page now integrates issuance, printing, delivery, and reissue in three tabs. See [Certificate Control stages](certificate-control-stages.md) for list routes, Inertia props, archive access, permissions, and transition rules.

@@ -2,11 +2,11 @@
 
 namespace App\Modules\Academy\Services\Communications;
 
-use App\Models\Academy\Certificate;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
 use App\Models\Academy\StudentNotification;
 use App\Models\Academy\StudentStageRecord;
+use App\Modules\Academy\Certificate\Services\CertificateCommunicationService;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -134,25 +134,20 @@ class StudentNotificationService
             $activeKeys[] = $key;
         }
 
-        $certificateIds = Certificate::query()
-            ->whereHas('enrollment', fn ($query) => $query->where('student_id', $student->id))
-            ->whereIn('status', ['processing', 'ready', 'issued'])
-            ->with('enrollment:id,student_id,enrollment_code')
-            ->get();
-
-        foreach ($certificateIds as $certificate) {
-            $status = (string) $certificate->getRawOriginal('status');
-            $key = 'certificate:'.$certificate->id.':'.$status;
+        $certificates = app(CertificateCommunicationService::class);
+        foreach ($certificates->awaitingNotification($student) as $certificate) {
+            $notification = $certificates->notification($certificate);
+            $key = $notification['key'];
             $changed += $this->upsertSystemNotification(
                 $student,
                 $certificate->enrollment,
                 'certificate_status',
                 'Certificate status updated',
-                'Certificate '.$certificate->certificate_number.' is '.$status.'.',
+                $notification['message'],
                 $key,
                 'certificates',
                 $certificate->id,
-                ['certificate_status' => $status],
+                $notification['data'],
             );
             $activeKeys[] = $key;
         }

@@ -3,6 +3,8 @@
 namespace App\Models\Academy;
 
 use App\Enums\Academy\EnrollmentStatus;
+use App\Models\Academy\Certificate\Certificate;
+use App\Models\Concerns\ScopesToAssignedBranches;
 use App\Models\Finance\StudentExpense;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
@@ -10,17 +12,16 @@ use App\Models\Security\User;
 use Database\Factories\Academy\EnrollmentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use App\Models\Concerns\ScopesToAssignedBranches;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 class Enrollment extends Model
 {
-    use ScopesToAssignedBranches;
-
     /** @use HasFactory<EnrollmentFactory> */
     use HasFactory;
+
+    use ScopesToAssignedBranches;
 
     protected static function newFactory(): EnrollmentFactory
     {

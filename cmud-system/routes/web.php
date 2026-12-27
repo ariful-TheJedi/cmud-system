@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 require app_path('Modules/Setting/routes/web.php');
+require app_path('Modules/Academy/Certificate/routes/web.php');
 
 // Open the application at its dashboard by default.
 Route::redirect('/', '/dashboard')->name('home');
@@ -43,10 +44,6 @@ Route::middleware(['auth'])->group(function (): void {
         Route::get('/subjects', [AcademyManagementPageController::class, 'subjects'])->middleware('page-access:academy,subjects')->name('subjects');
         Route::get('/teachers', [AcademyManagementPageController::class, 'teachers'])->middleware('page-access:academy,teachers')->name('teachers');
     });
-
-    Route::inertia('/academy/certificates', 'academy/certificates')
-        ->middleware('page-access:academy,certificates')
-        ->name('academy.certificates');
 
     Route::redirect('/academy/class-routine', '/academy/class-routine/archive')
         ->middleware('page-access:academy,routine')

@@ -4,8 +4,6 @@ use App\Modules\Academy\Controllers\AcademicProgress\AcademicProgressController;
 use App\Modules\Academy\Controllers\AcademicProgress\StudentAcademicOverviewController;
 use App\Modules\Academy\Controllers\Admissions\StudentAdmissionController;
 use App\Modules\Academy\Controllers\Catalog\AcademyCatalogController;
-use App\Modules\Academy\Controllers\Certificates\CertificateOverviewController;
-use App\Modules\Academy\Controllers\Certificates\CertificateManagementController;
 use App\Modules\Academy\Controllers\ClassRoutine\ClassRoutineController;
 use App\Modules\Academy\Controllers\Communications\StudentCommunicationController;
 use App\Modules\Academy\Controllers\Communications\StudentNotificationController;
@@ -21,7 +19,7 @@ use App\Modules\Finance\Controllers\StudentPaymentHistoryController;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/ExamControl.php';
-require __DIR__.'/CertificateControl.php';
+require dirname(__DIR__).'/Certificate/routes/api.php';
 
 /*
  * The root API route file loads this module beneath /api/v1. Keep URL and
@@ -34,6 +32,7 @@ Route::middleware(['web', 'auth'])->group(function (): void {
 
 // Weekly routines are persisted per institute; their class sessions live in the entries JSON column.
 Route::prefix('class-routines')->name('class-routines.')->controller(ClassRoutineController::class)->group(function (): void {
+    Route::get('options', 'options')->name('options');
     Route::get('', 'index')->name('index');
     Route::post('', 'store')->name('store');
     Route::get('{classRoutine}', 'show')->whereNumber('classRoutine')->name('show');
@@ -89,8 +88,6 @@ Route::get('students/{studentCode}/enrollment-lookup', [StudentEnrollmentControl
     ->middleware('permission:academy.enrollments.view')->name('students.enrollments.lookup');
 Route::get('students/{studentCode}/academic', [StudentAcademicOverviewController::class, 'student'])
     ->middleware('permission:academy.academic_progress.view')->name('students.academic');
-Route::get('students/{studentCode}/certificates', [CertificateOverviewController::class, 'student'])
-    ->middleware('permission:academy.certificates.view')->name('students.certificates');
 Route::get('students/{studentCode}/financial-summary', [StudentFinancialOverviewController::class, 'student'])
     ->middleware('permission:finance.student_financial_summary.view')->name('students.financial-summary');
 Route::get('students/{studentCode}/payments', [StudentPaymentHistoryController::class, 'index'])
@@ -128,15 +125,6 @@ Route::get('enrollments/{enrollment}/academic', [StudentAcademicOverviewControll
     ->middleware('permission:academy.academic_progress.view')->name('enrollments.academic');
 Route::get('enrollments/{enrollment}/financial-summary', [StudentFinancialOverviewController::class, 'enrollment'])
     ->middleware('permission:finance.student_financial_summary.view')->name('enrollments.financial-summary');
-Route::get('enrollments/{enrollment}/certificates', [CertificateOverviewController::class, 'enrollment'])
-    ->middleware('permission:academy.certificates.view')->name('enrollments.certificates');
-Route::get('enrollments/{enrollment}/stage-certificates/eligibility', [CertificateManagementController::class, 'stageEligibility'])
-    ->middleware('permission:academy.certificates.view')->name('enrollments.stage-certificates.eligibility');
-Route::post('enrollments/{enrollment}/stages/{stageRecord}/certificates', [CertificateManagementController::class, 'issueForSemester'])
-    ->middleware('permission:academy.certificates.issue')
-    ->name('enrollments.stages.certificates.store');
-Route::get('certificates/{certificate}', [CertificateOverviewController::class, 'show'])
-    ->middleware('permission:academy.certificates.view')->name('certificates.show');
 // Payment keys use a source prefix, such as tuition-42 or expense-42, to identify the table.
 Route::get('student-payments/{paymentKey}', [StudentPaymentHistoryController::class, 'show'])
     ->where('paymentKey', '(tuition|expense)-[0-9]+')
@@ -154,7 +142,6 @@ Route::prefix('enrollments/{enrollment}')
         Route::post('stages/{stageRecord}/exams', 'recordExamAttempt')->middleware('permission:academy.academic_progress.record_exam_attempt')->name('stages.exams.store');
         Route::post('academic-exceptions', 'requestException')->middleware('permission:academy.academic_progress.request_exception')->name('exceptions.store');
         Route::post('complete', 'complete')->middleware('permission:academy.academic_progress.complete_enrollment')->name('complete');
-        Route::get('certificate-eligibility', 'certificateEligibility')->middleware('permission:academy.certificates.view')->name('certificate-eligibility');
     });
 
 // Decisions and published results are addressed by their individual record IDs.

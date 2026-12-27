@@ -1,5 +1,6 @@
 import AppLayout from '@/layouts/app-layout';
-import FormSelect from '@/components/academy/form-select';
+import FormSelect, { type FormSelectOption } from '@/components/academy/form-select';
+import SearchableFormSelect from '@/components/academy/searchable-form-select';
 import { ApiRequestError, useApi } from '@/hooks/use-api';
 import type { BreadcrumbItem } from '@/types';
 import { Head, Link, usePage } from '@inertiajs/react';
@@ -8,6 +9,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toRoutineArchiveRecord, type ClassRoutineApiRecord, type RoutineArchiveRecord, type RoutineEntry, type RoutinePortion, type RoutineType } from './class-routine-data';
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Academy', href: '/academy/students' }, { title: 'Class routine', href: '/academy/class-routine' }];
+type TeacherOption = FormSelectOption & { modules: FormSelectOption[] };
 const blankPortion = (): RoutinePortion => ({ room_number: '', start_time: '', end_time: '', teacher: '', patient: '' });
 const blankEntry = (date: string, type: RoutineType): Omit<RoutineEntry, 'id'> => ({ date, routine_type: type, course_name: '', class_topic: '', theory: blankPortion(), practical: blankPortion(), practical_enabled: false });
 const hasPortionDetails = (portion: RoutinePortion): boolean => Object.values(portion).some(value => value.trim() !== '');
@@ -31,7 +33,25 @@ export default function ClassRoutine() {
     const [validationErrors, setValidationErrors] = useState<Record<string, string[]>>({});
     const [saving, setSaving] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [teacherOptions, setTeacherOptions] = useState<TeacherOption[]>([]);
+    const [optionsLoading, setOptionsLoading] = useState(true);
+    const [optionsError, setOptionsError] = useState<string | null>(null);
     const days = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(startDate, index)), [startDate]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setOptionsLoading(true);
+        setOptionsError(null);
+        request<{ data: { teachers: TeacherOption[] } }>('/class-routines/options', { signal: controller.signal })
+            .then(({ data }) => {
+                setTeacherOptions(data.data.teachers);
+            })
+            .catch((reason: unknown) => {
+                if (!controller.signal.aborted) setOptionsError(reason instanceof Error ? reason.message : 'Unable to load teachers and modules.');
+            })
+            .finally(() => { if (!controller.signal.aborted) setOptionsLoading(false); });
+        return () => controller.abort();
+    }, [auth.user.id, request]);
 
     useEffect(() => {
         const id = new URLSearchParams(window.location.search).get('id');
@@ -58,7 +78,13 @@ export default function ClassRoutine() {
             delete next[`entries.${entryIndex}.${portion}.${field}`];
             return next;
         });
-        updateEntry(id, entry => ({ ...entry, [portion]: { ...entry[portion], [field]: value } }));
+        updateEntry(id, entry => ({
+            ...entry,
+            [portion]: { ...entry[portion], [field]: value },
+            ...(portion === 'theory' && field === 'teacher' && !teacherOptions.find(option => option.value === value)?.modules.some(module => module.value === entry.class_topic)
+                ? { class_topic: '' }
+                : {}),
+        }));
     }
     async function save() {
         setError(null);
@@ -102,7 +128,7 @@ export default function ClassRoutine() {
     return <AppLayout breadcrumbs={breadcrumbs}>
         <Head title={`${routineId ? 'Update' : 'Create'} class routine | CMUD`} />
         <main className="min-h-screen bg-[#F7F9FC] px-4 py-8 text-slate-800 sm:px-7 lg:px-10">
-            <div className="mx-auto max-w-6xl space-y-6">
+            <div className="mx-auto max-w-7xl space-y-6">
                 <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-gradient-to-br from-[#102D52] via-[#123F65] to-[#176C7A] p-6 text-white shadow-lg sm:p-8">
                     <div><p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-cyan-100"><CalendarDays size={15}/> Weekly schedule</p><h1 className="mt-3 text-3xl font-semibold">{routineId ? 'Update routine' : 'Create a routine'}</h1><p className="mt-2 text-sm text-cyan-50/85">Choose a week, then add each class under its day.</p></div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -111,15 +137,16 @@ export default function ClassRoutine() {
                     </div>
                 </header>
 
-                <section className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-3" aria-label="Routine week settings">
-                    <label className="text-xs font-semibold text-slate-600">Week starts<input type="date" value={startDate} disabled={Boolean(routineId)} onChange={event => setStartDate(event.target.value)} className={inputClass}/></label>
-                    <div className="text-xs font-semibold text-slate-600">Week ends<div className="mt-1 flex h-10 items-center rounded-lg bg-slate-50 px-3 text-sm font-medium text-slate-700">{startDate ? labelDate(days[6], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : 'Select a start date'}</div></div>
-                    <label className="text-xs font-semibold text-slate-600">Routine type<FormSelect value={routineType} disabled={Boolean(routineId)} onChange={value => { setRoutineType(value as RoutineType); setEntries(current => current.map(entry => ({ ...entry, routine_type: value as RoutineType }))); }} placeholder="Choose routine type" options={[{ value: 'course', label: 'CMU routine' }, { value: 'all_classes', label: 'All course routine' }]}/></label>
-                    {routineId && <p className="text-xs font-medium text-slate-500 md:col-span-3">This routine is {status}. Saving keeps its current status.</p>}
+                <section className="flex flex-wrap items-start gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-label="Routine week settings">
+                    <label className="w-44 max-w-full text-xs font-semibold text-slate-600">Week starts<input type="date" value={startDate} disabled={Boolean(routineId)} onChange={event => setStartDate(event.target.value)} className={inputClass}/></label>
+                    <div className="max-w-full text-xs font-semibold text-slate-600">Week ends<div className="mt-1 flex min-h-10 items-center rounded-lg bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700">{startDate ? labelDate(days[6], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : 'Select a start date'}</div></div>
+                    <label className="w-56 max-w-full text-xs font-semibold text-slate-600">Routine type<FormSelect value={routineType} disabled={Boolean(routineId)} onChange={value => { setRoutineType(value as RoutineType); setEntries(current => current.map(entry => ({ ...entry, routine_type: value as RoutineType }))); }} placeholder="Choose routine type" options={[{ value: 'course', label: 'CMU routine' }, { value: 'all_classes', label: 'All course routine' }]}/></label>
+                    {routineId && <p className="basis-full text-xs font-medium text-slate-500">This routine is {status}. Saving keeps its current status.</p>}
                 </section>
 
                 {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-                {loading ? <p role="status" className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Loading routine…</p> : <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Seven day schedule">
+                {optionsError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">Unable to load teacher and module choices: {optionsError}</p>}
+                {loading ? <p role="status" className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Loading routine…</p> : <section className="grid grid-cols-1 gap-4" aria-label="Seven day schedule">
                     {days.map((date, index) => {
                         const dayEntries = entries.filter(entry => entry.date === date);
                         return <article key={date} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -129,21 +156,40 @@ export default function ClassRoutine() {
                             </header>
                             <div className="space-y-4 p-4">
                                 {dayEntries.length === 0 && <p className="py-3 text-center text-xs text-slate-400">No classes scheduled</p>}
-                                {dayEntries.map(entry => <div key={entry.id} className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                                {dayEntries.map(entry => {
+                                    const moduleOptions = teacherOptions.find(option => option.value === entry.theory.teacher)?.modules ?? [];
+                                    return <div key={entry.id} className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                                     <div className="grid gap-3 sm:grid-cols-3">
                                         <label className="text-xs font-semibold text-slate-600">Course / class<input required className={inputClass} value={entry.course_name} onChange={event => updateEntry(entry.id, current => ({ ...current, course_name: event.target.value }))}/></label>
-                                        <label className="text-xs font-semibold text-slate-600">Class / topic<input required className={inputClass} value={entry.class_topic} onChange={event => updateEntry(entry.id, current => ({ ...current, class_topic: event.target.value }))}/></label>
+                                        <div className="grid gap-3">{(['theory', 'practical'] as const).filter(kind => kind === 'theory' || entry.practical_enabled || hasPortionDetails(entry.practical)).map(kind => {
+                                            const field = 'teacher' as const;
+                                            const errorKey = `entries.${entries.indexOf(entry)}.${kind}.${field}`;
+                                            const selectedTeacher = entry[kind].teacher;
+                                            const options = selectedTeacher && !teacherOptions.some(option => option.value === selectedTeacher)
+                                                ? [{ value: selectedTeacher, label: `${selectedTeacher} (saved)`, disabled: true }, ...teacherOptions]
+                                                : teacherOptions;
+                                            return <label key={kind} className="min-w-0 text-xs font-medium text-slate-600">{kind === 'theory' ? 'Teacher (theory)' : 'Teacher (practical)'}<div className="mt-1"><SearchableFormSelect value={selectedTeacher} onChange={value => updatePortion(entry.id, kind, field, value)} options={options} searchPlaceholder="Search teachers..." emptyMessage="No matching teachers." placeholder={optionsLoading ? 'Loading teachers…' : optionsError ? 'Teachers unavailable' : teacherOptions.length === 0 ? 'No active teachers available' : 'Choose a teacher'} disabled={optionsLoading || Boolean(optionsError) || teacherOptions.length === 0} invalid={Boolean(validationErrors[errorKey])}/></div>{validationErrors[errorKey] && <span className="mt-1 block text-[11px] text-rose-700">{validationErrors[errorKey][0]}</span>}</label>;
+                                        })}</div>
                                         <label className="text-xs font-semibold text-slate-600">Class date<input type="date" min={startDate} max={days[6]} className={inputClass} value={entry.date} onChange={event => updateEntry(entry.id, current => ({ ...current, date: event.target.value }))}/></label>
                                     </div>
                                     <div className="grid grid-cols-1 gap-4">{(['theory', 'practical'] as const).map(kind => <div key={kind}>
                                         {kind === 'practical' && <label className="mb-3 flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={entry.practical_enabled ?? hasPortionDetails(entry.practical)} onChange={event => updateEntry(entry.id, current => ({ ...current, practical_enabled: event.target.checked, practical: event.target.checked ? current.practical : blankPortion() }))} className="size-4 rounded border-slate-300 text-[#087586] focus:ring-[#087586]"/>Practical session scheduled</label>}
-                                        {(kind === 'theory' || entry.practical_enabled || hasPortionDetails(entry.practical)) && <fieldset className="grid min-w-0 grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-white p-4"><legend className="px-1 text-xs font-bold capitalize text-[#087586]">{kind} session</legend>{([['start_time', 'Starts', 'time'], ['end_time', 'Ends', 'time'], ['room_number', 'Room', 'text'], ['teacher', 'Teacher', 'text'], ...(kind === 'practical' ? [['patient', 'Practice patient', 'text']] : [])] as [keyof RoutinePortion, string, string][]).map(([field, label, type]) => {
+                                        {(kind === 'theory' || entry.practical_enabled || hasPortionDetails(entry.practical)) && <fieldset className="grid min-w-0 grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-white p-4"><legend className="px-1 text-xs font-bold capitalize text-[#087586]">{kind} session</legend>{([['start_time', 'Starts', 'time'], ['end_time', 'Ends', 'time'], ['room_number', 'Room', 'text'], ...(kind === 'practical' ? [['patient', 'Practice patient', 'text']] : [])] as [keyof RoutinePortion, string, string][]).map(([field, label, type]) => {
                                         const errorKey = `entries.${entries.indexOf(entry)}.${kind}.${field}`;
-                                        return <label key={field} className="text-xs font-medium text-slate-600">{label}<input type={type === 'time' ? 'time' : 'text'} step={type === 'time' ? 60 : undefined} aria-label={`${kind} ${label.toLowerCase()}`} aria-invalid={Boolean(validationErrors[errorKey])} className={`${inputClass} ${validationErrors[errorKey] ? 'border-rose-400' : ''}`} value={entry[kind][field]} onChange={event => updatePortion(entry.id, kind, field, event.target.value)}/>{validationErrors[errorKey] && <span className="mt-1 block text-[11px] text-rose-700">{validationErrors[errorKey][0]}</span>}</label>;
-                                    })}</fieldset>}
+
+                                        return <label key={field} className={`min-w-0 text-xs font-medium text-slate-600 ${type === 'time' ? 'w-full max-w-44' : ''}`}>{label}<input type={type === 'time' ? 'time' : 'text'} step={type === 'time' ? 60 : undefined} aria-label={`${kind} ${label.toLowerCase()}`} aria-invalid={Boolean(validationErrors[errorKey])} className={`${inputClass} ${validationErrors[errorKey] ? 'border-rose-400' : ''}`} value={entry[kind][field]} onChange={event => updatePortion(entry.id, kind, field, event.target.value)}/>{validationErrors[errorKey] && <span className="mt-1 block text-[11px] text-rose-700">{validationErrors[errorKey][0]}</span>}</label>;
+                                    })}{kind === 'theory' && (<label className="min-w-0 text-xs font-semibold text-slate-600">Class / topic<div className="mt-1"><SearchableFormSelect value={entry.class_topic} onChange={value => {
+                                            updateEntry(entry.id, current => ({ ...current, class_topic: value }));
+                                            setValidationErrors(current => {
+                                                const next = { ...current };
+                                                delete next[`entries.${entries.indexOf(entry)}.class_topic`];
+                                                return next;
+                                            });
+                                        }} options={entry.class_topic && !moduleOptions.some(option => option.value === entry.class_topic) ? [{ value: entry.class_topic, label: `${entry.class_topic} (saved)`, disabled: true }, ...moduleOptions] : moduleOptions} searchPlaceholder="Search assigned modules..." emptyMessage="No matching assigned modules." placeholder={optionsLoading ? 'Loading modules…' : optionsError ? 'Modules unavailable' : !entry.theory.teacher ? 'Choose a teacher first' : moduleOptions.length === 0 ? 'No active modules assigned' : 'Choose a module'} disabled={optionsLoading || Boolean(optionsError) || !entry.theory.teacher || moduleOptions.length === 0} invalid={Boolean(validationErrors[`entries.${entries.indexOf(entry)}.class_topic`])}/></div>{validationErrors[`entries.${entries.indexOf(entry)}.class_topic`] && <span className="mt-1 block text-[11px] text-rose-700">{validationErrors[`entries.${entries.indexOf(entry)}.class_topic`][0]}</span>}</label>)}</fieldset>}
                                     </div>)}</div>
                                     <button type="button" onClick={() => setEntries(current => current.filter(item => item.id !== entry.id))} className="inline-flex min-h-9 items-center gap-2 rounded-lg px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"><Trash2 size={14}/> Remove class</button>
-                                </div>)}
+                                </div>;
+                                })}
                                 <button type="button" onClick={() => addEntry(date)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-[#087586]/40 px-4 text-sm font-semibold text-[#087586] hover:bg-cyan-50"><Plus size={16}/> Add class to {labelDate(date, { weekday: 'long' })}</button>
                             </div>
                         </article>;

@@ -7,8 +7,8 @@ use App\Models\Academy\ExamRecord;
 use App\Models\Academy\StudentAcademicException;
 use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
+use App\Modules\Academy\Certificate\Services\CertificateManagementService;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
-use App\Modules\Academy\Services\Certificates\CertificateManagementService;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -36,8 +36,7 @@ class AcademicProgressService
     public function __construct(
         private StudentFinancialOverviewService $finances,
         private CertificateManagementService $certificates,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array{
@@ -508,23 +507,7 @@ class AcademicProgressService
     /** @return array{eligible: bool, status: string, outstanding_requirements: array<int, string>} */
     public function certificateEligibility(Enrollment $enrollment): array
     {
-        $completion = $this->completionStatus($enrollment);
-        $requirements = $completion['outstanding_requirements'];
-        $enrollmentCompleted = $enrollment->getRawOriginal('status') === 'completed';
-
-        if (! $enrollmentCompleted) {
-            $requirements[] = 'The enrollment must be completed before a certificate can be issued.';
-        }
-
-        $eligible = $completion['eligible'] && $enrollmentCompleted;
-
-        return [
-            'eligible' => $eligible,
-            'status' => $eligible ? 'eligible' : 'not_eligible',
-            'outstanding_requirements' => $requirements,
-            // Each configured semester is assessed independently of full-course completion.
-            'semester_certificates' => $this->certificates->stageEligibility($enrollment)['semesters'],
-        ];
+        return $this->certificates->certificateEligibility($enrollment, $this->completionStatus($enrollment));
     }
 
     /** @return array{eligible: bool, outstanding_requirements: array<int, string>} */

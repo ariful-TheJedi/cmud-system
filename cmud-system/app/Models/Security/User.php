@@ -2,7 +2,7 @@
 
 namespace App\Models\Security;
 
-use App\Models\Academy\CertificateDelivery;
+use App\Models\Academy\Certificate\CertificateDelivery;
 use App\Models\Academy\CoursePriceVersion;
 use App\Models\Academy\Enrollment;
 use App\Models\Finance\AccountTransfer;

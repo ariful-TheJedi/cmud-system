@@ -3,8 +3,8 @@
 namespace Tests\Support\Academy\EnrollmentController;
 
 use App\Models\Academy\Batch;
-use App\Models\Academy\Certificate;
-use App\Models\Academy\CertificateTemplate;
+use App\Models\Academy\Certificate\Certificate;
+use App\Models\Academy\Certificate\CertificateTemplate;
 use App\Models\Academy\Course;
 use App\Models\Academy\CourseStage;
 use App\Models\Academy\Enrollment;

@@ -254,7 +254,14 @@ return [
                         'keys' => [
                             'academy.certificates.view',
                             'academy.certificates.issue',
+                            'academy.certificates.print',
                             'academy.certificates.deliver',
+                            'academy.certificate_templates.upload',
+                            'academy.certificate_templates.update',
+                            'academy.certificate_templates.replace',
+                            'academy.certificate_templates.delete',
+                            'academy.certificate_templates.manage_default',
+                            'academy.certificate_templates.change_status',
                         ],
                     ],
                     [

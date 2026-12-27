@@ -149,7 +149,6 @@ export function AppSidebar() {
                 href: '/settings/institute',
                 icon: Building2,
             },
-            { title: 'Class rooms', href: '/institute/class-rooms', icon: Building2 },
         ]),
         ...(canManageAccess
             ? [

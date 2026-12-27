@@ -3,9 +3,10 @@
 namespace App\Models\Academy;
 
 use App\Enums\Academy\StudentStageStatus;
+use App\Models\Academy\Certificate\Certificate;
+use App\Models\Concerns\ScopesViaAssignedEnrollment;
 use App\Models\Finance\StudentExpense;
 use Illuminate\Database\Eloquent\Model;
-use App\Models\Concerns\ScopesViaAssignedEnrollment;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;

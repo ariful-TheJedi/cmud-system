@@ -2,7 +2,6 @@
 
 namespace App\Modules\Academy\Services\Enrollments;
 
-use App\Enums\Academy\CertificateStatus;
 use App\Enums\Academy\EnrollmentStatus;
 use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
@@ -14,6 +13,7 @@ use App\Models\Academy\StudentStageHistory;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Finance\StudentTuitionPayment;
 use App\Models\Institute\Branch;
+use App\Modules\Academy\Certificate\Services\CertificateEnrollmentService;
 use App\Modules\Academy\Policies\EnrollmentIntegrityPolicy;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -580,10 +580,10 @@ class StudentEnrollmentService
             if ($stageIds->isNotEmpty()) {
                 DB::table('exam_records')->whereIn('student_stage_record_id', $stageIds)->delete();
                 DB::table('student_stage_histories')->whereIn('student_stage_record_id', $stageIds)->delete();
-                DB::table('certificates')->whereIn('student_stage_record_id', $stageIds)->delete();
+                app(CertificateEnrollmentService::class)->deleteStageCertificates($stageIds->all());
                 DB::table('student_stage_records')->whereIn('id', $stageIds)->delete();
             }
-            DB::table('certificates')->where('enrollment_id', $lockedEnrollment->id)->delete();
+            app(CertificateEnrollmentService::class)->deleteEnrollmentCertificates($lockedEnrollment);
             DB::table('student_stage_histories')->where('enrollment_id', $lockedEnrollment->id)->delete();
             DB::table('student_academic_exceptions')->where('enrollment_id', $lockedEnrollment->id)->delete();
             $expenseIds = DB::table('student_expenses')->where('enrollment_id', $lockedEnrollment->id)->pluck('id');
@@ -686,7 +686,7 @@ class StudentEnrollmentService
                 $startsOn = Carbon::parse($lockedEnrollment->getRawOriginal('starts_on'));
                 // Academic participation records are created only after finance confirms the initial receipt.
                 $this->createInitialStageRecords($lockedEnrollment, $course, $batch, $startsOn);
-                $this->createInitialCertificate($lockedEnrollment, $lockedEnrollment->student, $course);
+                app(CertificateEnrollmentService::class)->initialize($lockedEnrollment, $lockedEnrollment->student, $course);
             }
 
             $lockedEnrollment->update($updates);
@@ -765,54 +765,6 @@ class StudentEnrollmentService
 
             $stageStart = $stageEnd;
         }
-    }
-
-    private function createInitialCertificate(Enrollment $enrollment, Student $student, Course $course): void
-    {
-        $template = $course->certificateTemplates()
-            ->where('institute_id', $course->institute_id)
-            ->where('is_active', true)
-            ->orderByDesc('version_number')
-            ->orderByDesc('id')
-            ->first();
-
-        // A course without its own active template remains enrollable without a certificate record.
-        if ($template === null) {
-            return;
-        }
-
-        $certificateStages = $course->stages()
-            ->where('is_active', true)
-            ->where('certificate_enabled', true)
-            ->orderBy('sequence_number')
-            ->get();
-
-        if ($course->stages()->where('is_active', true)->exists()) {
-            // Pre-create enrollment-linked placeholders only for semesters configured for certificates.
-            foreach ($certificateStages as $stage) {
-                $stageRecord = $enrollment->stageRecords()->where('course_stage_id', $stage->id)->first();
-                if ($stageRecord !== null) {
-                    $stageRecord->certificates()->firstOrCreate(
-                        ['certificate_template_id' => $template->id],
-                        [
-                            'recipient_name' => $student->full_name,
-                            'course_title' => $course->name,
-                            'status' => CertificateStatus::NotEligible->value,
-                            'notes' => 'Certificate tracked for the configured semester of this enrollment.',
-                        ],
-                    );
-                }
-            }
-
-            return;
-        }
-
-        $enrollment->certificates()->create([
-            'certificate_template_id' => $template->id,
-            'recipient_name' => $student->full_name,
-            'course_title' => $course->name,
-            'status' => CertificateStatus::NotEligible->value,
-        ]);
     }
 
     /** @param array<string, mixed>|null $oldValues

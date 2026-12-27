@@ -351,7 +351,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
             if (editor.section === 'courses' && editor.id === null) {
                 await createCourseFromDialog(editor.form);
                 setEditor(null);
-                setNotice('Course and selected structure created successfully.');
+                setNotice('Draft course and selected structure created. Add an Academic or Main certificate template before activating the course.');
                 await reload('courses', page);
                 return;
             }
@@ -434,8 +434,9 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                 duration_months: durationMonths,
                 completion_period_months: validityMonths,
                 course_mode: form.course_mode ?? 'offline',
-                status: form.is_active === false ? 'inactive' : 'active',
-                is_available_for_enrollment: form.is_active !== false,
+                // Courses begin in setup until staff attach an Academic or Main certificate template.
+                status: 'draft',
+                is_available_for_enrollment: false,
                 subject_ids: form.structure_type === 'single' && Array.isArray(form.subject_ids) ? form.subject_ids : [],
                 branch_ids: Array.isArray(form.branch_ids) ? form.branch_ids : [],
             }),
@@ -804,7 +805,7 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
             <form onSubmit={onSubmit} className="space-y-5 p-6">
                 {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
                 {section === 'courses' && <>
-                    <CourseSetupForm form={form} branches={branches} subjects={subjects} select={select} input={input} onChange={onChange} toggleId={toggleId} canAddStage={id === null && canCreateStage} />
+                    <CourseSetupForm form={form} branches={branches} subjects={subjects} select={select} input={input} onChange={onChange} toggleId={toggleId} canAddStage={id === null && canCreateStage} isCreating={id === null} />
                     {id !== null && <CourseBatchManager courseId={id} batches={Array.isArray(form.batches) ? form.batches as BatchRecord[] : []} canCreateBatch={canCreateBatch} canDeleteBatch={canDeleteBatch} onDelete={onDeleteBatch} onAddBatch={onAddCourseBatch} />}
                 </>}
                 {section === 'batches' && <div className="grid gap-4 sm:grid-cols-2">
@@ -845,7 +846,7 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
 }
 
 /** UI-only course structure builder; these draft fields are not persisted yet. */
-function CourseSetupForm({ form, branches, subjects, select, input, onChange, toggleId, canAddStage }: {
+function CourseSetupForm({ form, branches, subjects, select, input, onChange, toggleId, canAddStage, isCreating }: {
     form: FormState;
     branches: BranchOption[];
     subjects: SubjectOption[];
@@ -854,6 +855,7 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
     onChange: (name: string, value: unknown) => void;
     toggleId: (field: string, idValue: number, checked: boolean) => void;
     canAddStage: boolean;
+    isCreating: boolean;
 }) {
     const stages = Array.isArray(form.stages) ? form.stages as Array<{ name: string; duration: number; duration_unit: string; requires_exam?: boolean; certificate_enabled?: boolean; subject_ids: number[] }> : [];
     const modules = subjects;
@@ -951,7 +953,7 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
             {canAddStage && <button type="button" onClick={() => onChange('stages', [...stages, { name: `Semester ${stages.length + 1}`, duration: 1, duration_unit: 'months', requires_exam: false, certificate_enabled: false, subject_ids: [] }])} className="rounded-lg border border-dashed border-[#087586]/50 px-3 py-2 text-xs font-semibold text-[#087586]">+ Add semester</button>}
         </div> : <CheckList title="Course modules / subjects" options={modules} selected={Array.isArray(form.subject_ids) ? form.subject_ids as number[] : []} onToggle={(id, checked) => toggleId('subject_ids', id, checked)} emptyText="No modules loaded. They can be assigned after the course is created." />}
         <p className="rounded-lg bg-cyan-50 px-3 py-2 text-xs text-cyan-900">Module selection links existing modules to the course or semester. It does not create duplicate module records.</p>
-        <BooleanField label="Course is active" checked={Boolean(form.is_active)} onChange={(checked) => onChange('is_active', checked)} />
+        {isCreating ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">New courses start as drafts. Add an Academic or Main certificate template in Certificate Management before activating the course.</p> : <BooleanField label="Course is active" checked={Boolean(form.is_active)} onChange={(checked) => onChange('is_active', checked)} />}
     </div>;
 }
 

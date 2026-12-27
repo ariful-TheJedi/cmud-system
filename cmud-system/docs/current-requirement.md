@@ -453,10 +453,25 @@ There are two page
 
 # certificate management
 ===========================
-- admin able issue diffrent type certificate for a single enrollment
-- different certificate tempale will be store on system
-- user can chooge mutiple teplate for student enrollment and issue and print 
+ 1. certificate controller
+ 2. certificate tempalte print 
 
+# certificate controller:
+ - user can upload certificate by curse name
+ - replace uploaded certificate
+ - View the certificate tempalte
+ - while add new teplate also add the place holder information
+    ({place holder label})
+ - user can add multiple certificate teplate to a specific curse
+ - there is a two type of certificate 1. default academic certificate(a curse must atleast one) 2. extended certificate(testimony, transcript, provisional)
+
+
+ # certificate template print
+  - user can select mutiple certicate that under the student enrollment & print certificate
+
+  - user can see the preview of a certificate with student and enrollment infornmation
+
+  - the rules is if a certificate is delivered it can't be print again, it must be reissued
 
 
 

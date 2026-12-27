@@ -2,7 +2,7 @@
 
 namespace Tests\Feature\Academy\EnrollmentController;
 
-use App\Models\Academy\CertificateReissueRequest;
+use App\Models\Academy\Certificate\CertificateReissueRequest;
 use Tests\Support\Academy\EnrollmentController\StudentOverviewTestCase;
 
 class EnrollmentCertificateOverviewTest extends StudentOverviewTestCase

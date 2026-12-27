@@ -3,6 +3,7 @@
 namespace App\Models\Academy;
 
 use App\Enums\Academy\CourseStatus;
+use App\Models\Academy\Certificate\CertificateTemplate;
 use App\Models\Finance\StudentExpensePriceVersion;
 use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;

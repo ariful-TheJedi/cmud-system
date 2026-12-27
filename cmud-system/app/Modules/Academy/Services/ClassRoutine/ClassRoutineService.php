@@ -3,6 +3,8 @@
 namespace App\Modules\Academy\Services\ClassRoutine;
 
 use App\Models\Academy\ClassRoutine;
+use App\Models\Academy\Subject;
+use App\Models\Academy\Teacher;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,6 +17,43 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 class ClassRoutineService
 {
     public function __construct(private readonly InstituteProfile $instituteProfile) {}
+
+    /** @return array{teachers: list<array{value: string, label: string, modules: list<array{value: string, label: string}>}>, modules: list<array{value: string, label: string}>} */
+    public function options(): array
+    {
+        return [
+            'modules' => Subject::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->pluck('name')
+                ->unique()
+                ->values()
+                ->map(fn (string $name): array => ['value' => $name, 'label' => $name])
+                ->all(),
+            'teachers' => Teacher::query()
+                ->where('institute_id', $this->instituteProfile->id() ?? 0)
+                ->where('is_active', true)
+                ->with(['subjects' => fn ($query) => $query
+                    ->where('subjects.is_active', true)
+                    ->where('subject_teacher.is_active', true)])
+                ->orderBy('full_name')
+                ->get(['id', 'full_name'])
+                ->groupBy('full_name')
+                ->map(fn (Collection $teachers, string $name): array => [
+                    'value' => $name,
+                    'label' => $name,
+                    'modules' => $teachers->flatMap(fn (Teacher $teacher) => $teacher->subjects)
+                        ->sortBy('name')
+                        ->pluck('name')
+                        ->unique()
+                        ->values()
+                        ->map(fn (string $module): array => ['value' => $module, 'label' => $module])
+                        ->all(),
+                ])
+                ->values()
+                ->all(),
+        ];
+    }
 
     /** @param array<string, mixed> $filters @return Collection<int, ClassRoutine> */
     public function list(array $filters): Collection

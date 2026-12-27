@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -30,6 +30,25 @@ export default function SearchableFormSelect({
 }: SearchableFormSelectProps) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
+    const containerRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+
+        function dismissOutside(event: Event) {
+            if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
+                setOpen(false);
+                setQuery('');
+            }
+        }
+
+        document.addEventListener('pointerdown', dismissOutside, true);
+        document.addEventListener('focusin', dismissOutside);
+        return () => {
+            document.removeEventListener('pointerdown', dismissOutside, true);
+            document.removeEventListener('focusin', dismissOutside);
+        };
+    }, [open]);
     const selectedLabel = useMemo(() => options.find((option) => option.value === value)?.label, [options, value]);
     const filteredOptions = useMemo(() => {
         const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -50,7 +69,7 @@ export default function SearchableFormSelect({
         event.stopPropagation();
     }
 
-    return <div className="relative">
+    return <div ref={containerRef} className="relative">
         <button
             type="button"
             role="combobox"

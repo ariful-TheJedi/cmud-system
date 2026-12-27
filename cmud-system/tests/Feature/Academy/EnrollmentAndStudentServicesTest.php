@@ -1,8 +1,8 @@
 <?php
 
 use App\Models\Academy\Batch;
-use App\Models\Academy\Certificate;
-use App\Models\Academy\CertificateTemplate;
+use App\Models\Academy\Certificate\Certificate;
+use App\Models\Academy\Certificate\CertificateTemplate;
 use App\Models\Academy\CommunicationGroup;
 use App\Models\Academy\Course;
 use App\Models\Academy\CoursePriceVersion;
