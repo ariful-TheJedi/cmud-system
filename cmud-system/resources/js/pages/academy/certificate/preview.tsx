@@ -1,12 +1,12 @@
 import AppLayout from '@/layouts/app-layout';
 import { Head, Link } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
-import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { renderAsync } from 'docx-preview';
 
 type Props = {
     template: { id: number; name: string; version_number: number };
-    pdfUrl: string;
+    docxUrl: string;
+    templateMime: string;
     downloadUrl: string;
     backUrl: string;
 };
@@ -14,68 +14,49 @@ type Props = {
 const buttonClass =
     'rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50';
 
-function isBlankPage(canvas: HTMLCanvasElement): boolean {
-    const context = canvas.getContext('2d');
-    if (!context) return false;
-    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    for (let index = 0; index < pixels.length; index += 4) {
-        if (
-            pixels[index + 3] > 0 &&
-            (pixels[index] < 245 ||
-                pixels[index + 1] < 245 ||
-                pixels[index + 2] < 245)
-        )
-            return false;
-    }
-    return true;
-}
-
-/** Draw PDF pages locally so viewing does not depend on a browser PDF plug-in. */
+/** Render the uploaded Word document in the browser without a server office install. */
 export default function CertificatePreview({
     template,
-    pdfUrl,
+    docxUrl,
+    templateMime,
     downloadUrl,
     backUrl,
 }: Props) {
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-    const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(
-        null,
-    );
-    const [pageNumber, setPageNumber] = useState(1);
-    const [renderedPage, setRenderedPage] = useState(0);
-    const [blankPage, setBlankPage] = useState<number | null>(null);
+    const previewRef = useRef<HTMLDivElement>(null);
+    const [ready, setReady] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
         const abort = new AbortController();
         let disposed = false;
-        let loadingTask: PDFDocumentLoadingTask | undefined;
         const load = async () => {
             try {
-                const pdfjs = await import('pdfjs-dist');
-                pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-                const response = await fetch(pdfUrl, {
+                if (templateMime === 'application/pdf') { setReady(true); return; }
+                const response = await fetch(docxUrl, {
                     credentials: 'same-origin',
-                    headers: { Accept: 'application/pdf' },
+                    headers: {
+                        Accept: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    },
                     signal: abort.signal,
                 });
                 if (
                     !response.ok ||
                     !response.headers
                         .get('content-type')
-                        ?.includes('application/pdf')
+                        ?.includes('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
                 ) {
                     throw new Error('The preview could not be loaded.');
                 }
                 const data = new Uint8Array(await response.arrayBuffer());
-                if (disposed) return;
-                loadingTask = pdfjs.getDocument({
-                    data,
-                    useSystemFonts: true,
+                const container = previewRef.current;
+                if (disposed || !container) return;
+                container.replaceChildren();
+                await renderAsync(data, container, container, {
+                    breakPages: true,
+                    ignoreLastRenderedPageBreak: true,
                 });
-                const document = await loadingTask.promise;
-                if (!disposed) setPdfDocument(document);
+                if (!disposed) setReady(true);
             } catch {
                 if (!disposed)
                     setError(
@@ -87,52 +68,12 @@ export default function CertificatePreview({
         return () => {
             disposed = true;
             abort.abort();
-            void loadingTask?.destroy();
         };
-    }, [pdfUrl, attempt]);
+    }, [docxUrl, templateMime, attempt]);
 
-    useEffect(() => {
-        if (!pdfDocument) return;
-        let disposed = false;
-        let cancelRender: (() => void) | undefined;
-        const render = async () => {
-            try {
-                const page = await pdfDocument.getPage(pageNumber);
-                const canvas = canvasRef.current;
-                if (disposed || !canvas) return;
-                const viewport = page.getViewport({
-                    scale: 1.5 * Math.min(window.devicePixelRatio || 1, 2),
-                });
-                canvas.width = Math.ceil(viewport.width);
-                canvas.height = Math.ceil(viewport.height);
-                const task = page.render({ canvas, viewport });
-                cancelRender = () => task.cancel();
-                await task.promise;
-                if (!disposed) {
-                    setBlankPage(isBlankPage(canvas) ? pageNumber : null);
-                    setRenderedPage(pageNumber);
-                }
-            } catch {
-                if (!disposed)
-                    setError(
-                        'This page could not be displayed. Try again, or download the original DOCX.',
-                    );
-            }
-        };
-        void render();
-        return () => {
-            disposed = true;
-            cancelRender?.();
-        };
-    }, [pdfDocument, pageNumber]);
-
-    const ready = pdfDocument !== null && renderedPage === pageNumber;
     const retry = () => {
         setError(null);
-        setPdfDocument(null);
-        setPageNumber(1);
-        setRenderedPage(0);
-        setBlankPage(null);
+        setReady(false);
         setAttempt((value) => value + 1);
     };
 
@@ -160,36 +101,10 @@ export default function CertificatePreview({
                             Back to templates
                         </Link>
                         <a className={buttonClass} href={downloadUrl}>
-                            Download DOCX
+                            Download template
                         </a>
                     </div>
                 </header>
-                <div
-                    className="flex items-center justify-center gap-4"
-                    aria-label="Preview pages"
-                >
-                    <button
-                        className={buttonClass}
-                        disabled={!pdfDocument || pageNumber <= 1}
-                        onClick={() => setPageNumber((value) => value - 1)}
-                    >
-                        Previous page
-                    </button>
-                    <span className="text-sm">
-                        {pdfDocument
-                            ? `Page ${pageNumber} of ${pdfDocument.numPages}`
-                            : 'Preparing preview…'}
-                    </span>
-                    <button
-                        className={buttonClass}
-                        disabled={
-                            !pdfDocument || pageNumber >= pdfDocument.numPages
-                        }
-                        onClick={() => setPageNumber((value) => value + 1)}
-                    >
-                        Next page
-                    </button>
-                </div>
                 {error ? (
                     <div
                         role="alert"
@@ -211,24 +126,11 @@ export default function CertificatePreview({
                         </div>
                     )
                 )}
-                {ready && !error && blankPage === pageNumber && (
-                    <p
-                        role="status"
-                        className="mx-auto max-w-4xl rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
-                    >
-                        This page is blank in the template preview.
-                    </p>
-                )}
-                <div
-                    className="mx-auto max-w-4xl overflow-hidden rounded border bg-white shadow-sm"
+                {templateMime === 'application/pdf' ? <iframe title="PDF template preview" src={docxUrl} className="h-[80vh] w-full rounded border bg-white" /> : <div
+                    ref={previewRef}
+                    className="mx-auto max-w-4xl overflow-x-auto rounded border bg-white p-4 shadow-sm [&_.docx-wrapper]:bg-white [&_.docx-wrapper]:p-0 [&_.docx]:mx-auto"
                     style={{ display: ready && !error ? 'block' : 'none' }}
-                >
-                    <canvas
-                        ref={canvasRef}
-                        aria-label={`Template preview page ${pageNumber}`}
-                        className="block h-auto w-full"
-                    />
-                </div>
+                />}
             </main>
         </AppLayout>
     );

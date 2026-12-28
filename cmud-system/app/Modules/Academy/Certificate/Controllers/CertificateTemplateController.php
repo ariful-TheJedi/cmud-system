@@ -94,7 +94,7 @@ class CertificateTemplateController extends Controller
             report($exception);
             $message = $exception instanceof ValidationException && isset($exception->errors()['preview'])
                 ? $exception->errors()['preview'][0]
-                : 'The browser preview could not be created. Please try again or download the original DOCX.';
+                : 'The browser preview could not be created. Please try again or download the original template.';
 
             return redirect()->route('academy.certificates.templates.index', ['course_id' => $template->course_id, 'section' => $template->category])
                 ->with('error', $message);
@@ -126,7 +126,8 @@ class CertificateTemplateController extends Controller
 
         return Inertia::render('academy/certificate/preview', [
             'template' => ['id' => $template->id, 'name' => $template->name, 'version_number' => $template->version_number],
-            'pdfUrl' => route('academy.certificates.templates.view', $template),
+            'docxUrl' => strtolower(pathinfo($template->template_file_path, PATHINFO_EXTENSION)) === 'pdf' ? route('academy.certificates.templates.view', $template) : route('academy.certificates.templates.download', $template),
+            'templateMime' => strtolower(pathinfo($template->template_file_path, PATHINFO_EXTENSION)) === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             'downloadUrl' => route('academy.certificates.templates.download', $template),
             'backUrl' => route('academy.certificates.templates.index', ['course_id' => $template->course_id]),
         ]);
@@ -148,9 +149,10 @@ class CertificateTemplateController extends Controller
         $this->authorizeTemplate($request, $template, 'view');
         $disk = Storage::disk('local');
         abort_unless($disk->exists($template->template_file_path), 404, 'The template file is unavailable.');
-        $headers = ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
+        $pdf = strtolower(pathinfo($template->template_file_path, PATHINFO_EXTENSION)) === 'pdf';
+        $headers = ['Content-Type' => $pdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
 
-        return $disk->response($template->template_file_path, 'certificate-template-v'.$template->version_number.'.docx', $headers, 'attachment');
+        return $disk->response($template->template_file_path, 'certificate-template-v'.$template->version_number.'.'.($pdf ? 'pdf' : 'docx'), $headers, 'attachment');
     }
 
     private function mutate(Request $request, int $courseId, callable $operation, string $message): RedirectResponse

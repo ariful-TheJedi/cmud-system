@@ -5,7 +5,7 @@ namespace App\Modules\Academy\Certificate\Services;
 use PhpOffice\PhpWord\TemplateProcessor;
 
 /** Accept single-brace placeholders, including words split across Word formatting runs. */
-class ExperimentalWordTemplate extends TemplateProcessor
+class WordCertificateTemplate extends TemplateProcessor
 {
     protected function savePartWithRels($fileName, $xml): void
     {

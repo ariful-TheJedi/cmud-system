@@ -18,6 +18,21 @@ class CertificateTemplateService
     /** @param array<string, mixed> $data */
     public function create(Course $course, array $data, UploadedFile $file): CertificateTemplate
     {
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $detected = [];
+            try {
+                $detected = app(PdfPlaceholderLocator::class)->locate($file->getPathname());
+            } catch (ValidationException) {
+                // PDF artwork may be clean; placeholder fields can be configured manually by coordinates.
+            }
+            $provided = collect($data['placeholders'] ?? [])->keyBy('key');
+            $data['placeholders'] = $detected === [] ? array_values($data['placeholders'] ?? []) : array_map(static fn (array $placeholder): array => [
+                ...(array) $provided->get($placeholder['key']), ...$placeholder,
+                'label' => ((array) $provided->get($placeholder['key']))['label'] ?? Str::headline($placeholder['key']),
+                'value_source' => ((array) $provided->get($placeholder['key']))['value_source'] ?? null,
+                'required' => ((array) $provided->get($placeholder['key']))['required'] ?? true,
+            ], $detected);
+        }
         $path = null;
         try {
             return DB::transaction(function () use ($course, $data, $file, &$path): CertificateTemplate {
@@ -46,6 +61,16 @@ class CertificateTemplateService
         DB::transaction(function () use ($template, $data): void {
             $template = $this->lock($template);
             $metadata = $this->metadata($data);
+            if (strtolower(pathinfo($template->template_file_path, PATHINFO_EXTENSION)) === 'pdf') {
+                $detected = collect($template->placeholders ?? [])->keyBy('key');
+                foreach ($metadata['placeholders'] as &$placeholder) {
+                    $position = $detected->get($placeholder['key']);
+                    if (is_array($position)) {
+                        $placeholder = [...array_intersect_key($position, array_flip(['page', 'x_pt', 'y_pt', 'width_pt', 'font_size', 'font_name', 'locations'])), ...$placeholder];
+                    }
+                }
+                unset($placeholder);
+            }
             $this->protectLastAcademic($template, $metadata['category'], $template->is_active);
             $default = (bool) ($data['is_default'] ?? $template->is_default);
             if ($metadata['category'] !== 'academic') {
@@ -63,14 +88,30 @@ class CertificateTemplateService
 
     public function replace(CertificateTemplate $template, UploadedFile $file): void
     {
+        $placeholders = $template->placeholders ?? [];
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $detected = [];
+            try {
+                $detected = app(PdfPlaceholderLocator::class)->locate($file->getPathname());
+            } catch (ValidationException) {
+                // Preserve saved manual coordinate fields when the replacement PDF has no literal tokens.
+            }
+            $previous = collect($placeholders)->keyBy('key');
+            $placeholders = $detected === [] ? $placeholders : array_map(static fn (array $placeholder): array => [
+                ...(array) $previous->get($placeholder['key']), ...$placeholder,
+                'label' => ((array) $previous->get($placeholder['key']))['label'] ?? Str::headline($placeholder['key']),
+                'value_source' => ((array) $previous->get($placeholder['key']))['value_source'] ?? null,
+                'required' => ((array) $previous->get($placeholder['key']))['required'] ?? true,
+            ], $detected);
+        }
         $path = null;
         try {
-            DB::transaction(function () use ($template, $file, &$path): void {
+            DB::transaction(function () use ($template, $file, $placeholders, &$path): void {
                 $template = $this->lock($template);
                 $version = $template->version_number + 1;
                 // Keep every earlier path untouched; the template's database identity is stable.
                 $path = $this->store($file, 'certificates/templates/'.$template->course_id.'/history/'.$template->id, $version);
-                $template->update(['template_file_path' => $path, 'version_number' => $version]);
+                $template->update(['template_file_path' => $path, 'version_number' => $version, 'placeholders' => $placeholders]);
             });
         } catch (Throwable $exception) {
             $this->cleanup($path);
@@ -148,7 +189,8 @@ class CertificateTemplateService
 
     private function store(UploadedFile $file, string $directory, int $version): string
     {
-        $name = 'v'.$version.'-'.Str::uuid().'.docx';
+        $extension = strtolower($file->getClientOriginalExtension()) === 'pdf' ? 'pdf' : 'docx';
+        $name = 'v'.$version.'-'.Str::uuid().'.'.$extension;
         try {
             $path = $file->storeAs($directory, $name, 'local');
             if ($path === false) {

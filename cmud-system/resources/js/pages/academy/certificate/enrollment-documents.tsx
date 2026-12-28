@@ -61,7 +61,7 @@ type Artifact = {
     label: string;
     preview_url: string;
     pdf_url: string;
-    docx_url: string;
+    docx_url: string | null;
     template: { id: number; name: string; version_number: number };
 };
 const inputClass =
@@ -875,12 +875,11 @@ export default function EnrollmentDocuments({
                                         >
                                             Download {item.label} PDF
                                         </a>
-                                        <a
-                                            href={artifact.docx_url}
-                                            className="text-sm underline"
-                                        >
-                                            Download {item.label} DOCX
-                                        </a>
+                                        {artifact.docx_url && (
+                                            <a href={artifact.docx_url} className="text-sm underline">
+                                                Download {item.label} DOCX
+                                            </a>
+                                        )}
                                         {canPrint && (
                                             <PrintCertificateButton
                                                 enabled={item.can_print}

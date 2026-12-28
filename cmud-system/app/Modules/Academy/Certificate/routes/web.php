@@ -14,9 +14,6 @@ Route::middleware(['auth'])->group(function (): void {
         ->middleware(['page-access:academy,certificates', 'permission:academy.certificates.view'])
         ->name('academy.certificates');
 
-    Route::inertia('/academy/certificates/experimental', 'academy/certificate/experiment')
-        ->middleware('page-access:academy,certificates')
-        ->name('academy.certificates.experimental');
 });
 
 // Inertia writes use the web stack, not the certificate issuance JSON API.

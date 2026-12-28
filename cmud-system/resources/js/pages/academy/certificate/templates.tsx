@@ -15,6 +15,21 @@ type Placeholder = {
     label: string;
     value_source: string | null;
     required: boolean;
+    page?: number | null;
+    x_cm?: number | null;
+    y_cm?: number | null;
+    x_pt?: number | null;
+    y_pt?: number | null;
+    font_family?: string | null;
+    font_size?: number | null;
+    font_size_px?: number | null;
+    color?: string | null;
+    bold?: boolean | null;
+    align?: 'left' | 'center' | 'right' | null;
+    multiline?: boolean | null;
+    width_mm?: number | null;
+    width_cm?: number | null;
+    locations?: Array<{ page: number; x_pt: number; y_pt: number; font_size: number }>;
 };
 type Template = {
     id: number;
@@ -78,6 +93,16 @@ const buttonClass =
     'rounded-md border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-50';
 const primaryClass =
     'rounded-md bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50';
+const placeholderSources = [
+    ['student.name', 'Student admission name'],
+    ['student.bmdc_number', 'BMDC number'],
+    ['student.date_of_birth', 'Birth date'],
+    ['enrollment.enrollment_code', 'Enrollment ID'],
+    ['enrollment.starts_on', 'Enrollment start date'],
+    ['enrollment.expected_completion_on', 'Expected enrollment end date'],
+    ['enrollment.completed_on', 'Actual completion date'],
+    ['certificate.issued_on', 'Certificate issue date'],
+] as const;
 
 function ErrorText({ message }: { message?: string }) {
     return message ? (
@@ -128,7 +153,11 @@ function TemplateEditor({
                 ({ name, document_type, placeholders, is_default }) => ({
                     name,
                     document_type,
-                    placeholders,
+                    placeholders: JSON.stringify(placeholders.map((entry) => ({
+                        ...entry,
+                        font_family: 'agencyfb',
+                        color: placeholders[0]?.color ?? '#000000',
+                    }))),
                     is_default,
                 }),
             );
@@ -194,11 +223,11 @@ function TemplateEditor({
             </label>
             {!template && (
                 <label className="block text-sm font-medium">
-                    DOCX file (maximum 10 MB)
+                    DOCX or PDF file (maximum 10 MB)
                     <input
                         className={inputClass}
                         type="file"
-                        accept=".docx"
+                        accept=".docx,.pdf"
                         required
                         onChange={(event) =>
                             form.setData(
@@ -229,10 +258,32 @@ function TemplateEditor({
             <ErrorText message={errors.is_default} />
             <section className="space-y-3 rounded-lg border p-3">
                 <h3 className="font-medium">Placeholders</h3>
+                <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+                    <label className="block text-sm font-medium text-slate-700">Font family for all fields
+                        <select className={`${inputClass} mt-1`} value="agencyfb" onChange={() => undefined}>
+                            <option value="agencyfb">Agency FB (default)</option>
+                        </select>
+                    </label>
+                    <div className="text-sm font-medium text-slate-700">
+                        <span>Text colour for all fields</span>
+                        <div className="mt-1 flex items-center gap-3 rounded-md border border-slate-300 bg-white p-2">
+                            <input aria-label="Choose text colour for all fields" className="h-10 w-12 cursor-pointer rounded border-0 bg-transparent p-0.5" type="color" value={form.data.placeholders[0]?.color ?? '#000000'} onChange={(event) => form.setData('placeholders', form.data.placeholders.map((entry) => ({ ...entry, color: event.target.value })))} />
+                            <div className="min-w-0 flex-1">
+                                <p className="text-xs font-normal text-slate-500">Applied to every placeholder</p>
+                                <input aria-label="Text colour hex value" className="w-full border-0 bg-transparent p-0 font-mono text-sm uppercase outline-none" value={form.data.placeholders[0]?.color ?? '#000000'} maxLength={7} onChange={(event) => {
+                                    const color = event.target.value.startsWith('#') ? event.target.value : `#${event.target.value}`;
+                                    if (/^#[0-9a-fA-F]{0,6}$/.test(color)) form.setData('placeholders', form.data.placeholders.map((entry) => ({ ...entry, color })));
+                                }} />
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 <p className="text-sm text-gray-600">
-                    Insert matching tokens such as {'${student_name}'} into Word
-                    manually. These definitions do not change the file. Value
-                    source is optional metadata for future integration.
+                    Word uses tokens such as {'${student_name}'}. PDF artwork
+                    can stay clean: add a field here and set its X/Y position
+                    in centimetres. The system prints the student value at
+                    those coordinates. Literal PDF tokens can still be detected
+                    automatically when present.
                 </p>
                 <ErrorText message={errors.placeholders} />
                 {form.data.placeholders.map((entry, index) => (
@@ -276,17 +327,12 @@ function TemplateEditor({
                             />
                         </label>
                         <label className="block text-sm">
-                            Value source (optional)
-                            <input
-                                className={inputClass}
-                                placeholder="student.name"
-                                value={entry.value_source ?? ''}
-                                onChange={(event) =>
-                                    updatePlaceholder(index, {
-                                        value_source: event.target.value,
-                                    })
-                                }
-                            />
+                            Get value from
+                            <select className={inputClass} value={placeholderSources.some(([source]) => source === entry.value_source) ? entry.value_source! : '__custom__'} onChange={(event) => updatePlaceholder(index, { value_source: event.target.value === '__custom__' ? '' : event.target.value })}>
+                                <option value="__custom__">Custom source key</option>
+                                {placeholderSources.map(([source, label]) => <option key={source} value={source}>{label}</option>)}
+                            </select>
+                            {(!entry.value_source || !placeholderSources.some(([source]) => source === entry.value_source)) && <input className={inputClass} placeholder="Custom source key (for example: issue_date)" value={entry.value_source ?? ''} onChange={(event) => updatePlaceholder(index, { value_source: event.target.value })} />}
                             <ErrorText
                                 message={
                                     errors[`placeholders.${index}.value_source`]
@@ -305,6 +351,36 @@ function TemplateEditor({
                             />
                             Required
                         </label>
+                        <div className="grid grid-cols-2 gap-2">
+                            <label className="text-sm">
+                                X position (cm from left)
+                                <input className={inputClass} type="number" min="0" max="100" step="0.01" value={entry.x_cm ?? ''} onChange={(event) => updatePlaceholder(index, { x_cm: event.target.value ? Number(event.target.value) : null })} placeholder="Use detected position" />
+                            </label>
+                            <label className="text-sm">
+                                Y position (cm from top)
+                                <input className={inputClass} type="number" min="0" max="100" step="0.01" value={entry.y_cm ?? ''} onChange={(event) => updatePlaceholder(index, { y_cm: event.target.value ? Number(event.target.value) : null })} placeholder="Use detected position" />
+                            </label>
+                            <label className="text-sm">
+                                Font size (px)
+                                <input className={inputClass} type="number" min="5" max="96" value={entry.font_size_px ?? 13} onChange={(event) => updatePlaceholder(index, { font_size_px: event.target.value ? Number(event.target.value) : 13 })} />
+                            </label>
+                            <label className="text-sm">
+                                Alignment
+                                <select className={inputClass} value={entry.align ?? 'left'} onChange={(event) => updatePlaceholder(index, { align: event.target.value as Placeholder['align'] })}>
+                                    <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                                </select>
+                            </label>
+                            <label className="flex items-center gap-2 text-sm">
+                                <input type="checkbox" checked={entry.bold ?? true} onChange={(event) => updatePlaceholder(index, { bold: event.target.checked })} /> Bold
+                            </label>
+                            <label className="flex items-center gap-2 text-sm">
+                                <input type="checkbox" checked={entry.multiline ?? false} onChange={(event) => updatePlaceholder(index, { multiline: event.target.checked })} /> Allow multiline
+                            </label>
+                            <label className="text-sm">
+                                Text box width (cm)
+                                <input className={inputClass} type="number" min="0.1" max="50" step="0.1" value={entry.width_cm ?? 5} onChange={(event) => updatePlaceholder(index, { width_cm: event.target.value ? Number(event.target.value) : 5 })} />
+                            </label>
+                        </div>
                         <ErrorText
                             message={errors[`placeholders.${index}.required`]}
                         />
@@ -390,15 +466,15 @@ function ReplaceFile({
     return (
         <form onSubmit={submit} className="space-y-4">
             <p className="text-sm text-gray-600">
-                Upload a new DOCX for {template.name}. The template keeps its
+                Upload a new DOCX or PDF for {template.name}. The template keeps its
                 identity and earlier file versions are retained.
             </p>
             <label className="block text-sm font-medium">
-                New DOCX file
+                New DOCX or PDF file
                 <input
                     className={inputClass}
                     type="file"
-                    accept=".docx"
+                    accept=".docx,.pdf"
                     required
                     onChange={(event) =>
                         form.setData('file', event.target.files?.[0] ?? null)
@@ -783,6 +859,7 @@ export default function CertificateTemplates(props: Props) {
                     </DialogHeader>
                     {editor && selectedCourse && (
                         <TemplateEditor
+                            key={editor.template?.id ?? `new-${selectedCourse.id}`}
                             course={selectedCourse}
                             template={editor.template}
                             props={props}
@@ -799,7 +876,7 @@ export default function CertificateTemplates(props: Props) {
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Replace DOCX file</DialogTitle>
+                        <DialogTitle>Replace template file</DialogTitle>
                         <DialogDescription>
                             Upload the next version of this template.
                         </DialogDescription>

@@ -84,6 +84,35 @@ it('supports multiple academic and extended templates and metadata edits', funct
     $this->get($this->root.'?course_id='.$this->course->id.'&section=extended')->assertInertia(fn (Assert $page) => $page->has('academicTemplates', 2)->has('extendedTemplates', 3)->where('filters.section', 'extended'));
 });
 
+it('normalizes scalar placeholder items during template edits using saved placeholder metadata', function (): void {
+    $this->post($this->root, templatePayload($this->course));
+    $template = CertificateTemplate::query()->sole();
+    $payload = [
+        'name' => 'Coordinate template', 'document_type' => 'academic',
+        'placeholders' => json_encode(['student_name']),
+    ];
+
+    $this->patch(route('academy.certificates.templates.update', $template), $payload)->assertSessionHasNoErrors();
+    expect($template->fresh()->placeholders[0]['key'])->toBe('student_name')
+        ->and($template->fresh()->placeholders[0]['required'])->toBeTrue();
+});
+
+it('persists JSON placeholder coordinates and styling and returns them to the edit dialog', function (): void {
+    $this->post($this->root, templatePayload($this->course));
+    $template = CertificateTemplate::query()->sole();
+    $settings = [['key' => 'student_name', 'label' => 'Student Name', 'value_source' => 'student.name', 'required' => true, 'x_cm' => 4.25, 'y_cm' => 8.5, 'width_cm' => 7, 'font_size_px' => 13, 'bold' => false]];
+    $this->patch(route('academy.certificates.templates.update', $template), [
+        'name' => $template->name, 'document_type' => 'academic', 'placeholders' => json_encode($settings),
+    ])->assertSessionHasNoErrors();
+    expect($template->fresh()->placeholders[0]['x_cm'])->toBe(4.25)
+        ->and((float) $template->fresh()->placeholders[0]['width_cm'])->toBe(7.0);
+    $this->get($this->root.'?course_id='.$this->course->id)->assertInertia(fn (Assert $page) => $page
+        ->where('templates.0.placeholders.0.x_cm', 4.25)
+        ->where('templates.0.placeholders.0.width_cm', 7)
+        ->where('templates.0.placeholders.0.font_size_px', 13)
+        ->where('templates.0.placeholders.0.bold', false));
+});
+
 it('rejects invalid payloads with field errors and preserves the selected course', function (string $case): void {
     $payload = templatePayload($this->course);
     $field = match ($case) {
@@ -338,7 +367,7 @@ it('cleans failed previews and keeps internal conversion errors out of the respo
         });
     });
     $this->get(route('academy.certificates.templates.view', $template))->assertRedirect()
-        ->assertSessionHas('error', 'The browser preview could not be created. Please try again or download the original DOCX.');
+        ->assertSessionHas('error', 'The browser preview could not be created. Please try again or download the original template.');
     expect(Storage::disk('local')->allFiles())->toBe($files);
 });
 
@@ -368,7 +397,7 @@ it('opens a browser-independent preview page with only authorized URLs and templ
     $this->get(route('academy.certificates.templates.preview', $template))
         ->assertInertia(fn (Assert $page) => $page->component('academy/certificate/preview')
             ->where('template.id', $template->id)
-            ->where('pdfUrl', route('academy.certificates.templates.view', $template))
+            ->where('docxUrl', route('academy.certificates.templates.download', $template))
             ->where('downloadUrl', route('academy.certificates.templates.download', $template))
             ->missing('template.template_file_path'));
     Storage::disk('local')->delete($template->template_file_path);

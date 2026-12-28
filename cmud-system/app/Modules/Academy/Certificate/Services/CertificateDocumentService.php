@@ -10,6 +10,7 @@ use App\Models\Security\User;
 use App\Modules\Academy\Certificate\Enums\CertificateTemplateType;
 use App\Modules\Academy\Certificate\Policies\CertificatePrintingPolicy;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -40,8 +41,8 @@ class CertificateDocumentService
         $template = $this->identities->template($enrollment, $input['template_id'], $input['document_type']);
         $certificate = $this->identities->find($enrollment, $stage, $input['document_type']);
         $reissue = $this->reissue($certificate, $input['reissue_request_id'] ?? null, $user);
-        $processor = new ExperimentalWordTemplate(Storage::disk('local')->path($template->template_file_path));
-        $tokens = $processor->getVariables();
+        $isPdf = strtolower(pathinfo($template->template_file_path, PATHINFO_EXTENSION)) === 'pdf';
+        $tokens = $isPdf ? array_column($template->placeholders ?? [], 'key') : (new WordCertificateTemplate(Storage::disk('local')->path($template->template_file_path)))->getVariables();
         $defaults = $this->placeholders->values($enrollment, $stage, $certificate, $reissue, $template, $tokens, $input, 'placeholders');
         $saved = array_map(static fn ($value): string => (string) ($value ?? ''), $this->savedOverrides($certificate, $reissue, $template));
         $definitions = collect($template->placeholders ?? [])->keyBy('key');
@@ -148,20 +149,54 @@ class CertificateDocumentService
                     $id = (string) Str::uuid();
                     $directory = 'certificates/generated/'.$id;
                     $prepared[] = ['id' => $id, 'directory' => $directory, 'input' => $input, 'template' => $template, 'certificate_id' => $certificate?->id, 'identity' => $this->fingerprint($certificate), 'reissue_request_id' => $reissue?->id, 'enrollment_id' => $enrollment->id, 'stage_record_id' => $stage?->id];
-                    if (! $disk->makeDirectory($directory) || ! $disk->copy($template->template_file_path, $directory.'/document.docx')) {
+                    $isPdf = strtolower(pathinfo($template->template_file_path, PATHINFO_EXTENSION)) === 'pdf';
+                    $extension = $isPdf ? 'pdf' : 'docx';
+                    $pdfDefinitions = [];
+                    if ($isPdf) {
+                        try {
+                            $pdfDefinitions = app(PdfPlaceholderLocator::class)->locate($disk->path($template->template_file_path));
+                        } catch (ValidationException) {
+                            // Clean PDF artwork uses manually configured coordinates from template metadata.
+                        }
+                        $configured = collect($template->placeholders ?? [])->keyBy('key');
+                        foreach ($pdfDefinitions as &$definition) {
+                            $definition = [...(array) $configured->get($definition['key']), ...$definition];
+                        }
+                        unset($definition);
+                        if ($pdfDefinitions === []) {
+                            $pdfDefinitions = $template->placeholders ?? [];
+                        }
+                    }
+                    if (! $disk->makeDirectory($directory) || (! $isPdf && ! $disk->copy($template->template_file_path, $directory.'/document.'.$extension))) {
                         throw new RuntimeException('Unable to copy the private certificate template.');
                     }
-                    $processor = new ExperimentalWordTemplate($disk->path($directory.'/document.docx'));
-                    $values = $this->placeholders->values($enrollment, $stage, $certificate, $reissue, $template, $processor->getVariables(), $input, $field);
+                    $tokens = $isPdf ? array_column($template->placeholders ?? [], 'key') : (new WordCertificateTemplate($disk->path($directory.'/document.docx')))->getVariables();
+                    $values = $this->placeholders->values($enrollment, $stage, $certificate, $reissue, $template, $tokens, $input, $field);
                     $prepared[array_key_last($prepared)]['values'] = $values;
+                    $prepared[array_key_last($prepared)]['is_pdf'] = $isPdf;
+                    $prepared[array_key_last($prepared)]['pdf_definitions'] = $pdfDefinitions;
                 }
             });
             foreach ($prepared as $item) {
-                $path = $disk->path($item['directory'].'/document.docx');
+                $path = $disk->path($item['directory'].'/document.'.($item['is_pdf'] ? 'pdf' : 'docx'));
+                if ($item['is_pdf']) {
+                    app(CertificatePdfTemplateRenderer::class)->render(
+                        $disk->path($item['template']->template_file_path),
+                        $path,
+                        $item['values'],
+                        $item['pdf_definitions'],
+                    );
+                    clearstatcache(true, $path);
+                    if (! is_file($path) || filesize($path) === 0) {
+                        throw new RuntimeException('Unable to finalize the generated certificate PDF.');
+                    }
+
+                    continue;
+                }
                 $escaping = Settings::isOutputEscapingEnabled();
                 Settings::setOutputEscapingEnabled(true);
                 try {
-                    $processor = new ExperimentalWordTemplate($path);
+                    $processor = new WordCertificateTemplate($path);
                     $processor->setValues($item['values']);
                     $processor->saveAs($path);
                 } finally {
@@ -226,7 +261,11 @@ class CertificateDocumentService
             });
         } catch (Throwable $exception) {
             foreach ($prepared as $item) {
-                $disk->deleteDirectory($item['directory']);
+                try {
+                    File::deleteDirectory($disk->path($item['directory']));
+                } catch (Throwable $cleanupException) {
+                    report($cleanupException);
+                }
             }
             throw $exception;
         }
@@ -290,7 +329,7 @@ class CertificateDocumentService
             'reissue_request_id' => $manifest['reissue_request_id'],
             'preview_url' => route('certificate-control.documents.preview', ['generation' => $manifest['id']]),
             'pdf_url' => route('certificate-control.documents.download', ['generation' => $manifest['id'], 'format' => 'pdf']),
-            'docx_url' => route('certificate-control.documents.download', ['generation' => $manifest['id'], 'format' => 'docx']),
+            'docx_url' => Storage::disk('local')->exists('certificates/generated/'.$manifest['id'].'/document.docx') ? route('certificate-control.documents.download', ['generation' => $manifest['id'], 'format' => 'docx']) : null,
             'print_url' => route('certificate-control.documents.print', ['generation' => $manifest['id']]),
         ];
     }

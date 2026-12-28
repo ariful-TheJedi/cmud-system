@@ -4,7 +4,7 @@
 
 Certificate controllers, requests, policies, services, enums, providers, configuration and routes are consolidated under `app/Modules/Academy/Certificate/`, using `App\Modules\Academy\Certificate\...` namespaces. Eloquent models live in `app/Models/Academy/Certificate/`, using `App\Models\Academy\Certificate\...` namespaces. Enrollment certificate initialization/cleanup and course-readiness rules are implemented in the module and invoked by the owning enrollment/catalog transactions.
 
-React implementations are grouped under `resources/js/pages/academy/certificate/`, including the control and experiment pages. Their Inertia component names now follow the feature paths, while the resolver retains the old names as aliases. URLs, route names and permissions remain stable. Feature tests are grouped under `tests/Feature/Academy/Certificate/`. Existing migrations remain in `database/migrations/` to preserve Laravel's migration history. The root config entry delegates to the feature, and its provider preserves historical audit subject identities through a morph map. `AGENTS.md` requires this layout for future changes.
+React implementations are grouped under `resources/js/pages/academy/certificate/`. Feature tests are grouped under `tests/Feature/Academy/Certificate/`. Existing migrations remain in `database/migrations/` to preserve Laravel's migration history. The root config entry delegates to the feature, and its provider preserves historical audit subject identities through a morph map. `AGENTS.md` requires this layout for future changes.
 
 The consolidation passes 199 Academy/development-seeder regression tests with 1,651 assertions, including historical audit-subject resolution. Targeted PHPStan and the production frontend build pass. A before/after route comparison confirms unchanged methods, URLs, route names and middleware. Composer autoload files were regenerated for the new namespaces.
 
@@ -12,9 +12,9 @@ After moving the four models into `app/Models/Academy/Certificate/`, the same 19
 
 ## Scope and entry point
 
-Open `/academy/certificates/templates`, or choose **Manage templates** from Certificate Control. The existing certificate control and experimental pages remain available.
+Open `/academy/certificates/templates`, or choose **Manage templates** from Certificate Control.
 
-This phase manages course template files and placeholder metadata. Browser previews render the unchanged template as a temporary PDF. They do not generate student certificates, resolve placeholder data, assign certificate numbers, or change delivery/reissue workflows.
+Course templates accept DOCX files with `${placeholder}` tokens and PDF files with readable `{placeholder}` or `${placeholder}` text. PDF placeholder positions and font sizes are detected automatically from the PDF. Generated PDF certificates replace each detected token in place. Scanned or flattened image text cannot be detected. DOCX templates retain the existing token replacement and PDF conversion flow.
 
 ## Database and business rules
 
@@ -139,6 +139,16 @@ The blank-page regression tests verify trailing paragraph/break cleanup, unchang
 Files are stored privately with unique names. Prior files are retained on replacement, including legacy paths, and version numbers appear in filenames. Database failures remove newly stored files and retain the current version. Deleting an unused template removes the database record while retaining private files as historical artifacts. Old files have no public endpoints. Exact historical issuance-to-template-version linkage remains Phase 2 work.
 
 ## Verification
+
+### PDF template generation
+
+PDF templates use `mpdf/mpdf` **8.2.7** with `setasign/fpdi` **2.6.12**. The installed mPDF release supports PHP 8.0–8.5 and FPDI 2.x, compatible with this project’s PHP `^8.3` requirement and PHP 8.4 runtime. The renderer imports each original page, overlays saved placeholder values and writes the result to the existing private generated-document directory. The uploaded template remains unchanged. Preview, download and final print use the same generated artifact and existing authorized artifact routes.
+
+The PDF placeholder editor stores font family, point size, hex colour, bold, alignment, multiline layout and optional text-box width/height in the existing `placeholders` JSON. Coordinates remain those detected from the PDF; no database migration is needed. `NotoSansBengali` (regular and bold) is bundled and embedded for Bengali Unicode output. DejaVu Sans/Serif and FreeSans/FreeSerif are also selectable. Additional fonts can be registered in the renderer’s mPDF font configuration and bundled with their font license.
+
+Dependency and font licensing: mPDF 8.2.7 is **GPL-2.0-only**; FPDI 2.6.12 is **MIT**; Noto Sans Bengali is **SIL Open Font License 1.1**, with the license retained at `resources/fonts/certificates/OFL.txt`. Review the GPL terms for the project’s distribution model. The previous direct FPDF dependency was removed because the renderer no longer uses it. Package versions are pinned in `composer.json`/`composer.lock`.
+
+The PDF renderer feature test verifies generated text extraction for an English name and Bengali course name and confirms the source PDF bytes are unchanged.
 
 - 23 dedicated Pest tests pass, including real DOCX multipart uploads, classifications, multiple templates, placeholder validation, defaults and database uniqueness, last-template protection, same-row replacement, retained bytes, course activation, private file permissions, scope isolation, pagination/search, and storage/database failures.
 - Browser preview adds five regression cases: inline PDF responses and cleanup, unavailable converter feedback, conversion failure cleanup, missing source files, and real local LibreOffice rendering. The dedicated template suite now has 28 passing tests.

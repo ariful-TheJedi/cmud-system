@@ -7,7 +7,6 @@ use App\Modules\Academy\Certificate\Controllers\CertificateOverviewController;
 use App\Modules\Academy\Certificate\Controllers\CertificateRegistryController;
 use App\Modules\Academy\Certificate\Controllers\CertificateReissueController;
 use App\Modules\Academy\Certificate\Controllers\CertificateRosterController;
-use App\Modules\Academy\Certificate\Controllers\ExperimentalCertificateController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('certificate-control')->name('certificate-control.documents.')->middleware(['web', 'auth', 'permission:academy.certificates.view'])->controller(CertificateDocumentController::class)->group(function (): void {
@@ -19,15 +18,6 @@ Route::prefix('certificate-control')->name('certificate-control.documents.')->mi
     Route::patch('certificates/{certificate}/document-type', 'assign')->whereNumber('certificate')->middleware('permission:academy.certificates.issue')->name('assign-type');
     Route::get('documents/{generation}/download', 'download')->whereUuid('generation')->middleware('permission:academy.certificates.print')->name('download');
     Route::post('documents/{generation}/print', 'print')->whereUuid('generation')->middleware('permission:academy.certificates.print')->name('print');
-});
-
-// The lab shares certificate grants but stores only private experimental files, never issuance rows.
-Route::prefix('certificate-experiments')->name('certificate-experiments.')->middleware(['web', 'auth'])->group(function (): void {
-    Route::get('', [ExperimentalCertificateController::class, 'index'])->middleware('permission:academy.certificates.view')->name('index');
-    Route::get('enrollments', [ExperimentalCertificateController::class, 'enrollments'])->middleware('permission:academy.certificates.view')->name('enrollments');
-    Route::get('sample', [ExperimentalCertificateController::class, 'sample'])->middleware('permission:academy.certificates.view')->name('sample');
-    Route::post('templates', [ExperimentalCertificateController::class, 'store'])->middleware('permission:academy.certificates.issue')->name('store');
-    Route::post('templates/{template}/generate', [ExperimentalCertificateController::class, 'generate'])->whereUuid('template')->middleware('permission:academy.certificates.issue')->name('generate');
 });
 
 // Every mutation is an authenticated, explicit staff action within the user's branch.

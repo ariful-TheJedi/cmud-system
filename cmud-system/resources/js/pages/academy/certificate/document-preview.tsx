@@ -8,7 +8,7 @@ type Props = {
     document: {
         label: string;
         pdf_url: string;
-        docx_url: string;
+        docx_url: string | null;
         print_url: string;
         enrollment_id: number;
         can_print: boolean;
@@ -148,9 +148,7 @@ export default function DocumentPreview({
                 <a href={artifact.pdf_url} className="text-sm underline">
                     Download PDF
                 </a>
-                <a href={artifact.docx_url} className="text-sm underline">
-                    Download DOCX
-                </a>
+                {artifact.docx_url && <a href={artifact.docx_url} className="text-sm underline">Download DOCX</a>}
                 {canPrint && (
                     <button
                         type="button"

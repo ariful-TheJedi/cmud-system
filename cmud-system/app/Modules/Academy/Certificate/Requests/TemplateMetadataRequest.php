@@ -13,13 +13,9 @@ class TemplateMetadataRequest extends FormRequest
 {
     protected function prepareForValidation(): void
     {
-        // Multipart clients send placeholder metadata as JSON, while Inertia may send arrays.
-        if (is_string($this->input('placeholders'))) {
-            try {
-                $this->merge(['placeholders' => json_decode($this->input('placeholders'), true, 32, JSON_THROW_ON_ERROR)]);
-            } catch (JsonException) {
-                // Leave malformed input intact so the array validation reports the field error.
-            }
+        // Keep a single JSON wire contract for both multipart uploads and Inertia edits.
+        if (is_array($this->input('placeholders'))) {
+            $this->merge(['placeholders' => json_encode($this->input('placeholders'), JSON_THROW_ON_ERROR)]);
         }
     }
 
@@ -44,14 +40,51 @@ class TemplateMetadataRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'document_type' => ['required', Rule::enum(CertificateTemplateType::class)],
-            'placeholders' => ['present', 'array', 'list', 'max:100'],
-            'placeholders.*' => ['required', 'array:key,label,value_source,required'],
-            'placeholders.*.key' => ['required', 'string', 'max:100', 'regex:/^[a-z][a-z0-9_]*$/', 'distinct:strict'],
-            'placeholders.*.label' => ['required', 'string', 'max:150'],
-            'placeholders.*.value_source' => ['nullable', 'string', 'max:150'],
-            'placeholders.*.required' => ['required', 'boolean'],
+            'placeholders' => ['required', 'string', 'json', function (string $attribute, mixed $value, \Closure $fail): void {
+                try {
+                    $items = json_decode((string) $value, true, 32, JSON_THROW_ON_ERROR);
+                } catch (JsonException) {
+                    $fail('Placeholder configuration must be valid JSON.');
+
+                    return;
+                }
+                if (! is_array($items) || ! array_is_list($items) || count($items) > 100) {
+                    $fail('Placeholder configuration must be a JSON list with no more than 100 fields.');
+
+                    return;
+                }
+                foreach ($items as $index => $item) {
+                    if (! is_array($item) || ! isset($item['key'], $item['label'], $item['required'])) {
+                        $fail("Placeholder item {$index} must be a JSON object with key, label, and required fields.");
+
+                        return;
+                    }
+                    if (! is_string($item['key']) || preg_match('/^[a-z][a-z0-9_]*$/', $item['key']) !== 1 || ! is_string($item['label']) || ! is_bool($item['required'])) {
+                        $fail("Placeholder item {$index} has invalid key, label, or required values.");
+
+                        return;
+                    }
+                }
+                $keys = array_column($items, 'key');
+                if (count($keys) !== count(array_unique($keys))) {
+                    $fail('Placeholder keys must be unique.');
+                }
+            }],
             'is_default' => ['sometimes', 'boolean', Rule::prohibitedIf($this->requestedType()?->supportsDefault() === false && $this->boolean('is_default'))],
         ];
+    }
+
+    /** @return array<string, mixed> */
+    public function validated($key = null, $default = null): mixed
+    {
+        $data = parent::validated();
+        try {
+            $data['placeholders'] = json_decode($data['placeholders'], true, 32, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            $data['placeholders'] = [];
+        }
+
+        return $key === null ? $data : data_get($data, $key, $default);
     }
 
     private function requestedType(): ?CertificateTemplateType

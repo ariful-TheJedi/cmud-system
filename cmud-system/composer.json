@@ -20,7 +20,10 @@
         "laravel/framework": "^13.17",
         "laravel/tinker": "^3.0",
         "laravel/wayfinder": "^0.1.14",
-        "phpoffice/phpword": "^1.4"
+        "mpdf/mpdf": "8.2.7",
+        "phpoffice/phpword": "^1.4",
+        "setasign/fpdi": "2.6.12",
+        "smalot/pdfparser": "2.15"
     },
     "require-dev": {
         "fakerphp/faker": "^1.24",

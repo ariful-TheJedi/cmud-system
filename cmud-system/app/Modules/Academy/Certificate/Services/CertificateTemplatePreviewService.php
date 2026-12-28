@@ -22,6 +22,16 @@ class CertificateTemplatePreviewService
     /** @return array{directory: string, path: string} */
     public function create(CertificateTemplate $template): array
     {
+        if (strtolower(pathinfo($template->template_file_path, PATHINFO_EXTENSION)) === 'pdf') {
+            $disk = Storage::disk('local');
+            $directory = 'certificates/template-previews/'.Str::uuid();
+            if (! $disk->makeDirectory($directory) || ! $disk->copy($template->template_file_path, $directory.'/template.pdf')) {
+                $disk->deleteDirectory($directory);
+                throw new RuntimeException('Could not prepare the PDF template preview.');
+            }
+
+            return ['directory' => $directory, 'path' => $directory.'/template.pdf'];
+        }
         if ($this->converter->binary() === null) {
             throw ValidationException::withMessages(['preview' => 'Browser preview requires LibreOffice on the server. You can still download the original DOCX.']);
         }

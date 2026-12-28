@@ -600,12 +600,6 @@ export default function Certificates() {
                             >
                                 <FilePlus2 size={16} /> Manage templates
                             </Link>
-                            <Link
-                                href="/academy/certificates/experimental"
-                                className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-sm font-semibold text-white hover:bg-white/20"
-                            >
-                                <FilePlus2 size={16} /> Experimental templates
-                            </Link>
                         </div>
                         <div className="mt-7 grid gap-3 border-t border-white/15 pt-5 sm:grid-cols-3">
                             {[

@@ -10,7 +10,6 @@ import StudentEnrollment from './pages/academy/student-enrollment';
 import EnrollmentsPage from './pages/academy/enrollments';
 import ExamControl from './pages/academy/students/exam-control';
 import Certificates from './pages/academy/certificate/index';
-import CertificateExperiment from './pages/academy/certificate/experiment';
 import CertificateTemplates from './pages/academy/certificate/templates';
 import CertificatePreview from './pages/academy/certificate/preview';
 import CertificateDocumentPreview from './pages/academy/certificate/document-preview';
@@ -57,8 +56,6 @@ const pages = {
     'academy/students/exam-control': ExamControl,
     'academy/certificates': Certificates,
     'academy/certificate/index': Certificates,
-    'academy/certificate-experiment': CertificateExperiment,
-    'academy/certificate/experiment': CertificateExperiment,
     'academy/certificate/templates': CertificateTemplates,
     'academy/certificate/preview': CertificatePreview,
     'academy/certificate/document-preview': CertificateDocumentPreview,
