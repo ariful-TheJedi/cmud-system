@@ -378,7 +378,7 @@ class AcademicProgressService
             ?: $enrollment->batch?->getRawOriginal('starts_on');
         $durationMonths = (int) ($enrollment->course?->duration_months ?? 0);
         if ($durationAnchor === null) {
-            $reasons[] = 'The batch start date is required to determine course duration completion.';
+            $reasons[] = 'A start date is required to determine course duration completion.';
         } elseif ($durationMonths > 0
             && Carbon::parse((string) $durationAnchor)->addMonthsNoOverflow($durationMonths)->isFuture()) {
             $eligibleOn = Carbon::parse((string) $durationAnchor)->addMonthsNoOverflow($durationMonths)->toDateString();

@@ -22,6 +22,7 @@ class CourseStageRequest extends FormRequest
         $stage = $this->route('stage');
         $courseId = $course instanceof Course ? $course->id : null;
         $stageId = $stage instanceof CourseStage ? $stage->id : null;
+        $certificateOnly = $course instanceof Course && $course->certificate_only;
 
         return [
             'code' => [
@@ -34,7 +35,9 @@ class CourseStageRequest extends FormRequest
             ],
             'name' => [$required, 'string', 'max:255'],
             'sequence_number' => [$required, 'integer', 'min:1', 'max:65535'],
-            'duration_months' => [$required, 'integer', 'min:1', 'max:65535'],
+            'duration_months' => $certificateOnly
+                ? [$required, 'integer', 'in:0']
+                : [$required, 'integer', 'min:1', 'max:65535'],
             'description' => ['sometimes', 'nullable', 'string'],
             'is_mandatory' => ['sometimes', 'boolean'],
             'requires_exam' => ['sometimes', 'boolean'],
@@ -43,5 +46,22 @@ class CourseStageRequest extends FormRequest
             'subject_ids' => ['sometimes', 'array'],
             'subject_ids.*' => ['integer', 'distinct', 'exists:subjects,id'],
         ];
+    }
+
+    public function after(): array
+    {
+        $course = $this->route('course');
+        if (! $course instanceof Course || ! $course->certificate_only) {
+            return [];
+        }
+
+        return [function ($validator): void {
+            if (! $this->boolean('requires_exam') || ! $this->boolean('certificate_enabled')) {
+                $validator->errors()->add('certificate_enabled', 'Certificate-only course stages must require an exam and award a certificate.');
+            }
+            if ($this->input('subject_ids', []) !== []) {
+                $validator->errors()->add('subject_ids', 'Certificate-only course stages cannot have modules.');
+            }
+        }];
     }
 }

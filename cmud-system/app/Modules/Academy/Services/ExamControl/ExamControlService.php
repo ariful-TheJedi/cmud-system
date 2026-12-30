@@ -28,7 +28,7 @@ class ExamControlService
         $courses = Course::query()
             ->where('institute_id', $this->instituteProfile->id() ?? 0)
             ->orderBy('name')
-            ->get(['id', 'code', 'name', 'duration_months']);
+            ->get(['id', 'code', 'name', 'duration_months', 'certificate_only']);
 
         $batches = Batch::query()
             ->with(['course:id,name,duration_months', 'branch:id,name'])
@@ -46,6 +46,7 @@ class ExamControlService
                 'code' => $course->code,
                 'name' => $course->name,
                 'duration_months' => $course->duration_months,
+                'certificate_only' => (bool) $course->certificate_only,
             ])->all(),
             'batches' => $batches->map(fn (Batch $batch): array => [
                 'id' => $batch->id,
@@ -74,7 +75,7 @@ class ExamControlService
             ->when($matchingIds !== null, fn (Builder $query) => $query->whereIn('id', $matchingIds))
             ->with([
                 'student:id,student_code,full_name,phone,status',
-                'course:id,code,name,duration_months',
+                'course:id,code,name,duration_months,certificate_only',
                 'course.stages' => fn ($query) => $query->where('is_active', true)->where('requires_exam', true)->orderBy('sequence_number'),
                 'branch:id,name',
                 'batch:id,code,name,starts_on,expected_ends_on',
@@ -90,7 +91,8 @@ class ExamControlService
             $eligibleOn = $durationAnchor === null
                 ? null
                 : Carbon::parse((string) $durationAnchor)->addMonthsNoOverflow((int) $enrollment->course->duration_months)->toDateString();
-            $durationComplete = $eligibleOn !== null && ! Carbon::parse($eligibleOn)->isFuture();
+            $durationComplete = $durationAnchor !== null
+                && ((int) $enrollment->course->duration_months <= 0 || ($eligibleOn !== null && ! Carbon::parse($eligibleOn)->isFuture()));
 
             return [
                 'enrollment_id' => $enrollment->id,
@@ -110,6 +112,7 @@ class ExamControlService
                     'id' => $enrollment->course->id,
                     'code' => $enrollment->course->code,
                     'name' => $enrollment->course->name,
+                    'certificate_only' => (bool) $enrollment->course->certificate_only,
                 ],
                 'branch' => ['id' => $enrollment->branch->id, 'name' => $enrollment->branch->name],
                 'batch' => $enrollment->batch === null ? null : [

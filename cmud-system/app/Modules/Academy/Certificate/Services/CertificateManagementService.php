@@ -4,6 +4,7 @@ namespace App\Modules\Academy\Certificate\Services;
 
 use App\Models\Academy\Certificate\Certificate;
 use App\Models\Academy\Certificate\CertificateTemplate;
+use App\Models\Academy\Course;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\StudentStageRecord;
 use App\Models\Security\AuditLog;
@@ -21,6 +22,21 @@ class CertificateManagementService
      */
     public function certificateEligibility(Enrollment $enrollment, array $completion): array
     {
+        $enrollment->loadMissing('course:id,certificate_only');
+        $certificateOnly = (bool) $enrollment->course?->certificate_only;
+        $semesterCertificates = $this->stageEligibility($enrollment)['semesters'];
+        if ($certificateOnly) {
+            $specialStage = collect($semesterCertificates)->firstWhere('certificate_required', true);
+            $eligible = $specialStage !== null && $specialStage['eligible'];
+
+            return [
+                'eligible' => $eligible,
+                'status' => $eligible ? 'eligible' : 'not_eligible',
+                'outstanding_requirements' => $eligible ? [] : ($specialStage['outstanding_requirements'] ?? ['The certificate stage is not configured.']),
+                'semester_certificates' => $semesterCertificates,
+            ];
+        }
+
         $requirements = $completion['outstanding_requirements'];
         $enrollmentCompleted = $enrollment->getRawOriginal('status') === 'completed';
 
@@ -35,14 +51,14 @@ class CertificateManagementService
             'status' => $eligible ? 'eligible' : 'not_eligible',
             'outstanding_requirements' => $requirements,
             // Each configured semester is assessed independently of full-course completion.
-            'semester_certificates' => $this->stageEligibility($enrollment)['semesters'],
+            'semester_certificates' => $semesterCertificates,
         ];
     }
 
     /** @return array<string, mixed> */
     public function stageEligibility(Enrollment $enrollment): array
     {
-        $enrollment->loadMissing(['student:id,full_name', 'course:id,institute_id,name']);
+        $enrollment->loadMissing(['student:id,full_name,is_admu', 'course:id,institute_id,name,code']);
         $stages = $enrollment->course->stages()
             ->where('is_active', true)
             ->orderBy('sequence_number')
@@ -59,7 +75,7 @@ class CertificateManagementService
 
         return [
             'enrollment' => $this->enrollmentContext($enrollment),
-            'semesters' => $stages->map(function ($courseStage) use ($stageRecords, $template): array {
+            'semesters' => $stages->map(function ($courseStage) use ($stageRecords, $template, $enrollment): array {
                 /** @var StudentStageRecord|null $record */
                 $record = $stageRecords->get($courseStage->id);
                 $existing = $record?->certificates->sortByDesc('id')->first();
@@ -79,6 +95,9 @@ class CertificateManagementService
                         'outstanding_requirements' => [],
                         'certificate' => null,
                     ];
+                }
+                if ($this->requiresAdmuBadge($enrollment->course) && ! $enrollment->student->is_admu) {
+                    $requirements[] = 'The student does not have the ADMU badge required for this course.';
                 }
                 if ($record === null) {
                     $requirements[] = 'Semester progress has not been recorded for this enrollment.';
@@ -135,6 +154,7 @@ class CertificateManagementService
         }
 
         return DB::transaction(function () use ($enrollment, $stageRecord, $data): array {
+            $enrollment->loadMissing(['student:id,full_name,is_admu', 'course:id,institute_id,name,code']);
             $lockedRecord = StudentStageRecord::query()
                 ->whereKey($stageRecord->id)
                 ->where('enrollment_id', $enrollment->id)
@@ -157,6 +177,9 @@ class CertificateManagementService
             $requirements = [];
             if (! $courseStage->certificate_enabled) {
                 $requirements[] = 'This semester is not configured to award a certificate.';
+            }
+            if ($this->requiresAdmuBadge($enrollment->course) && ! $enrollment->student->is_admu) {
+                $requirements[] = 'The student does not have the ADMU badge required for this course.';
             }
             if ($lockedRecord->getRawOriginal('status') !== 'completed') {
                 $requirements[] = 'The semester must be completed first.';
@@ -225,6 +248,13 @@ class CertificateManagementService
             ->orderByDesc('version_number')
             ->orderByDesc('id')
             ->first();
+    }
+
+    private function requiresAdmuBadge(Course $course): bool
+    {
+        $normalizedCourseCode = preg_replace('/[^A-Z0-9]/', '', strtoupper(trim((string) $course->code))) ?? '';
+
+        return str_starts_with($normalizedCourseCode, 'ADMU');
     }
 
     /** Include the enrollment identifiers with every semester certificate workflow response.

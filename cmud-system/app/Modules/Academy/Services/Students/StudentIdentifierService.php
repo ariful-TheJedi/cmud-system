@@ -26,11 +26,25 @@ class StudentIdentifierService
     /** Reject phones already saved in a student's primary, alternate, or JSON phone fields. */
     public function assertPhoneAvailable(string $phone, string $field, ?int $exceptStudentId = null): void
     {
-        $phoneDigits = preg_replace('/\D+/', '', $phone) ?? '';
-        if ($phoneDigits === '') {
+        if ((preg_replace('/\D+/', '', $phone) ?? '') === '') {
             throw ValidationException::withMessages([
                 $field => 'Enter a valid phone number.',
             ]);
+        }
+
+        if ($this->phoneIsTaken($phone, $exceptStudentId)) {
+            throw ValidationException::withMessages([
+                $field => 'This phone number is already assigned to another student.',
+            ]);
+        }
+    }
+
+    /** Check whether a phone is already saved in any student phone field. */
+    public function phoneIsTaken(string $phone, ?int $exceptStudentId = null): bool
+    {
+        $phoneDigits = preg_replace('/\D+/', '', $phone) ?? '';
+        if ($phoneDigits === '') {
+            return false;
         }
 
         $studentCode = 'stu'.$phoneDigits;
@@ -49,7 +63,7 @@ class StudentIdentifierService
             ->when($exceptStudentId !== null, fn ($query) => $query->where('id', '<>', $exceptStudentId))
             ->get(['id', 'student_code', 'phone', 'alternative_phone', 'phone_numbers']);
 
-        $existingStudent = $candidates->contains(function (Student $student) use ($phoneDigits, $countryCodeDigits, $possibleCodes): bool {
+        return $candidates->contains(function (Student $student) use ($phoneDigits, $countryCodeDigits, $possibleCodes): bool {
             if (in_array($student->student_code, $possibleCodes, true)) {
                 return true;
             }
@@ -69,12 +83,6 @@ class StudentIdentifierService
 
             return false;
         });
-
-        if ($existingStudent) {
-            throw ValidationException::withMessages([
-                $field => 'This phone number is already assigned to another student.',
-            ]);
-        }
     }
 
     /** Normalize the JSON phone array returned by different database drivers. */

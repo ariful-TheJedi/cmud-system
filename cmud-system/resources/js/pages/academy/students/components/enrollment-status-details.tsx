@@ -41,6 +41,10 @@ type AcademicStage = {
     exams: ExamAttempt[];
 };
 
+type AcademicStagePermission = {
+    updateStageStatus: boolean;
+};
+
 type AcademicOverview = {
     stages: AcademicStage[];
     completion: {
@@ -200,8 +204,10 @@ async function loadSection<T>(
 
 export function EnrollmentStatusDetails({
     enrollment,
+    permissions,
 }: {
     enrollment: EnrollmentDetail;
+    permissions: AcademicStagePermission;
 }) {
     const { request } = useApi();
     const [academic, setAcademic] =
@@ -213,6 +219,9 @@ export function EnrollmentStatusDetails({
             initialSectionResult,
         );
     const [loading, setLoading] = useState(true);
+    const [savingStageId, setSavingStageId] = useState<number | null>(null);
+    const [stageStatusError, setStageStatusError] = useState<string | null>(null);
+    const [academicReloadKey, setAcademicReloadKey] = useState(0);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -227,7 +236,7 @@ export function EnrollmentStatusDetails({
                 await Promise.all([
                     loadSection(
                         request<ApiEnvelope<AcademicOverview>>(
-                            `/enrollments/${enrollment.id}/academic`,
+                            `/enrollments/${enrollment.id}/academic-progress`,
                             { signal: controller.signal },
                         ),
                         'Academic information is unavailable.',
@@ -261,7 +270,42 @@ export function EnrollmentStatusDetails({
         void loadOverview();
 
         return () => controller.abort();
-    }, [enrollment.id, request]);
+    }, [academicReloadKey, enrollment.id, request]);
+
+    async function markStageCompleted(stage: AcademicStage): Promise<void> {
+        setSavingStageId(stage.id);
+        setStageStatusError(null);
+
+        try {
+            await request(`/enrollments/${enrollment.id}/stages/${stage.id}`, {
+                method: 'PATCH',
+                data: {
+                    status: 'completed',
+                    reason: 'Staff confirmed the stage completion after reviewing the academic record.',
+                },
+            });
+            setAcademicReloadKey((key) => key + 1);
+        } catch (error) {
+            setStageStatusError(error instanceof Error ? error.message : 'Unable to complete the stage.');
+        } finally {
+            setSavingStageId(null);
+        }
+    }
+
+    function StageCompletionAction({ stage }: { stage: AcademicStage }) {
+        if (!permissions.updateStageStatus || stage.status === 'completed') return null;
+
+        return (
+            <button
+                type="button"
+                disabled={savingStageId !== null}
+                onClick={() => void markStageCompleted(stage)}
+                className="rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60"
+            >
+                {savingStageId === stage.id ? 'Saving…' : 'Mark stage completed'}
+            </button>
+        );
+    }
 
     const completedStages =
         academic.data?.stages.filter((stage) => stage.status === 'completed')
@@ -368,6 +412,13 @@ export function EnrollmentStatusDetails({
                                     exams={singleStage.exams}
                                     emptyMessage="Examination status is not recorded."
                                 />
+                                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+                                    <div className="flex items-center gap-2 text-xs text-slate-600">
+                                        <span>Stage status</span>
+                                        <StatusBadge status={singleStage.status} />
+                                    </div>
+                                    <StageCompletionAction stage={singleStage} />
+                                </div>
                             </div>
                         ) : (
                             academic.data.stages.length > 0 && (
@@ -400,11 +451,16 @@ export function EnrollmentStatusDetails({
                                             <AcademicExams
                                                 exams={stage.exams}
                                             />
+                                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+                                                <span className="text-[11px] text-slate-500">Staff completion review</span>
+                                                <StageCompletionAction stage={stage} />
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
                             )
                         )}
+                        {stageStatusError && <SectionError message={stageStatusError} />}
                         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>

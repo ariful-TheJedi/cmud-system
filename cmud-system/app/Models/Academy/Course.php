@@ -25,6 +25,7 @@ class Course extends Model
         'is_active',
         'status',
         'is_available_for_enrollment',
+        'certificate_only',
     ];
 
     protected function casts(): array
@@ -35,6 +36,7 @@ class Course extends Model
             'is_active' => 'boolean',
             'status' => CourseStatus::class,
             'is_available_for_enrollment' => 'boolean',
+            'certificate_only' => 'boolean',
         ];
     }
 

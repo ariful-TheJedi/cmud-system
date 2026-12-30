@@ -79,7 +79,7 @@ type RosterRow = {
             outstanding_due: string;
         } | null;
     };
-    course: { id: number; code: string; name: string };
+    course: { id: number; code: string; name: string; certificate_only?: boolean };
     branch: { id: number; name: string } | null;
     batch: { id: number; code: string; name: string } | null;
     stage_record_id: number;
@@ -107,7 +107,7 @@ type RosterResponse = {
         total: number;
     };
 };
-type CourseOption = { id: number; code: string; name: string };
+type CourseOption = { id: number; code: string; name: string; certificate_only?: boolean };
 type BatchOption = {
     id: number;
     course_id: number;
@@ -590,7 +590,7 @@ export default function Certificates() {
                                     Certificates
                                 </h1>
                                 <p className="mt-2 max-w-xl text-sm text-cyan-50/85">
-                                    Review passed students, issue certificates,
+                                    Review students whose certificate stage is completed, issue certificates,
                                     and manage delivery and reissue records.
                                 </p>
                             </div>
@@ -661,6 +661,7 @@ export default function Certificates() {
                             </button>
                         </div>
                     )}
+                    {branches.length === 0 && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">No active branches are assigned to this account. The course filter still lists institute courses, but student records remain limited by branch access.</p>}
                     <form
                         onSubmit={applySearch}
                         aria-label="Search certificate candidates"
@@ -707,7 +708,7 @@ export default function Certificates() {
                                         },
                                         ...courses.map((course) => ({
                                             value: String(course.id),
-                                            label: `${course.name} (${course.code})`,
+                                            label: `${course.name} (${course.code})${course.certificate_only ? ' · Certificate only' : ''}`,
                                         })),
                                     ]}
                                     placeholder="All courses"
@@ -846,6 +847,7 @@ export default function Certificates() {
                                         {meta.total} eligible records
                                     </span>
                                 </h2>
+                                <p className="mt-1 text-xs text-slate-500">A passing exam alone does not put a student on this roster. Staff must also mark the certificate stage completed.</p>
                             </div>
                             <div className="overflow-x-auto">
                                 <table className="w-full text-left text-sm">
@@ -891,6 +893,7 @@ export default function Certificates() {
                                                             }{' '}
                                                             · {row.course.name}
                                                         </p>
+                                                        {row.course.certificate_only && <span className="mt-1 inline-flex rounded-full bg-cyan-50 px-2 py-0.5 text-[10px] font-semibold text-cyan-800">Certificate only</span>}
                                                         <p className="mt-1 text-xs text-slate-400">
                                                             {
                                                                 row.enrollment_code
@@ -996,7 +999,7 @@ export default function Certificates() {
                                                 >
                                                     {loading
                                                         ? 'Loading eligible students…'
-                                                        : 'No passed students match this search.'}
+                                                        : 'No certificate-ready students match this search. A passed exam and a staff-completed certificate stage are required.'}
                                                 </td>
                                             </tr>
                                         )}

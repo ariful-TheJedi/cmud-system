@@ -27,7 +27,8 @@ class ExamStatusWorkflowService
         if ((int) $courseStage->course_id !== (int) $enrollment->course_id || ! $courseStage->requires_exam) {
             abort(404);
         }
-        if ($enrollment->batch_id === null) {
+        $certificateOnly = (bool) $enrollment->course()->value('certificate_only');
+        if ($enrollment->batch_id === null && ! $certificateOnly) {
             throw ValidationException::withMessages(['batch' => 'Assign this enrollment to a batch before recording its semester exam status.']);
         }
 

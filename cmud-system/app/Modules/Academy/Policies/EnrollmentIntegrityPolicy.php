@@ -3,6 +3,7 @@
 namespace App\Modules\Academy\Policies;
 
 use App\Models\Academy\Enrollment;
+use App\Models\Academy\Course;
 use App\Models\Academy\Student;
 use App\Models\Security\User;
 use App\Support\Access\BranchAccess;
@@ -18,8 +19,13 @@ class EnrollmentIntegrityPolicy
     {
         return Enrollment::query()
             ->where('student_id', $student->id)
-            ->whereIn('status', self::SEAT_STATUSES)
-            ->whereDate('completion_deadline_on', '>=', now()->toDateString())
+            ->where(function ($query): void {
+                $query->whereHas('course', fn ($course) => $course->where('certificate_only', true))
+                    ->orWhere(function ($standardCourse): void {
+                        $standardCourse->whereIn('status', self::SEAT_STATUSES)
+                            ->whereDate('completion_deadline_on', '>=', now()->toDateString());
+                    });
+            })
             ->distinct()
             ->orderBy('course_id')
             ->pluck('course_id')
@@ -30,15 +36,21 @@ class EnrollmentIntegrityPolicy
     /** The caller holds the student row lock so competing writes cannot pass together. */
     public function assertCourseAvailable(Student $student, int $courseId, ?int $exceptEnrollmentId = null): void
     {
-        $unfinished = Enrollment::query()->where('student_id', $student->id)->where('course_id', $courseId)
-            // A current enrollment blocks duplicate enrollment only while it remains within its validity window.
-            ->whereIn('enrollments.status', self::SEAT_STATUSES)
-            ->whereDate('completion_deadline_on', '>=', now()->toDateString())
+        $certificateOnly = (bool) Course::query()->whereKey($courseId)->value('certificate_only');
+        $query = Enrollment::query()->where('student_id', $student->id)->where('course_id', $courseId);
+        if (! $certificateOnly) {
+            $query->whereIn('enrollments.status', self::SEAT_STATUSES)
+                ->whereDate('completion_deadline_on', '>=', now()->toDateString());
+        }
+
+        $unfinished = $query
             ->when($exceptEnrollmentId !== null, fn ($query) => $query->whereKeyNot($exceptEnrollmentId))
             ->exists();
         if ($unfinished) {
             throw ValidationException::withMessages([
-                'course_id' => 'The student already has an active enrollment in this course within its validity period.',
+                'course_id' => $certificateOnly
+                    ? 'The student already has an enrollment in this certificate-only course.'
+                    : 'The student already has an active enrollment in this course within its validity period.',
             ]);
         }
     }

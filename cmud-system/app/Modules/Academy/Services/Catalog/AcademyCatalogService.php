@@ -158,6 +158,7 @@ class AcademyCatalogService
             $subjectIds = $data['subject_ids'] ?? null;
             $branchIds = $data['branch_ids'] ?? null;
             $structureType = $data['structure_type'] ?? 'semesters';
+            $certificateOnly = (bool) ($data['certificate_only'] ?? false);
             $singleRequiresExam = (bool) ($data['single_requires_exam'] ?? false);
             unset($data['subject_ids'], $data['branch_ids'], $data['structure_type'], $data['single_requires_exam']);
 
@@ -165,6 +166,18 @@ class AcademyCatalogService
             $data['status'] = $status;
             $data['is_active'] = $status === 'active';
             $data['is_available_for_enrollment'] = (bool) ($data['is_available_for_enrollment'] ?? $status === 'active');
+
+            if ($certificateOnly) {
+                if (! is_array($branchIds) || $branchIds === []) {
+                    throw ValidationException::withMessages(['branch_ids' => 'Assign a certificate-only course to at least one branch.']);
+                }
+                if (is_array($subjectIds) && $subjectIds !== []) {
+                    throw ValidationException::withMessages(['subject_ids' => 'Certificate-only courses cannot have modules.']);
+                }
+                $data['duration_months'] = 0;
+                $data['completion_period_months'] = 0;
+                $data['certificate_only'] = true;
+            }
 
             app(CertificateCourseReadinessPolicy::class)->assertNewCourseSetup($status, $data['is_available_for_enrollment']);
 
@@ -176,7 +189,19 @@ class AcademyCatalogService
             if ($branchIds !== null) {
                 $this->syncCourseBranches($course, $branchIds);
             }
-            if ($structureType === 'single') {
+            if ($certificateOnly) {
+                // Certificate-only courses use one no-module stage in the standard exam and certificate workflow.
+                $course->stages()->create([
+                    'code' => substr((string) $course->code, 0, 245).'-CERT-01',
+                    'name' => 'Certificate examination',
+                    'sequence_number' => 1,
+                    'duration_months' => 0,
+                    'is_mandatory' => true,
+                    'requires_exam' => true,
+                    'certificate_enabled' => true,
+                    'is_active' => true,
+                ]);
+            } elseif ($structureType === 'single') {
                 $this->ensureSingleSemesterWithExam($course, $subjectIds ?? [], $singleRequiresExam);
             }
             $relations = ['subjects:id,code,name'];
@@ -201,6 +226,14 @@ class AcademyCatalogService
             $subjectIds = $data['subject_ids'] ?? null;
             $branchIds = $data['branch_ids'] ?? null;
             $structureType = $data['structure_type'] ?? null;
+            if (array_key_exists('certificate_only', $data)
+                && (bool) $data['certificate_only'] !== (bool) $course->certificate_only) {
+                throw ValidationException::withMessages(['certificate_only' => 'Course type cannot be changed after creation.']);
+            }
+            unset($data['certificate_only']);
+            if ($course->certificate_only && is_array($subjectIds) && $subjectIds !== []) {
+                throw ValidationException::withMessages(['subject_ids' => 'Certificate-only courses cannot have modules.']);
+            }
             $singleRequiresExam = array_key_exists('single_requires_exam', $data)
                 ? (bool) $data['single_requires_exam']
                 : null;
@@ -251,6 +284,13 @@ class AcademyCatalogService
                 }
             }
             if ($branchIds !== null) {
+                if ($course->certificate_only && $course->enrollments()->exists()) {
+                    $currentBranchIds = $course->branches()->pluck('branches.id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+                    $requestedBranchIds = collect($branchIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
+                    if ($currentBranchIds !== $requestedBranchIds) {
+                        throw ValidationException::withMessages(['branch_ids' => 'Branch assignments cannot change after certificate-only students are enrolled.']);
+                    }
+                }
                 $this->syncCourseBranches($course, $branchIds);
             }
             if ($structureType === 'single') {
@@ -360,6 +400,9 @@ class AcademyCatalogService
     public function createStage(Course $course, array $data): CourseStage
     {
         return DB::transaction(function () use ($course, $data): CourseStage {
+            if ($course->certificate_only) {
+                throw ValidationException::withMessages(['course_id' => 'Certificate-only courses already have their required examination stage.']);
+            }
             $subjectIds = $data['subject_ids'] ?? [];
             unset($data['subject_ids']);
             Course::query()->whereKey($course->id)->lockForUpdate()->firstOrFail();
@@ -384,6 +427,9 @@ class AcademyCatalogService
             $subjectIds = $data['subject_ids'] ?? null;
             unset($data['subject_ids']);
             $course = Course::query()->whereKey($stage->course_id)->lockForUpdate()->firstOrFail();
+            if ($course->certificate_only) {
+                throw ValidationException::withMessages(['stage' => 'The required certificate examination stage cannot be changed.']);
+            }
             $structureFields = ['code', 'name', 'sequence_number', 'duration_months', 'is_mandatory', 'requires_exam', 'is_active'];
             $subjectAssignmentsChanged = $subjectIds !== null
                 && $stage->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->sort()->values()->all()
@@ -469,7 +515,11 @@ class AcademyCatalogService
 
     private function assertBatchBranchBelongsToCourse(int $courseId, int $branchId, bool $requireActive = false): void
     {
-        $courseInstituteId = Course::query()->whereKey($courseId)->value('institute_id');
+        $course = Course::query()->find($courseId);
+        if ($course?->certificate_only) {
+            throw ValidationException::withMessages(['course_id' => 'Certificate-only courses cannot have batches.']);
+        }
+        $courseInstituteId = $course?->institute_id;
         $branchQuery = Branch::query()->whereKey($branchId);
         if ($requireActive) {
             $branchQuery->where('is_active', true);

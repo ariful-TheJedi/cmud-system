@@ -76,7 +76,7 @@ class AcademyPageDataService
         }
         $courses = $courseQuery
             ->with('priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status')
-            ->get(['id', 'name', 'is_available_for_enrollment']);
+            ->get(['id', 'code', 'name', 'is_available_for_enrollment', 'certificate_only']);
         if (! Schema::hasTable('course_branch')) {
             $courses->each(function (Course $course) use ($batches, $branches): void {
                 $branchIds = $batches->where('course_id', $course->id)->pluck('branch_id')->unique();

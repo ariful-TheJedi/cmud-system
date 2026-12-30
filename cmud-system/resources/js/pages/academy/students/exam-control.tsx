@@ -63,7 +63,7 @@ type RosterStudent = {
         full_name: string;
         phone: string | null;
     };
-    course: { id: number; code: string; name: string };
+    course: { id: number; code: string; name: string; certificate_only?: boolean };
     branch: { id: number; name: string };
     batch: {
         id: number;
@@ -87,6 +87,7 @@ type Course = {
     code: string;
     name: string;
     duration_months: number;
+    certificate_only?: boolean;
 };
 type CourseCatalogPage = {
     data: Course[];
@@ -694,7 +695,7 @@ export default function ExamControl() {
                         </p>
                         <form
                             onSubmit={submitSearch}
-                            className="mt-5 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.5fr_auto_auto]"
+                            className="mt-5 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1.5fr_auto_auto]"
                         >
                             <label className="text-xs font-medium text-slate-600">
                                 Course
@@ -894,6 +895,7 @@ export default function ExamControl() {
                                                                     .name
                                                             }
                                                         </p>
+                                                        {student.course.certificate_only && <span className="mt-1 inline-flex rounded-full bg-cyan-50 px-2 py-0.5 text-[10px] font-semibold text-cyan-800">Certificate only</span>}
                                                         <p className="mt-1 text-xs text-slate-500">
                                                             {student.batch
                                                                 ?.name ??

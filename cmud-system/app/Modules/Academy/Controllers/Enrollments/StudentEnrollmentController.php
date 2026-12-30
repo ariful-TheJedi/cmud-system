@@ -3,6 +3,7 @@
 namespace App\Modules\Academy\Controllers\Enrollments;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Academy\Requests\CertificateOnlyEnrollmentRequest;
 use App\Modules\Academy\Requests\StudentEnrollmentRequest;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use App\Modules\Academy\Services\Students\StudentSearchService;
@@ -12,6 +13,35 @@ use Illuminate\Support\Facades\DB;
 
 class StudentEnrollmentController extends Controller
 {
+    public function storeCertificateOnly(
+        CertificateOnlyEnrollmentRequest $request,
+        string $studentCode,
+        StudentSearchService $students,
+        StudentEnrollmentService $enrollments,
+    ): JsonResponse {
+        $student = $students->findByCode($studentCode);
+        $enrollment = $enrollments->enrollCertificateOnly($student, $request->validated());
+
+        return response()->json([
+            'data' => [
+                'student_code' => $student->student_code,
+                'enrollment' => [
+                    'id' => $enrollment->id,
+                    'enrollment_code' => $enrollment->enrollment_code,
+                    'course_id' => $enrollment->course_id,
+                    'branch_id' => $enrollment->branch_id,
+                    'batch_id' => null,
+                    'enrollment_date' => $enrollment->getRawOriginal('enrollment_date'),
+                    'status' => $enrollment->getRawOriginal('status'),
+                    'is_active' => $enrollment->is_active,
+                    'certificate_only' => true,
+                    'initial_payment_required' => false,
+                ],
+            ],
+            'message' => 'Certificate-only course assigned successfully.',
+        ], 201);
+    }
+
     /** Resolve a student ID before enrollment and return only enrollment form details. */
     public function lookup(
         string $studentCode,
@@ -27,6 +57,7 @@ class StudentEnrollmentController extends Controller
                 'student_code' => $student->student_code,
                 'full_name' => $student->full_name,
                 'phone' => $student->phone,
+                'is_admu' => (bool) $student->is_admu,
                 'status' => $status,
                 'eligible_for_enrollment' => in_array($status, ['registered', 'active'], true),
                 'unavailable_course_ids' => $enrollments->unavailableCourseIds($student),

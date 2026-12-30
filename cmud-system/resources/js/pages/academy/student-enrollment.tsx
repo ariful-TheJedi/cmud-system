@@ -26,8 +26,10 @@ type FeeVersion = {
 };
 type CourseOption = {
     id: number;
+    code?: string;
     name: string;
     is_available_for_enrollment: boolean;
+    certificate_only?: boolean;
     price_versions?: FeeVersion[] | null;
     branches?: Array<{ id: number; name: string }> | null;
 };
@@ -59,10 +61,15 @@ type StudentLookup = {
     student_code: string;
     full_name: string;
     phone: string;
+    is_admu: boolean;
     status: string;
     eligible_for_enrollment: boolean;
     unavailable_course_ids: number[];
     admission_branch: { id: number; name: string } | null;
+};
+type StudentLookupState = {
+    state: 'idle' | 'checking' | 'found' | 'missing' | 'unavailable';
+    student?: StudentLookup;
 };
 type CreatedEnrollment = {
     id: number;
@@ -108,6 +115,10 @@ export default function StudentEnrollment({
 function today(): string {
     const date = new Date();
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function requiresAdmuBadge(courseCode?: string): boolean {
+    return (courseCode ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').startsWith('ADMU');
 }
 
 function priceFor(
@@ -166,10 +177,7 @@ export function StudentEnrollmentForm({
 }) {
     const { request } = useApi();
     const [studentCode, setStudentCode] = useState('');
-    const [studentLookup, setStudentLookup] = useState<{
-        state: 'idle' | 'checking' | 'found' | 'missing' | 'unavailable';
-        student?: StudentLookup;
-    }>({ state: 'idle' });
+    const [studentLookup, setStudentLookup] = useState<StudentLookupState>({ state: 'idle' });
     const [courseId, setCourseId] = useState('');
     const [batchId, setBatchId] = useState('');
     const [enrollmentCode, setEnrollmentCode] = useState('');
@@ -192,6 +200,13 @@ export function StudentEnrollmentForm({
         enrollment: CreatedEnrollment;
         payment: CreatedPayment;
     } | null>(null);
+    const [certificateCourseId, setCertificateCourseId] = useState('');
+    const [certificateStudentIdentifier, setCertificateStudentIdentifier] = useState('');
+    const [certificateStudentLookup, setCertificateStudentLookup] = useState<StudentLookupState>({ state: 'idle' });
+    const [certificateEnrollmentCode, setCertificateEnrollmentCode] = useState('');
+    const [certificateAssignmentBusy, setCertificateAssignmentBusy] = useState(false);
+    const [certificateAssignmentNotice, setCertificateAssignmentNotice] = useState('');
+    const [certificateAssignmentError, setCertificateAssignmentError] = useState('');
 
     useEffect(() => {
         const code = studentCode.trim();
@@ -231,6 +246,43 @@ export function StudentEnrollmentForm({
         };
     }, [studentCode, request]);
 
+    useEffect(() => {
+        const identifier = certificateStudentIdentifier.trim();
+        if (!identifier) {
+            setCertificateStudentLookup({ state: 'idle' });
+            setCertificateCourseId('');
+            setCertificateEnrollmentCode('');
+            return;
+        }
+
+        const controller = new AbortController();
+        setCertificateStudentLookup({ state: 'checking' });
+        const timeout = window.setTimeout(() => {
+            void request<{ data: StudentLookup }>(
+                `/students/${encodeURIComponent(identifier)}/enrollment-lookup`,
+                { signal: controller.signal },
+            )
+                .then((response) => {
+                    setCertificateStudentLookup({ state: 'found', student: response.data.data });
+                    setCertificateCourseId('');
+                    setCertificateEnrollmentCode('');
+                })
+                .catch((caught) => {
+                    if (controller.signal.aborted) return;
+                    setCertificateStudentLookup({
+                        state: caught instanceof ApiRequestError && caught.status === 404 ? 'missing' : 'unavailable',
+                    });
+                    setCertificateCourseId('');
+                    setCertificateEnrollmentCode('');
+                });
+        }, 400);
+
+        return () => {
+            window.clearTimeout(timeout);
+            controller.abort();
+        };
+    }, [certificateStudentIdentifier, request]);
+
     const branchId = String(studentLookup.student?.admission_branch?.id ?? '');
     const branch = studentLookup.student?.admission_branch ?? null;
     // Normalize IDs because Inertia may serialize relation IDs as strings in some environments.
@@ -238,7 +290,7 @@ export function StudentEnrollmentForm({
     const unavailableCourseIds = new Set(
         studentLookup.student?.unavailable_course_ids.map(Number) ?? [],
     );
-    const branchCourses = (Array.isArray(courses) ? courses : []).map((item) => {
+    const branchCourses = (Array.isArray(courses) ? courses : []).filter((item) => !item.certificate_only).map((item) => {
         const hasBranchAssignment = (
             Array.isArray(item.branches) ? item.branches : []
         ).some(
@@ -253,15 +305,20 @@ export function StudentEnrollmentForm({
 
         const alreadyEnrolled = unavailableCourseIds.has(Number(item.id));
         const offeredAtBranch = hasBranchAssignment || hasAvailableBranchBatch;
+        const needsAdmuBadge = requiresAdmuBadge(item.code);
+        const hasAdmuBadge = studentLookup.student?.is_admu === true;
 
         return {
             ...item,
             selectable:
                 item.is_available_for_enrollment &&
                 offeredAtBranch &&
-                !alreadyEnrolled,
+                !alreadyEnrolled &&
+                (!needsAdmuBadge || hasAdmuBadge),
             unavailableReason: alreadyEnrolled
                 ? 'Already enrolled'
+                : needsAdmuBadge && !hasAdmuBadge
+                  ? 'Student does not have the ADMU badge'
                 : !item.is_available_for_enrollment
                   ? 'Not open for enrollment'
                   : !offeredAtBranch
@@ -269,6 +326,37 @@ export function StudentEnrollmentForm({
                     : '',
         };
     });
+    const certificateBranchId = String(certificateStudentLookup.student?.admission_branch?.id ?? '');
+    const certificateUnavailableCourseIds = new Set(
+        certificateStudentLookup.student?.unavailable_course_ids.map(Number) ?? [],
+    );
+    const certificateCourseChoices = (Array.isArray(courses) ? courses : [])
+        .filter((course) => course.certificate_only)
+        .map((course) => {
+            const branchAssigned = Boolean(certificateBranchId) && (course.branches ?? [])
+                .some((assignedBranch) => Number(assignedBranch.id) === Number(certificateBranchId));
+            const alreadyEnrolled = certificateUnavailableCourseIds.has(Number(course.id));
+            const available = course.is_available_for_enrollment;
+
+            return {
+                ...course,
+                selectable: branchAssigned && available && !alreadyEnrolled
+                    && (!requiresAdmuBadge(course.code) || certificateStudentLookup.student?.is_admu === true)
+                    && certificateStudentLookup.student?.eligible_for_enrollment === true,
+                unavailableReason: !certificateStudentLookup.student?.eligible_for_enrollment
+                    ? 'Student is not eligible for enrollment'
+                    : requiresAdmuBadge(course.code) && !certificateStudentLookup.student?.is_admu
+                        ? 'Student does not have the ADMU badge'
+                    : !branchAssigned
+                        ? 'Not assigned to the student’s admission branch'
+                        : !available
+                            ? 'Not open for enrollment'
+                            : alreadyEnrolled
+                                ? 'Student already has an active enrollment'
+                                : '',
+            };
+        });
+    const availableCertificateCourses = certificateCourseChoices.filter((course) => course.selectable);
     const eligibleBatches = batches.filter(
         (item) => Number(item.branch_id) === Number(branchId),
     );
@@ -312,6 +400,45 @@ export function StudentEnrollmentForm({
         setAgreedCourseFee(fee);
         setAmount(fee);
     }, [price?.id, price?.amount]);
+
+    async function assignCertificateOnlyCourse() {
+        const student = certificateStudentLookup.student;
+        if (!student || !certificateCourseId || !certificateEnrollmentCode.trim()) return;
+        setCertificateAssignmentBusy(true);
+        setCertificateAssignmentError('');
+        setCertificateAssignmentNotice('');
+        try {
+            const response = await request<{ data: { enrollment: CreatedEnrollment & { certificate_only: boolean } }; message?: string }>(
+                `/students/${encodeURIComponent(student.student_code)}/certificate-only-enrollments`,
+                {
+                    method: 'POST',
+                    data: {
+                        course_id: Number(certificateCourseId),
+                        enrollment_code: certificateEnrollmentCode.trim(),
+                        enrollment_date: today(),
+                    },
+                },
+            );
+            setCertificateAssignmentNotice(`${response.data.data.enrollment.enrollment_code} assigned. No batch or payment is required. The student is ready for Exam Control.`);
+            setStudentLookup((current) => current.student ? {
+                ...current,
+                student: {
+                    ...current.student,
+                    unavailable_course_ids: [...new Set([...current.student.unavailable_course_ids, Number(certificateCourseId)])],
+                },
+            } : current);
+            setCertificateCourseId('');
+            setCertificateEnrollmentCode('');
+        } catch (reason) {
+            setCertificateAssignmentError(
+                reason instanceof ApiRequestError
+                    ? Object.values(reason.errors ?? {}).flat()[0] ?? reason.message
+                    : reason instanceof Error ? reason.message : 'Unable to assign this certificate-only course.',
+            );
+        } finally {
+            setCertificateAssignmentBusy(false);
+        }
+    }
 
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -495,7 +622,7 @@ export function StudentEnrollmentForm({
                                 disabled={!branchId}
                                 placeholder="Select course"
                                 searchPlaceholder="Search courses..."
-                                emptyMessage="No active courses are available."
+                                emptyMessage="No courses are available for this student's admission branch."
                                 onChange={(value) => {
                                     setCourseId(value);
                                     setBatchId('');
@@ -866,6 +993,27 @@ export function StudentEnrollmentForm({
                     </div>
                 </fieldset>
             </form>
+            <section className="space-y-4 rounded-2xl border border-cyan-200 bg-white p-5 shadow-sm">
+                <div><h2 className="text-base font-semibold text-[#17375C]">Assign certificate-only course</h2><p className="mt-1 text-sm text-slate-600">Enter the student ID or phone number here. The system checks the student and their admission branch before enabling course assignment. No batch or payment is required.</p></div>
+                <label className="block text-xs font-semibold text-slate-600">Student ID or phone number<input className={inputClass} value={certificateStudentIdentifier} onChange={(event) => setCertificateStudentIdentifier(event.target.value)} autoComplete="off" placeholder="Enter student ID or phone number" /></label>
+                {certificateStudentLookup.state === 'checking' && <StatusMessage variant="info">Checking student…</StatusMessage>}
+                {certificateStudentLookup.state === 'missing' && <StatusMessage variant="error">No student matches that ID or phone number.</StatusMessage>}
+                {certificateStudentLookup.state === 'unavailable' && <StatusMessage variant="error">Unable to check this student right now. Try again.</StatusMessage>}
+                {certificateStudentLookup.state === 'found' && certificateStudentLookup.student && <StatusMessage variant={certificateStudentLookup.student.eligible_for_enrollment && certificateStudentLookup.student.admission_branch ? 'success' : 'warning'} title={`${certificateStudentLookup.student.full_name} · ${certificateStudentLookup.student.student_code}`}>
+                    {certificateStudentLookup.student.admission_branch
+                        ? `Admission branch: ${certificateStudentLookup.student.admission_branch.name} · ADMU badge: ${certificateStudentLookup.student.is_admu ? 'Yes' : 'No'}`
+                        : 'This student has no admission branch. Set the branch before assigning a certificate-only course.'}
+                    {!certificateStudentLookup.student.eligible_for_enrollment && ' This student is not eligible for enrollment.'}
+                </StatusMessage>}
+                {certificateStudentLookup.state === 'found' && certificateStudentLookup.student?.admission_branch && certificateCourseChoices.length === 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">No active certificate-only courses were found for this institute. Check that the course is marked Certificate only, active, and open for enrollment.</p>}
+                {certificateStudentLookup.state === 'found' && certificateStudentLookup.student?.admission_branch && certificateCourseChoices.length > 0 && <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="text-xs font-semibold text-slate-600">Certificate-only course<select className={inputClass} value={certificateCourseId} onChange={(event) => setCertificateCourseId(event.target.value)}><option value="">Select course</option>{certificateCourseChoices.map((course) => <option key={course.id} value={course.id} disabled={!course.selectable}>{course.name}{course.selectable ? '' : ` · ${course.unavailableReason}`}</option>)}</select></label>
+                    <label className="text-xs font-semibold text-slate-600">Enrollment ID<input className={inputClass} required value={certificateEnrollmentCode} onChange={(event) => setCertificateEnrollmentCode(event.target.value)} maxLength={100} placeholder="Enter enrollment ID" /></label>
+                </div>}
+                {certificateAssignmentNotice && <StatusMessage variant="success">{certificateAssignmentNotice}</StatusMessage>}
+                {certificateAssignmentError && <StatusMessage variant="error">{certificateAssignmentError}</StatusMessage>}
+                {certificateStudentLookup.state === 'found' && availableCertificateCourses.length > 0 && <div className="flex justify-end"><button type="button" onClick={() => void assignCertificateOnlyCourse()} disabled={certificateAssignmentBusy || !certificateStudentLookup.student?.eligible_for_enrollment || !certificateStudentLookup.student.admission_branch || !certificateCourseId || !certificateEnrollmentCode.trim()} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#087586] px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{certificateAssignmentBusy && <LoaderCircle size={15} className="animate-spin" />}{certificateAssignmentBusy ? 'Assigning…' : 'Assign certificate course'}</button></div>}
+            </section>
             {success && (
                 <StatusMessage
                     variant="success"

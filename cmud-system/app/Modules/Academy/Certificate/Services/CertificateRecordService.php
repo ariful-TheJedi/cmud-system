@@ -12,6 +12,8 @@ use App\Models\Academy\StudentStageRecord;
 use App\Models\Institute\Branch;
 use App\Models\Security\User;
 use App\Modules\Finance\Services\StudentFinance\StudentFinancialOverviewService;
+use App\Modules\Institute\Services\Institute\InstituteProfile;
+use App\Support\Access\BranchAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -19,15 +21,25 @@ use Illuminate\Support\Carbon;
 /** Read-only certificate roster and the enrollment evidence staff reviews manually. */
 class CertificateRecordService
 {
-    public function __construct(private readonly CertificateAccessService $access, private readonly StudentFinancialOverviewService $finances) {}
+    public function __construct(
+        private readonly CertificateAccessService $access,
+        private readonly StudentFinancialOverviewService $finances,
+        private readonly InstituteProfile $instituteProfile,
+    ) {}
 
-    /** Return certificate filter choices from this user's branch-visible enrollments and batches. */
+    /** Return the institute-wide course filter with branch-scoped batch and roster access. */
     public function options(User $user): array
     {
-        $courseIds = $this->access->scopeEnrollments(Enrollment::query(), $user)
-            ->select('course_id')->distinct()->pluck('course_id');
-        $branchIds = $this->access->scopeEnrollments(Enrollment::query(), $user)->select('branch_id')->distinct()->pluck('branch_id');
-        $courses = Course::query()->whereIn('id', $courseIds)->orderBy('name')->get(['id', 'code', 'name']);
+        $visibleBranchIds = BranchAccess::ids($user);
+        $branchIds = $visibleBranchIds === null
+            ? Branch::query()->where('institute_id', $this->instituteProfile->id() ?? 0)->where('is_active', true)->pluck('id')
+            : collect($visibleBranchIds);
+        // Match Exam Control: offer the whole institute course catalog in the filter.
+        // Student roster records remain restricted by CertificateAccessService below.
+        $courseIds = Course::query()
+            ->where('institute_id', $this->instituteProfile->id() ?? 0)
+            ->pluck('id');
+        $courses = Course::query()->whereIn('id', $courseIds)->orderBy('name')->get(['id', 'code', 'name', 'certificate_only']);
         $batches = Batch::query()->whereIn('course_id', $courseIds)->whereIn('branch_id', $branchIds)->orderBy('name')->get(['id', 'course_id', 'code', 'name']);
 
         return [
@@ -36,6 +48,7 @@ class CertificateRecordService
                 'id' => (int) $course->id,
                 'code' => $course->code,
                 'name' => $course->name,
+                'certificate_only' => (bool) $course->certificate_only,
             ])->all(),
             'batches' => $batches->map(fn (Batch $batch): array => [
                 'id' => (int) $batch->id,
@@ -55,8 +68,13 @@ class CertificateRecordService
         $page = StudentStageRecord::query()
             ->whereHas('enrollment', fn (Builder $query) => $this->access->scopeEnrollments($query, $user))
             // Passing the latest exam makes the student eligible; the optional semester flag must not hide them.
-            ->whereHas('courseStage', fn (Builder $stage) => $stage->where('is_active', true))
+            ->whereHas('courseStage', fn (Builder $stage) => $stage->where('is_active', true)->where('certificate_enabled', true))
+            ->where('status', 'completed')
             ->whereHas('latestExam', fn (Builder $exam) => $exam->where('result_status', 'passed'))
+            ->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where(function (Builder $eligibleStudent): void {
+                $eligibleStudent->whereHas('course', fn (Builder $course) => $course->whereRaw("UPPER(REPLACE(code, '-', '')) NOT LIKE ?", ['ADMU%']))
+                    ->orWhereHas('student', fn (Builder $student) => $student->where('is_admu', true));
+            }))
             ->when(filled($filters['course_id'] ?? null), fn (Builder $stage) => $stage->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where('course_id', $filters['course_id'])))
             ->when(filled($filters['batch_id'] ?? null), fn (Builder $stage) => $stage->where('batch_id', $filters['batch_id']))
             ->when(filled($filters['branch_id'] ?? null), fn (Builder $stage) => $stage->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where('branch_id', $filters['branch_id'])))
@@ -77,7 +95,7 @@ class CertificateRecordService
                 });
             })
             ->with([
-                'enrollment.student:id,student_code,full_name', 'enrollment.course:id,code,name,institute_id',
+                'enrollment.student:id,student_code,full_name', 'enrollment.course:id,code,name,institute_id,certificate_only',
                 'enrollment.branch:id,name', 'enrollment.batch:id,code,name,starts_on,expected_ends_on,actual_ends_on',
                 'enrollment.stageRecords.courseStage', 'enrollment.stageRecords.latestExam',
                 'batch:id,code,name', 'courseStage', 'latestExam', 'certificates.reissueRequests',
@@ -130,7 +148,7 @@ class CertificateRecordService
                 'batch' => $enrollment->batch,
                 'financial_summary' => $financialSummary,
             ],
-            'course' => $stage->enrollment->course->only(['id', 'code', 'name']),
+            'course' => $stage->enrollment->course->only(['id', 'code', 'name', 'certificate_only']),
             'branch' => $stage->enrollment->branch?->only(['id', 'name']),
             'batch' => $stage->batch?->only(['id', 'code', 'name']),
             'stage_record_id' => $stage->id,

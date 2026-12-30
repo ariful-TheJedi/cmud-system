@@ -11,6 +11,8 @@ import type { Auth, BreadcrumbItem } from '@/types';
 type Course = {
     id: number;
     name: string;
+    is_available_for_enrollment: boolean;
+    certificate_only?: boolean;
     branches?: Array<{ id: number; name: string }>;
     price_versions?: Array<{ id: number; branch_id: number | null; amount: string; effective_from: string; effective_to: string | null; status: string; version_number: number }>;
 };
@@ -31,15 +33,15 @@ type Enrollment = {
     enrollment_code: string;
     course_id: number;
     branch_id: number;
-    batch_id: number;
+    batch_id: number | null;
     enrollment_date: string;
     starts_on: string;
     completion_deadline_on: string;
     status: string;
     can_delete: boolean;
     student: { student_code: string; full_name: string; phone: string };
-    course: { id: number; name: string };
-    batch: { id: number; name: string };
+    course: { id: number; name: string; certificate_only?: boolean };
+    batch: { id: number; name: string } | null;
     branch: { id: number; name: string };
     academic_statuses: Array<{
         course_stage_id: number;
@@ -214,10 +216,10 @@ export default function EnrollmentsPage({ branches, courses, batches, paymentMet
         ? batches.filter((batch) => Number(batch.course_id) === Number(editCourseId) && Number(batch.branch_id) === editing.branch_id)
         : [];
     const editCourses = editing
-        ? courses.filter((course) =>
+        ? courses.filter((course) => !course.certificate_only && (
               course.branches?.some((branch) => Number(branch.id) === editing.branch_id) ||
-              batches.some((batch) => Number(batch.course_id) === Number(course.id) && Number(batch.branch_id) === editing.branch_id),
-          )
+              batches.some((batch) => Number(batch.course_id) === Number(course.id) && Number(batch.branch_id) === editing.branch_id)
+          ))
         : [];
 
     return (
@@ -260,12 +262,12 @@ export default function EnrollmentsPage({ branches, courses, batches, paymentMet
                                                 <tr key={row.id} className="align-top">
                                                     <td className="px-4 py-3 font-medium text-[#17375C]">{row.enrollment_code}<span className="mt-1 block text-xs font-normal text-slate-400">{date(row.enrollment_date)}</span></td>
                                                     <td className="px-4 py-3">{row.student.full_name}<span className="mt-1 block text-xs text-slate-400">{row.student.student_code} · {row.student.phone}</span></td>
-                                                    <td className="px-4 py-3">{row.course.name}<span className="mt-1 block text-xs text-slate-400">{row.batch.name}</span></td>
+                                                    <td className="px-4 py-3">{row.course.name}{row.course.certificate_only && <span className="ml-2 rounded-full bg-cyan-50 px-2 py-0.5 text-[10px] font-semibold text-cyan-800">Certificate only</span>}<span className="mt-1 block text-xs text-slate-400">{row.batch?.name ?? 'No batch assigned'}</span></td>
                                                     <td className="px-4 py-3 text-slate-600">{row.branch.name}</td>
                                                     <td className="px-4 py-3 text-xs text-slate-600">Until {date(row.completion_deadline_on)}</td>
                                                     <td className="px-4 py-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize text-slate-700">{row.status.replaceAll('_', ' ')}</span></td>
                                                     <td className="px-4 py-3"><div className="flex items-center gap-2">
-                                                        {(canUpdate || canUpdateStatus || canUpdateExam) && <button type="button" aria-label={'Edit ' + row.enrollment_code} onClick={() => { setEditing(row); setEditCourseId(String(row.course_id)); setEditBatch(String(row.batch_id)); setEditStatus(row.status); setEditExamStatuses(Object.fromEntries(row.academic_statuses.map((stage) => [stage.course_stage_id, stage.exam_status]))); setEditReason(''); }} className="rounded-md p-2 text-slate-500 hover:bg-slate-100 hover:text-[#17375C]"><Pencil size={15} /></button>}
+                                                        {(canUpdate || canUpdateStatus || canUpdateExam) && <button type="button" aria-label={'Edit ' + row.enrollment_code} onClick={() => { setEditing(row); setEditCourseId(String(row.course_id)); setEditBatch(row.batch_id === null ? '' : String(row.batch_id)); setEditStatus(row.status); setEditExamStatuses(Object.fromEntries(row.academic_statuses.map((stage) => [stage.course_stage_id, stage.exam_status]))); setEditReason(''); }} className="rounded-md p-2 text-slate-500 hover:bg-slate-100 hover:text-[#17375C]"><Pencil size={15} /></button>}
                                                         {canDelete && row.can_delete && <button type="button" aria-label={'Delete ' + row.enrollment_code} onClick={() => setDeleting(row)} className="rounded-md p-2 text-rose-600 hover:bg-rose-50"><Trash2 size={15} /></button>}
                                                     </div></td>
                                                 </tr>
@@ -292,11 +294,11 @@ export default function EnrollmentsPage({ branches, courses, batches, paymentMet
                                 <DialogDescription>Update the selected enrollment details.</DialogDescription>
                             </DialogHeader>
                             <div><h2 className="font-semibold text-[#17375C]">Update enrollment</h2><p className="text-sm text-slate-500">{editing.enrollment_code} · {editing.student.full_name}</p></div>
-                            {canUpdate && <label className="block text-sm font-medium">Enrollment ID<input required maxLength={100} value={editing.enrollment_code} onChange={(event) => setEditing({ ...editing, enrollment_code: event.target.value })} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3" /></label>}
-                            {canUpdate && <label className="block text-sm font-medium">Course<select value={editCourseId} onChange={(event) => { setEditCourseId(event.target.value); setEditBatch(''); }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3">{editCourses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}</select></label>}
-                            {canUpdate && <label className="block text-sm font-medium">Batch<select value={editBatch} onChange={(event) => setEditBatch(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3"><option value="">Select batch</option>{editBatch === String(editing.batch_id) && !editBatches.some((batch) => Number(batch.id) === editing.batch_id) && <option value={editing.batch_id}>{editing.batch.name} (current)</option>}{editBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}</select></label>}
-                            {canUpdateStatus && <label className="block text-sm font-medium">Status<select value={editStatus} onChange={(event) => setEditStatus(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3">{statuses.map((item) => <option key={item} value={item}>{item.replaceAll('_', ' ')}</option>)}</select></label>}
-                            {canUpdate && <label className="block text-sm font-medium">Enrollment date<input type="date" value={editing.enrollment_date.slice(0, 10)} onChange={(event) => setEditing({ ...editing, enrollment_date: event.target.value })} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3" /></label>}
+                            {canUpdate && !editing.course.certificate_only && <label className="block text-sm font-medium">Enrollment ID<input required maxLength={100} value={editing.enrollment_code} onChange={(event) => setEditing({ ...editing, enrollment_code: event.target.value })} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3" /></label>}
+                            {canUpdate && !editing.course.certificate_only && <label className="block text-sm font-medium">Course<select value={editCourseId} onChange={(event) => { setEditCourseId(event.target.value); setEditBatch(''); }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3">{editCourses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}</select></label>}
+                            {canUpdate && !editing.course.certificate_only && <label className="block text-sm font-medium">Batch<select value={editBatch} onChange={(event) => setEditBatch(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3"><option value="">Select batch</option>{editBatch === String(editing.batch_id) && editing.batch && !editBatches.some((batch) => Number(batch.id) === editing.batch_id) && <option value={editing.batch_id!}>{editing.batch.name} (current)</option>}{editBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}</select></label>}
+                            {canUpdateStatus && !editing.course.certificate_only && <label className="block text-sm font-medium">Status<select value={editStatus} onChange={(event) => setEditStatus(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3">{statuses.map((item) => <option key={item} value={item}>{item.replaceAll('_', ' ')}</option>)}</select></label>}
+                            {canUpdate && !editing.course.certificate_only && <label className="block text-sm font-medium">Enrollment date<input type="date" value={editing.enrollment_date.slice(0, 10)} onChange={(event) => setEditing({ ...editing, enrollment_date: event.target.value })} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3" /></label>}
                             <section className="space-y-3 rounded-xl border border-slate-200 p-4">
                                 <div><h3 className="text-sm font-semibold text-[#17375C]">Semester exam and certificate status</h3><p className="mt-1 text-xs text-slate-500">Exam changes use the exam workflow. Certificate status follows its issue and delivery workflow.</p></div>
                                 {permissions.has('academy.certificates.view') && <Link href="/academy/certificates" className="inline-flex rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-[#17375C] hover:bg-slate-50">Open certificate management</Link>}
@@ -321,7 +323,7 @@ export default function EnrollmentsPage({ branches, courses, batches, paymentMet
                             <label className="block text-sm font-medium">Reason<textarea value={editReason} onChange={(event) => setEditReason(event.target.value)} rows={3} maxLength={2000} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 font-normal" /></label>
                             <DialogFooter className="flex-row justify-end gap-2">
                                 <button type="button" onClick={() => setEditing(null)} disabled={saving} className="rounded-lg border border-slate-200 px-4 py-2 text-sm">Cancel</button>
-                                <button type="button" disabled={saving || (canUpdate && !editBatch)} onClick={() => void saveAssignment()} className="rounded-lg bg-[#17375C] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'Saving…' : 'Save changes'}</button>
+                                <button type="button" disabled={saving || (canUpdate && !editing.course.certificate_only && !editBatch)} onClick={() => void saveAssignment()} className="rounded-lg bg-[#17375C] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'Saving…' : 'Save changes'}</button>
                             </DialogFooter>
                         </DialogContent>
                         </Dialog>

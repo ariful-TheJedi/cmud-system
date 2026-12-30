@@ -71,7 +71,7 @@ class StudentEnrollmentService
             })
             ->with([
                 'student:id,student_code,full_name,phone,admission_branch_id',
-                'course:id,code,name,duration_months,completion_period_months',
+                'course:id,code,name,duration_months,completion_period_months,certificate_only',
                 'course.stages:id,course_id,name,sequence_number,requires_exam,certificate_enabled,is_active',
                 'batch:id,course_id,branch_id,code,name,starts_on',
                 'branch:id,name',
@@ -154,6 +154,7 @@ class StudentEnrollmentService
                 ->lockForUpdate()
                 ->whereKey($data['course_id'])
                 ->firstOrFail();
+            $this->assertAdmuBadgeEligibility($lockedStudent, $course);
             $batch = Batch::query()
                 ->lockForUpdate()
                 ->whereKey($data['batch_id'])
@@ -326,6 +327,77 @@ class StudentEnrollmentService
         });
     }
 
+    /** Assign a no-fee, no-batch certificate course while preserving standard enrollment identity and scope checks. */
+    public function enrollCertificateOnly(Student $student, array $data): Enrollment
+    {
+        return DB::transaction(function () use ($student, $data): Enrollment {
+            $lockedStudent = Student::query()->lockForUpdate()->whereKey($student->getKey())->firstOrFail();
+            $course = Course::query()->lockForUpdate()->whereKey((int) $data['course_id'])->firstOrFail();
+            $this->integrity->assertStudentEligible($lockedStudent);
+
+            if ((int) $lockedStudent->institute_id !== (int) ($this->instituteProfile->id() ?? 0)
+                || (int) $course->institute_id !== (int) $lockedStudent->institute_id) {
+                throw ValidationException::withMessages(['course_id' => 'Choose a certificate-only course from the configured institute.']);
+            }
+            if (! $course->certificate_only || ! $course->is_active
+                || $course->getRawOriginal('status') !== 'active' || ! $course->is_available_for_enrollment) {
+                throw ValidationException::withMessages(['course_id' => 'Choose an active certificate-only course available for enrollment.']);
+            }
+            $this->assertAdmuBadgeEligibility($lockedStudent, $course);
+
+            $branch = $lockedStudent->admissionBranch()->first();
+            if ($branch === null || ! $branch->is_active || (int) $branch->institute_id !== (int) $lockedStudent->institute_id) {
+                throw ValidationException::withMessages(['student' => 'Set an active admission branch for the student before assigning this course.']);
+            }
+            $this->integrity->assertActorBranch((int) $branch->id);
+            if (Schema::hasTable('course_branch') && ! $course->branches()->whereKey($branch->id)->exists()) {
+                throw ValidationException::withMessages(['course_id' => 'This certificate-only course is not assigned to the student’s admission branch.']);
+            }
+            if (! $course->certificateTemplates()->where('category', 'academic')->where('is_active', true)->exists()) {
+                throw ValidationException::withMessages(['course_id' => 'Add an active Academic or Main certificate template before assigning this course.']);
+            }
+
+            $stages = $course->stages()->where('is_active', true)->orderBy('sequence_number')->get();
+            if ($stages->count() !== 1 || ! $stages[0]->requires_exam || ! $stages[0]->certificate_enabled || (int) $stages[0]->duration_months !== 0 || $stages[0]->subjects()->exists()) {
+                throw ValidationException::withMessages(['course_id' => 'The certificate-only course must have one active exam and certificate stage with no modules.']);
+            }
+
+            $this->integrity->assertCourseAvailable($lockedStudent, (int) $course->id);
+            $enrollmentDate = Carbon::parse((string) $data['enrollment_date']);
+            if ($lockedStudent->admission_date !== null
+                && $enrollmentDate->lt(Carbon::parse($lockedStudent->getRawOriginal('admission_date'))->startOfDay())) {
+                throw ValidationException::withMessages(['enrollment_date' => 'Enrollment cannot precede the student admission date.']);
+            }
+
+            $enrollment = Enrollment::query()->create([
+                'enrollment_code' => trim((string) $data['enrollment_code']),
+                'student_id' => $lockedStudent->id,
+                'course_id' => $course->id,
+                'branch_id' => $branch->id,
+                'batch_id' => null,
+                'enrollment_date' => $enrollmentDate,
+                'starts_on' => $enrollmentDate,
+                'expected_completion_on' => $enrollmentDate,
+                'completion_deadline_on' => $enrollmentDate,
+                'status' => 'ongoing',
+                'is_active' => true,
+                'notes' => 'Certificate-only course enrollment; no batch or tuition applies.',
+            ]);
+
+            $this->recordEnrollmentHistory($enrollment, 'created', null, [
+                'course_id' => $course->id,
+                'branch_id' => $branch->id,
+                'batch_id' => null,
+                'status' => 'ongoing',
+                'certificate_only' => true,
+                'tuition_required' => false,
+            ]);
+            $this->createInitialStageRecords($enrollment, $course, null, $enrollmentDate);
+
+            return $enrollment->refresh();
+        });
+    }
+
     public function transferBatch(Enrollment $enrollment, Batch $newBatch, ?string $reason = null): Enrollment
     {
         return DB::transaction(function () use ($enrollment, $newBatch, $reason): Enrollment {
@@ -334,11 +406,15 @@ class StudentEnrollmentService
                 ->whereKey($enrollment->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+            if ($lockedEnrollment->course()->value('certificate_only')) {
+                throw ValidationException::withMessages(['enrollment' => 'Certificate-only enrollments do not use batch transfers.']);
+            }
             $lockedBatch = Batch::query()
                 ->whereKey($newBatch->id)
                 ->lockForUpdate()
                 ->firstOrFail();
             $course = Course::query()->findOrFail($lockedEnrollment->course_id);
+            $this->assertAdmuBadgeEligibility($student, $course);
             $branch = Branch::query()->find($lockedBatch->branch_id);
             $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
             $this->integrity->assertActorBranch((int) $lockedBatch->branch_id);
@@ -433,7 +509,11 @@ class StudentEnrollmentService
                 ->whereKey($enrollment->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+            if ($lockedEnrollment->course()->value('certificate_only') || $newCourse->certificate_only) {
+                throw ValidationException::withMessages(['enrollment' => 'Certificate-only enrollments cannot be reassigned to a batch or another course.']);
+            }
             $course = Course::query()->whereKey($newCourse->id)->lockForUpdate()->firstOrFail();
+            $this->assertAdmuBadgeEligibility($student, $course);
             $batch = Batch::query()->whereKey($newBatch->id)->lockForUpdate()->firstOrFail();
             $branch = Branch::query()->find($batch->branch_id);
             $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
@@ -570,6 +650,13 @@ class StudentEnrollmentService
             $lockedEnrollment = Enrollment::query()->whereKey($enrollment->id)->lockForUpdate()->firstOrFail();
             $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
 
+            if ($lockedEnrollment->course()->value('certificate_only')
+                && $lockedEnrollment->stageRecords()->where(function ($query): void {
+                    $query->whereHas('examRecords')->orWhereHas('certificates');
+                })->exists()) {
+                throw ValidationException::withMessages(['enrollment' => 'A certificate-only enrollment with exam or certificate history cannot be deleted.']);
+            }
+
             if (! $this->canDelete($lockedEnrollment)) {
                 abort(409, 'An enrollment with tuition payment records cannot be deleted.');
             }
@@ -607,6 +694,16 @@ class StudentEnrollmentService
         return ! $enrollment->tuitionPayments()->exists();
     }
 
+    private function assertAdmuBadgeEligibility(Student $student, Course $course): void
+    {
+        $normalizedCourseCode = preg_replace('/[^A-Z0-9]/', '', strtoupper(trim((string) $course->code))) ?? '';
+        if (str_starts_with($normalizedCourseCode, 'ADMU') && ! $student->is_admu) {
+            throw ValidationException::withMessages([
+                'student' => 'This ADMU course can only be assigned to a student with the ADMU badge.',
+            ]);
+        }
+    }
+
     public function updateStatus(Enrollment $enrollment, string $status, ?string $reason = null): Enrollment
     {
         if (! in_array($status, array_column(EnrollmentStatus::cases(), 'value'), true)) {
@@ -623,6 +720,9 @@ class StudentEnrollmentService
                 ->firstOrFail();
             $oldStatus = $lockedEnrollment->getRawOriginal('status');
             $this->integrity->assertActorBranch((int) $lockedEnrollment->branch_id);
+            if ($lockedEnrollment->course()->value('certificate_only')) {
+                throw ValidationException::withMessages(['status' => 'Certificate-only enrollment status is managed by its exam and certificate stage.']);
+            }
 
             if ($oldStatus === $status) {
                 return $lockedEnrollment;
@@ -645,6 +745,7 @@ class StudentEnrollmentService
                 }
                 if (! in_array($oldStatus, self::ACTIVE_ENROLLMENT_STATUSES, true)) {
                     $course = Course::query()->findOrFail($lockedEnrollment->course_id);
+                    $this->assertAdmuBadgeEligibility($student, $course);
                     $branch = Branch::query()->find($lockedEnrollment->branch_id);
                     if (! $branch?->is_active || (int) $branch->institute_id !== (int) $student->institute_id
                         || (int) $course->institute_id !== (int) $student->institute_id
@@ -734,7 +835,7 @@ class StudentEnrollmentService
             ->get();
     }
 
-    private function createInitialStageRecords(Enrollment $enrollment, Course $course, Batch $batch, Carbon $startsOn): void
+    private function createInitialStageRecords(Enrollment $enrollment, Course $course, ?Batch $batch, Carbon $startsOn): void
     {
         $stages = $course->stages()
             ->where('is_active', true)
@@ -747,7 +848,7 @@ class StudentEnrollmentService
             $record = StudentStageRecord::query()->create([
                 'enrollment_id' => $enrollment->id,
                 'course_stage_id' => $stage->id,
-                'batch_id' => $batch->id,
+                'batch_id' => $batch?->id,
                 'started_on' => $index === 0 ? $stageStart->toDateString() : null,
                 'expected_completion_on' => $stageEnd->toDateString(),
                 'status' => $index === 0 ? 'ongoing' : 'pending',

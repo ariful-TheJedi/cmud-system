@@ -6,7 +6,7 @@ import StatusMessage from '@/components/academy/status-message';
 import type { Auth, BreadcrumbItem } from '@/types';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { LoaderCircle, Plus, Trash2, UserPlus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 type BranchOption = { id: number; name: string };
 type MedicalCollegeOption = { id: number; name: string };
@@ -72,6 +72,34 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
     const [createdStudentCode, setCreatedStudentCode] = useState('');
     const [successMessage, setSuccessMessage] = useState('');
     const [addingMedicalCollege, setAddingMedicalCollege] = useState(false);
+    const [phoneCheck, setPhoneCheck] = useState<'idle' | 'checking' | 'available' | 'duplicate' | 'error'>('idle');
+    const phoneCheckSequence = useRef(0);
+    const primaryPhone = form.phone_numbers[0] ?? '';
+
+    useEffect(() => {
+        const sequence = ++phoneCheckSequence.current;
+        if (!/^01[3-9][0-9]{8}$/.test(primaryPhone)) {
+            setPhoneCheck('idle');
+            return;
+        }
+
+        setPhoneCheck('checking');
+        const timer = window.setTimeout(async () => {
+            try {
+                const response = await fetch(`/api/v1/students/admissions/check-phone?phone=${encodeURIComponent(primaryPhone)}`, {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                });
+                if (!response.ok) throw new Error('Phone check failed');
+                const result = await response.json() as { available: boolean };
+                if (phoneCheckSequence.current === sequence) setPhoneCheck(result.available ? 'available' : 'duplicate');
+            } catch {
+                if (phoneCheckSequence.current === sequence) setPhoneCheck('error');
+            }
+        }, 400);
+
+        return () => window.clearTimeout(timer);
+    }, [primaryPhone]);
 
     function update<K extends keyof AdmissionForm>(field: K, value: AdmissionForm[K]) {
         setForm((current) => ({ ...current, [field]: value }));
@@ -201,8 +229,12 @@ export default function StudentAdmission({ branches, medicalColleges }: Props) {
                                     <p className="mb-1.5 text-xs font-semibold text-slate-600">Phone number<span className="ml-1 text-rose-500">*</span></p>
                                     <div className="space-y-3">
                                         {form.phone_numbers.map((phone, index) => <div key={index} className="flex items-start gap-2">
-                                            <div className="flex-1"><input id={`phone-number-${index}`} type="tel" inputMode="numeric" pattern="01[3-9][0-9]{8}" maxLength={11} value={phone} required={index === 0} onChange={(event) => updatePhoneNumber(index, event.target.value)} aria-label={`Phone number ${index + 1}`} aria-invalid={Boolean(errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers))} placeholder="01XXXXXXXXX (no +88)" className={`h-11 w-full rounded-xl border bg-white px-3 text-sm outline-none transition focus:border-[#008295] focus:ring-3 focus:ring-[#008295]/10 ${errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers) ? 'border-rose-300' : 'border-slate-200'}`} />
+                                            <div className="flex-1"><input id={`phone-number-${index}`} type="tel" inputMode="numeric" pattern="01[3-9][0-9]{8}" maxLength={11} value={phone} required={index === 0} onChange={(event) => updatePhoneNumber(index, event.target.value)} aria-label={`Phone number ${index + 1}`} aria-invalid={Boolean(errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers) || (index === 0 && phoneCheck === 'duplicate'))} placeholder="01XXXXXXXXX (no +88)" className={`h-11 w-full rounded-xl border bg-white px-3 text-sm outline-none transition focus:border-[#008295] focus:ring-3 focus:ring-[#008295]/10 ${errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers) || (index === 0 && phoneCheck === 'duplicate') ? 'border-rose-300' : 'border-slate-200'}`} />
                                                 {(errors[`phone_numbers.${index}`] || (index === 0 && errors.phone_numbers)) && <p className="mt-1 text-xs text-rose-600">{errors[`phone_numbers.${index}`] || errors.phone_numbers}</p>}
+                                                {index === 0 && phoneCheck === 'checking' && <p className="mt-1 text-xs text-slate-500">Checking phone number…</p>}
+                                                {index === 0 && phoneCheck === 'available' && <p className="mt-1 text-xs text-emerald-600">Phone number is available.</p>}
+                                                {index === 0 && phoneCheck === 'duplicate' && <p className="mt-1 text-xs text-rose-600">This phone number is already assigned to another student.</p>}
+                                                {index === 0 && phoneCheck === 'error' && <p className="mt-1 text-xs text-amber-700">Could not check the phone number right now. It will still be checked when you submit.</p>}
                                             </div>
                                             <button type="button" onClick={() => setForm((current) => ({ ...current, phone_numbers: current.phone_numbers.filter((_, phoneIndex) => phoneIndex !== index) }))} disabled={form.phone_numbers.length === 1} aria-label={`Remove phone number ${index + 1}`} className="grid h-11 w-10 place-items-center rounded-xl border border-slate-200 text-slate-400 hover:bg-slate-50 disabled:opacity-40"><Trash2 size={15} /></button>
                                         </div>)}

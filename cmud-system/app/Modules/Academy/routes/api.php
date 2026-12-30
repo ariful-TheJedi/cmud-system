@@ -94,6 +94,8 @@ Route::get('students/{studentCode}/payments', [StudentPaymentHistoryController::
     ->middleware('permission:finance.student_payments.view')->name('students.payments');
 Route::get('students/{studentCode}/payments/summary', [StudentPaymentHistoryController::class, 'summary'])
     ->middleware('permission:finance.student_payments.view')->name('students.payments.summary');
+Route::get('students/admissions/check-phone', [StudentAdmissionController::class, 'checkPhone'])
+    ->middleware('permission:academy.students.admit')->name('students.admissions.check-phone');
 Route::post('students/admissions', [StudentAdmissionController::class, 'store'])
     ->middleware('permission:academy.students.admit')->name('students.admissions.store');
 // Keep the singular path as a compatibility alias for existing admission clients.
@@ -102,6 +104,9 @@ Route::post('student/admission', [StudentAdmissionController::class, 'store'])
 Route::post('students/{studentCode}/enrollments', [StudentEnrollmentController::class, 'store'])
     ->middleware(['permission:academy.enrollments.create', 'throttle:student-payment-submissions'])
     ->name('students.enrollments.store');
+Route::post('students/{studentCode}/certificate-only-enrollments', [StudentEnrollmentController::class, 'storeCertificateOnly'])
+    ->middleware('permission:academy.enrollments.create')
+    ->name('students.certificate-only-enrollments.store');
 
 // Enrollment assignment and status changes are recorded independently per enrollment.
 Route::get('enrollments', [EnrollmentController::class, 'index'])

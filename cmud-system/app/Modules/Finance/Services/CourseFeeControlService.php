@@ -18,6 +18,7 @@ class CourseFeeControlService
     {
         $today = CarbonImmutable::today();
         $courses = DB::table('courses')
+            ->where('certificate_only', false)
             ->when(filled($search), function ($query) use ($search): void {
                 $term = '%'.mb_strtolower(trim((string) $search)).'%';
                 $query->where(fn ($courses) => $courses
@@ -53,6 +54,12 @@ class CourseFeeControlService
 
     public function updateDefaultFee(Course $course, string $amount, int $approvedBy, ?string $effectiveFrom = null): CoursePriceVersion
     {
+        if ($course->certificate_only) {
+            throw ValidationException::withMessages([
+                'amount' => 'Certificate-only courses cannot have a tuition price.',
+            ]);
+        }
+
         $effectiveDate = $effectiveFrom === null
             ? CarbonImmutable::today()
             : CarbonImmutable::parse($effectiveFrom)->startOfDay();

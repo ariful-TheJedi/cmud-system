@@ -32,6 +32,7 @@ class CourseRequest extends FormRequest
         $required = $this->isMethod('POST') ? 'required' : 'sometimes';
         $routeCourse = $this->route('course');
         $course = $routeCourse instanceof Course ? $routeCourse : null;
+        $certificateOnly = $this->boolean('certificate_only', (bool) ($course?->certificate_only ?? false));
         $singleInstituteId = app(SingleInstitutePolicy::class)->currentId();
 
         return [
@@ -40,13 +41,18 @@ class CourseRequest extends FormRequest
             'name' => [$required, 'string', 'max:255'],
             'search' => ['sometimes', 'nullable', 'string', 'max:100'],
             'description' => ['sometimes', 'nullable', 'string'],
-            'duration_months' => [$required, 'integer', 'min:1', 'max:65535'],
-            'completion_period_months' => [$required, 'integer', 'min:1', 'max:65535'],
+            'duration_months' => $certificateOnly
+                ? [$required, 'integer', 'in:0']
+                : [$required, 'integer', 'min:1', 'max:65535'],
+            'completion_period_months' => $certificateOnly
+                ? [$required, 'integer', 'in:0']
+                : [$required, 'integer', 'min:1', 'max:65535'],
             'course_mode' => [$required, Rule::in(['online', 'offline', 'dual'])],
             'status' => [$required, Rule::enum(CourseStatus::class)],
             'structure_type' => ['sometimes', Rule::in(['single', 'semesters'])],
             'single_requires_exam' => ['sometimes', 'boolean'],
             'is_available_for_enrollment' => ['sometimes', 'boolean'],
+            'certificate_only' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
             'subject_ids' => ['sometimes', 'array'],
             'subject_ids.*' => ['integer', 'distinct', 'exists:subjects,id'],
@@ -64,6 +70,7 @@ class CourseRequest extends FormRequest
                 $course = $routeCourse instanceof Course ? $routeCourse : null;
                 $duration = $this->input('duration_months', $course?->duration_months);
                 $completionPeriod = $this->input('completion_period_months', $course?->completion_period_months);
+                $certificateOnly = $this->boolean('certificate_only', (bool) ($course?->certificate_only ?? false));
                 $instituteId = $this->input('institute_id', $routeCourse instanceof Course ? $routeCourse->institute_id : null);
                 $branchIds = $this->input('branch_ids', []);
                 if ($instituteId !== null && is_array($branchIds) && $branchIds !== []) {
@@ -76,7 +83,7 @@ class CourseRequest extends FormRequest
                     }
                 }
 
-                if (is_numeric($duration) && is_numeric($completionPeriod)
+                if (! $certificateOnly && is_numeric($duration) && is_numeric($completionPeriod)
                     && (int) $completionPeriod <= (int) $duration) {
                     $validator->errors()->add(
                         'completion_period_months',

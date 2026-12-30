@@ -641,7 +641,7 @@ export default function Students() {
                     <div className="px-1 pb-4 text-xs text-slate-400"><span>CMUD ERP · Students &amp; Academy</span></div>
                 </div>
             </main>
-            {selectedStudentCode && <StudentDetailModal student={studentDetails} loading={detailLoading} error={detailError} onClose={() => setSelectedStudentCode(null)} />}
+            {selectedStudentCode && <StudentDetailModal student={studentDetails} loading={detailLoading} error={detailError} onClose={() => setSelectedStudentCode(null)} canUpdateStageStatus={can('academy.academic_progress.update_stage_status')} />}
             {editingStudentCode && canUpdateStudent && <StudentEditModal
                 studentCode={editingStudentCode}
                 onClose={() => setEditingStudentCode(null)}
@@ -714,7 +714,7 @@ function StatusPill({ status }: { status: string }) {
     return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${style}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{status}</span>;
 }
 
-function StudentDetailModal({ student, loading, error, onClose }: { student: StudentDetails | null; loading: boolean; error: string; onClose: () => void }) {
+function StudentDetailModal({ student, loading, error, onClose, canUpdateStageStatus }: { student: StudentDetails | null; loading: boolean; error: string; onClose: () => void; canUpdateStageStatus: boolean }) {
     return <div className="fixed inset-0 z-40 flex justify-end bg-[#10233B]/45 backdrop-blur-[1px]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <aside role="dialog" aria-modal="true" aria-labelledby="student-detail-title" className="h-full w-full max-w-4xl overflow-y-auto bg-[#F4F7FA] shadow-2xl">
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4 sm:px-7">
@@ -758,6 +758,9 @@ function StudentDetailModal({ student, loading, error, onClose }: { student: Stu
                         <EnrollmentStatusDetails
                             key={enrollment.enrollment_code}
                             enrollment={enrollment}
+                            permissions={{
+                                updateStageStatus: canUpdateStageStatus,
+                            }}
                         />
                     ))}
                 </section>
@@ -806,12 +809,12 @@ function StudentEditModal({ studentCode, onClose, onUpdated }: { studentCode: st
                     phone_numbers: result.data.phone_numbers?.length ? result.data.phone_numbers : [result.data.phone, result.data.alternative_phone].filter((phone): phone is string => Boolean(phone)),
                     father_name: result.data.father_name,
                     mother_name: result.data.mother_name,
-                    date_of_birth: result.data.date_of_birth,
+                    date_of_birth: toDateInputValue(result.data.date_of_birth),
                     gender: result.data.gender,
                     email: result.data.email,
                     present_address: result.data.present_address,
                     permanent_address: result.data.permanent_address,
-                    admission_date: result.data.admission_date,
+                    admission_date: toDateInputValue(result.data.admission_date),
                     qualification: result.data.qualification,
                     graduation_year: result.data.graduation_year,
                     bmdc_number: result.data.bmdc_number,
@@ -937,6 +940,11 @@ function formatDisplayDate(value: string | null | undefined): string {
               month: 'short',
               year: 'numeric',
           });
+}
+
+/** Convert API date or timestamp values to the format accepted by date inputs. */
+function toDateInputValue(value: string | null | undefined): string {
+    return value ? value.slice(0, 10) : '';
 }
 
 function collectStudentPayments(student: StudentDetails): StudentPaymentRecord[] {

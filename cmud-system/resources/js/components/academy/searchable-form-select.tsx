@@ -52,7 +52,13 @@ export default function SearchableFormSelect({
     const selectedLabel = useMemo(() => options.find((option) => option.value === value)?.label, [options, value]);
     const filteredOptions = useMemo(() => {
         const normalizedQuery = query.trim().toLocaleLowerCase();
-        return normalizedQuery ? options.filter((option) => option.label.toLocaleLowerCase().includes(normalizedQuery)) : options;
+        const compactQuery = normalizedQuery.replace(/[^a-z0-9]/g, '');
+        return normalizedQuery ? options.filter((option) => {
+            const label = option.label.toLocaleLowerCase();
+            const compactLabel = label.replace(/[^a-z0-9]/g, '');
+
+            return label.includes(normalizedQuery) || (compactQuery !== '' && compactLabel.includes(compactQuery));
+        }) : options;
     }, [options, query]);
 
     function handleSearch(event: ChangeEvent<HTMLInputElement>) {
