@@ -32,10 +32,10 @@ class AcademyCatalogService
                 'subjects:id,code,name',
                 'stages.subjects:id,code,name',
                 'batches:id,course_id,branch_id,code,name,status',
-                'batches.branch:id,name',
+                'batches.branch:id,name,is_active',
                 'priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status',
             ])
-            ->when(Schema::hasTable('course_branch'), fn ($query) => $query->with('branches:id,institute_id,name'))
+            ->when(Schema::hasTable('course_branch'), fn ($query) => $query->with('branches:id,institute_id,name,is_active'))
             ->orderBy('name')
             ->paginate($perPage);
 
@@ -60,11 +60,11 @@ class AcademyCatalogService
             'batches' => fn ($query) => $query
                 ->select('id', 'course_id', 'branch_id', 'code', 'name', 'status', 'starts_on', 'capacity')
                 ->withCount(['currentlyEnrolledStudents as enrolled_students_count']),
-            'batches.branch:id,name',
+            'batches.branch:id,name,is_active',
             'priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status',
         ];
         if (Schema::hasTable('course_branch')) {
-            $relations[] = 'branches:id,institute_id,name';
+            $relations[] = 'branches:id,institute_id,name,is_active';
         }
         $course->load($relations);
         if (! Schema::hasTable('course_branch')) {
@@ -157,7 +157,9 @@ class AcademyCatalogService
             // Keep reusable module links in the course pivot, never on subject rows.
             $subjectIds = $data['subject_ids'] ?? null;
             $branchIds = $data['branch_ids'] ?? null;
-            unset($data['subject_ids'], $data['branch_ids']);
+            $structureType = $data['structure_type'] ?? 'semesters';
+            $singleRequiresExam = (bool) ($data['single_requires_exam'] ?? false);
+            unset($data['subject_ids'], $data['branch_ids'], $data['structure_type'], $data['single_requires_exam']);
 
             $status = $data['status'] ?? (($data['is_active'] ?? true) ? 'active' : 'inactive');
             $data['status'] = $status;
@@ -168,11 +170,14 @@ class AcademyCatalogService
 
             $data['institute_id'] = $this->instituteProfile->requireCurrent()->id;
             $course = Course::query()->create($data);
-            if ($subjectIds !== null) {
+            if ($subjectIds !== null && $structureType !== 'single') {
                 $course->subjects()->sync($subjectIds);
             }
             if ($branchIds !== null) {
                 $this->syncCourseBranches($course, $branchIds);
+            }
+            if ($structureType === 'single') {
+                $this->ensureSingleSemesterWithExam($course, $subjectIds ?? [], $singleRequiresExam);
             }
             $relations = ['subjects:id,code,name'];
             if (Schema::hasTable('course_branch')) {
@@ -195,7 +200,11 @@ class AcademyCatalogService
             $course = Course::query()->lockForUpdate()->findOrFail($course->id);
             $subjectIds = $data['subject_ids'] ?? null;
             $branchIds = $data['branch_ids'] ?? null;
-            unset($data['subject_ids'], $data['branch_ids'], $data['institute_id']);
+            $structureType = $data['structure_type'] ?? null;
+            $singleRequiresExam = array_key_exists('single_requires_exam', $data)
+                ? (bool) $data['single_requires_exam']
+                : null;
+            unset($data['subject_ids'], $data['branch_ids'], $data['institute_id'], $data['structure_type'], $data['single_requires_exam']);
 
             if (isset($data['status'])) {
                 $data['is_active'] = $data['status'] === 'active';
@@ -211,8 +220,15 @@ class AcademyCatalogService
                 && ($course->getRawOriginal('status') !== 'active' || ! $course->is_active);
             $openingEnrollment = ! $course->is_available_for_enrollment && (bool) ($data['is_available_for_enrollment'] ?? false);
             app(CertificateCourseReadinessPolicy::class)->assertCanActivate($course, $activating, $openingEnrollment);
+            if ($structureType === 'single'
+                && $course->stages()->where('code', '!=', 'COURSE-SINGLE-SEMESTER')->exists()
+                && DB::table('enrollments')->where('course_id', $course->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'structure_type' => 'Course structure cannot change to a single semester after students are enrolled.',
+                ]);
+            }
             $course->update($data);
-            if ($subjectIds !== null) {
+            if ($subjectIds !== null && $structureType !== 'single') {
                 $currentSubjectIds = $course->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->sort()->values()->all();
                 $requestedSubjectIds = collect($subjectIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
                 if ($course->enrollments()->exists() && $currentSubjectIds !== $requestedSubjectIds) {
@@ -222,8 +238,25 @@ class AcademyCatalogService
                 }
                 $course->subjects()->sync($subjectIds);
             }
+            if ($structureType === 'single') {
+                $singleSemester = $course->stages()->where('code', 'COURSE-SINGLE-SEMESTER')->first();
+                $currentSubjectIds = $singleSemester === null
+                    ? $course->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->sort()->values()->all()
+                    : $singleSemester->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+                $requestedSubjectIds = collect($subjectIds ?? [])->map(fn ($id) => (int) $id)->sort()->values()->all();
+                if ($course->enrollments()->exists() && $currentSubjectIds !== $requestedSubjectIds) {
+                    throw ValidationException::withMessages([
+                        'subject_ids' => 'Course module assignments cannot change after students are enrolled.',
+                    ]);
+                }
+            }
             if ($branchIds !== null) {
                 $this->syncCourseBranches($course, $branchIds);
+            }
+            if ($structureType === 'single') {
+                $existingSingleStage = $course->stages()->where('code', 'COURSE-SINGLE-SEMESTER')->first();
+                $requiresExam = $singleRequiresExam ?? (bool) ($existingSingleStage?->requires_exam ?? false);
+                $this->ensureSingleSemesterWithExam($course, $subjectIds ?? [], $requiresExam);
             }
             $relations = ['subjects:id,code,name'];
             if (Schema::hasTable('course_branch')) {
@@ -267,7 +300,7 @@ class AcademyCatalogService
     /** @param array<string, mixed> $data */
     public function createBatch(array $data): Batch
     {
-        $this->assertBatchBranchBelongsToCourse((int) $data['course_id'], (int) $data['branch_id']);
+        $this->assertBatchBranchBelongsToCourse((int) $data['course_id'], (int) $data['branch_id'], true);
         $this->assertBranchAssignedToCourse((int) $data['course_id'], (int) $data['branch_id']);
 
         return Batch::query()->create($data)->load(['course:id,code,name', 'branch:id,name']);
@@ -278,8 +311,9 @@ class AcademyCatalogService
     {
         $courseId = (int) ($data['course_id'] ?? $batch->course_id);
         $branchId = (int) ($data['branch_id'] ?? $batch->branch_id);
-        $this->assertBatchBranchBelongsToCourse($courseId, $branchId);
-        if ($courseId !== (int) $batch->course_id || $branchId !== (int) $batch->branch_id) {
+        $branchChanged = $courseId !== (int) $batch->course_id || $branchId !== (int) $batch->branch_id;
+        $this->assertBatchBranchBelongsToCourse($courseId, $branchId, $branchChanged);
+        if ($branchChanged) {
             $this->assertBranchAssignedToCourse($courseId, $branchId);
         }
         if ($batch->enrollments()->exists()
@@ -433,16 +467,22 @@ class AcademyCatalogService
         return true;
     }
 
-    private function assertBatchBranchBelongsToCourse(int $courseId, int $branchId): void
+    private function assertBatchBranchBelongsToCourse(int $courseId, int $branchId, bool $requireActive = false): void
     {
         $courseInstituteId = Course::query()->whereKey($courseId)->value('institute_id');
-        $branchInstituteId = Branch::query()->whereKey($branchId)->value('institute_id');
+        $branchQuery = Branch::query()->whereKey($branchId);
+        if ($requireActive) {
+            $branchQuery->where('is_active', true);
+        }
+        $branchInstituteId = $branchQuery->value('institute_id');
 
         if ($courseInstituteId === null || $branchInstituteId === null
             || (int) $courseInstituteId !== (int) ($this->instituteProfile->id() ?? 0)
             || (int) $courseInstituteId !== (int) $branchInstituteId) {
             throw ValidationException::withMessages([
-                'branch_id' => 'The selected branch and course must belong to the configured institute.',
+                'branch_id' => $requireActive
+                    ? 'Choose an active branch from the configured institute for a new batch.'
+                    : 'The selected branch and course must belong to the configured institute.',
             ]);
         }
 
@@ -483,6 +523,90 @@ class AcademyCatalogService
             throw ValidationException::withMessages([
                 'branch_id' => 'Assign the branch to the course before creating a batch for it.',
             ]);
+        }
+    }
+
+    /** No-semester courses use one database semester to hold modules and its optional exam requirement. */
+    private function ensureSingleSemesterWithExam(Course $course, array $subjectIds, bool $requiresExam): void
+    {
+        $stage = $course->stages()->where('code', 'COURSE-SINGLE-SEMESTER')->first();
+        if ($stage === null) {
+            foreach ($course->stages()->get() as $existingStage) {
+                if ($existingStage->studentStageRecords()->exists()
+                    || $existingStage->studentExpensePriceVersions()->exists()) {
+                    throw ValidationException::withMessages([
+                        'structure_type' => 'This course already has academic or fee history that prevents changing its structure.',
+                    ]);
+                }
+
+                $existingStage->subjects()->detach();
+                $existingStage->delete();
+            }
+
+            $stage = $course->stages()->create([
+                'code' => 'COURSE-SINGLE-SEMESTER',
+                'name' => 'Semester 1',
+                'sequence_number' => 1,
+                'duration_months' => max(1, (int) $course->duration_months),
+                'description' => 'Single-semester course represented by one module semester.',
+                'is_active' => true,
+                'is_mandatory' => true,
+                'requires_exam' => $requiresExam,
+                'certificate_enabled' => false,
+            ]);
+        }
+
+        if ((bool) $stage->requires_exam !== $requiresExam) {
+            $stage->update(['requires_exam' => $requiresExam]);
+        }
+        $stage->subjects()->sync($subjectIds);
+
+        if ($requiresExam) {
+            $enrollments = DB::table('enrollments as e')
+                ->join('batches as b', 'b.id', '=', 'e.batch_id')
+                ->where('e.course_id', $course->id)
+                ->whereIn('e.status', ['enrolled', 'ongoing'])
+                ->whereNotExists(fn ($query) => $query->selectRaw('1')
+                    ->from('student_stage_records')
+                    ->whereColumn('student_stage_records.enrollment_id', 'e.id')
+                    ->where('student_stage_records.course_stage_id', $stage->id))
+                ->get(['e.id', 'e.batch_id', 'e.starts_on', 'b.starts_on as batch_starts_on']);
+
+            foreach ($enrollments as $enrollment) {
+                $startedOn = $enrollment->starts_on ?: $enrollment->batch_starts_on;
+                $expectedCompletionOn = $startedOn === null
+                    ? null
+                    : \Illuminate\Support\Carbon::parse((string) $startedOn)
+                        ->addMonthsNoOverflow(max(1, (int) $course->duration_months))
+                        ->toDateString();
+                $recordNow = now();
+                $recordId = DB::table('student_stage_records')->insertGetId([
+                    'enrollment_id' => $enrollment->id,
+                    'course_stage_id' => $stage->id,
+                    'batch_id' => $enrollment->batch_id,
+                    'started_on' => $startedOn,
+                    'expected_completion_on' => $expectedCompletionOn,
+                    'completed_on' => null,
+                    'status' => 'ongoing',
+                    'notes' => null,
+                    'created_at' => $recordNow,
+                    'updated_at' => $recordNow,
+                ]);
+                DB::table('student_stage_histories')->insert([
+                    'enrollment_id' => $enrollment->id,
+                    'student_stage_record_id' => $recordId,
+                    'actor_user_id' => auth()->id(),
+                    'event_type' => 'created',
+                    'old_values' => null,
+                    'new_values' => json_encode([
+                        'course_stage_id' => $stage->id,
+                        'status' => 'ongoing',
+                    ], JSON_THROW_ON_ERROR),
+                    'reason' => 'Created the single-semester exam stage for an existing active enrollment.',
+                    'created_at' => $recordNow,
+                    'updated_at' => $recordNow,
+                ]);
+            }
         }
     }
 

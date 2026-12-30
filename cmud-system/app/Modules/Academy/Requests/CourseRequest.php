@@ -44,6 +44,8 @@ class CourseRequest extends FormRequest
             'completion_period_months' => [$required, 'integer', 'min:1', 'max:65535'],
             'course_mode' => [$required, Rule::in(['online', 'offline', 'dual'])],
             'status' => [$required, Rule::enum(CourseStatus::class)],
+            'structure_type' => ['sometimes', Rule::in(['single', 'semesters'])],
+            'single_requires_exam' => ['sometimes', 'boolean'],
             'is_available_for_enrollment' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
             'subject_ids' => ['sometimes', 'array'],

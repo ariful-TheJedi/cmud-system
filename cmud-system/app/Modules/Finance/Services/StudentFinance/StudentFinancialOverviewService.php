@@ -204,6 +204,7 @@ class StudentFinancialOverviewService
 
         $enrollment->load(['tuitionPayments' => fn ($query) => $query->orderByDesc('paid_at'), 'tuitionPayments.paymentMethod:id,name']);
         $tuition = $enrollment->hasTuition() ? $enrollment : null;
+        $tuitionStatus = $tuition === null ? null : $this->tuitionBillStatus($tuition);
         $tuitionPayments = $enrollment->tuitionPayments->map(fn (StudentTuitionPayment $payment): array => [
             'payment_number' => $payment->payment_number,
             'amount' => $this->formatCents($this->toCents($payment->amount)),
@@ -226,7 +227,7 @@ class StudentFinancialOverviewService
             ...$summary,
             'bill' => $tuition ? [
                 'tuition_number' => $tuition->tuition_number,
-                'status' => (string) $tuition->getRawOriginal('tuition_status'),
+                'status' => $tuitionStatus,
                 'is_cancelled' => $this->isCancelled($tuition),
                 'original_amount' => (string) $tuition->tuition_original_amount,
                 'approved_waiver' => $this->formatCents($this->tuitionWaiverCents($tuition)),
@@ -334,6 +335,24 @@ class StudentFinancialOverviewService
         }
 
         return $paidCents === 0 ? 'unpaid' : 'partial';
+    }
+
+    private function tuitionBillStatus(Enrollment $tuition): string
+    {
+        if ($this->isCancelled($tuition)) {
+            return 'cancelled';
+        }
+
+        $payable = max(
+            0,
+            $this->toCents($tuition->tuition_original_amount) - $this->tuitionWaiverCents($tuition),
+        );
+        $paid = $tuition->tuitionPayments
+            ->filter(fn (StudentTuitionPayment $payment): bool => $payment->getRawOriginal('status') === 'confirmed')
+            ->sum(fn (StudentTuitionPayment $payment): int => $this->toCents($payment->amount));
+        $due = max(0, $payable - $paid);
+
+        return $this->financialStatus($paid, $due, $due > 0 && $this->isPastDue($tuition->getRawOriginal('tuition_due_on')));
     }
 
     private function tuitionWaiverCents(Enrollment $tuition): int

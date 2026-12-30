@@ -51,40 +51,54 @@ class CourseFeeControlService
             ]);
     }
 
-    public function updateDefaultFee(Course $course, string $amount, int $approvedBy): CoursePriceVersion
+    public function updateDefaultFee(Course $course, string $amount, int $approvedBy, ?string $effectiveFrom = null): CoursePriceVersion
     {
-        return DB::transaction(function () use ($course, $amount, $approvedBy): CoursePriceVersion {
+        $effectiveDate = $effectiveFrom === null
+            ? CarbonImmutable::today()
+            : CarbonImmutable::parse($effectiveFrom)->startOfDay();
+
+        return DB::transaction(function () use ($course, $amount, $approvedBy, $effectiveDate): CoursePriceVersion {
             Course::query()->whereKey($course->id)->lockForUpdate()->firstOrFail();
-            $today = CarbonImmutable::today();
-            $activeVersion = $course->priceVersions()
+            $approvedVersions = $course->priceVersions()
                 ->whereNull('branch_id')
                 ->where('status', 'approved')
-                ->whereDate('effective_from', '<=', $today)
-                ->where(fn ($query) => $query->whereNull('effective_to')->orWhereDate('effective_to', '>=', $today))
-                ->orderByDesc('effective_from')
+                ->orderBy('effective_from')
+                ->orderBy('version_number')
                 ->lockForUpdate()
-                ->first();
+                ->get();
 
-            if ($activeVersion && bccomp((string) $activeVersion->amount, $amount, 2) === 0) {
-                return $activeVersion;
-            }
-
-            if ($activeVersion && $activeVersion->effective_from->isSameDay($today)) {
-                // Keep the same-day version stable when already referenced by an enrollment.
-                if ($activeVersion->enrollments()->exists()) {
+            $sameDateVersion = $approvedVersions->first(
+                fn (CoursePriceVersion $version): bool => $version->effective_from->isSameDay($effectiveDate),
+            );
+            if ($sameDateVersion !== null) {
+                if (bccomp((string) $sameDateVersion->amount, $amount, 2) === 0) {
+                    return $sameDateVersion;
+                }
+                if ($sameDateVersion->enrollments()->exists()) {
                     throw ValidationException::withMessages([
-                        'amount' => 'This fee version is already used by an enrollment. Try again tomorrow to preserve its history.',
+                        'amount' => 'This fee version is already used by an enrollment and cannot be changed.',
                     ]);
                 }
 
-                $activeVersion->update(['amount' => $amount, 'approved_by' => $approvedBy, 'approved_at' => now()]);
+                $sameDateVersion->update(['amount' => $amount, 'approved_by' => $approvedBy, 'approved_at' => now()]);
 
-                return $activeVersion->refresh();
+                return $sameDateVersion->refresh();
             }
 
-            if ($activeVersion) {
-                $activeVersion->update(['effective_to' => $today->subDay()]);
+            $previousVersion = $approvedVersions
+                ->filter(fn (CoursePriceVersion $version): bool => $version->effective_from->lessThan($effectiveDate))
+                ->sortByDesc('effective_from')
+                ->first();
+            if ($previousVersion !== null
+                && ($previousVersion->effective_to === null || $previousVersion->effective_to->greaterThanOrEqualTo($effectiveDate))) {
+                $previousVersion->update(['effective_to' => $effectiveDate->subDay()]);
             }
+
+            $nextVersion = $approvedVersions
+                ->filter(fn (CoursePriceVersion $version): bool => $version->effective_from->greaterThan($effectiveDate))
+                ->sortBy('effective_from')
+                ->first();
+            $effectiveTo = $nextVersion?->effective_from->subDay();
 
             $versionNumber = (int) $course->priceVersions()->whereNull('branch_id')->max('version_number') + 1;
 
@@ -92,8 +106,8 @@ class CourseFeeControlService
                 'branch_id' => null,
                 'version_number' => $versionNumber,
                 'amount' => $amount,
-                'effective_from' => $today,
-                'effective_to' => null,
+                'effective_from' => $effectiveDate,
+                'effective_to' => $effectiveTo,
                 'status' => 'approved',
                 'approved_by' => $approvedBy,
                 'approved_at' => now(),

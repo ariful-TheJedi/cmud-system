@@ -27,6 +27,7 @@ type FeeVersion = {
 type CourseOption = {
     id: number;
     name: string;
+    is_available_for_enrollment: boolean;
     price_versions?: FeeVersion[] | null;
     branches?: Array<{ id: number; name: string }> | null;
 };
@@ -237,26 +238,37 @@ export function StudentEnrollmentForm({
     const unavailableCourseIds = new Set(
         studentLookup.student?.unavailable_course_ids.map(Number) ?? [],
     );
-    const branchCourses = (Array.isArray(courses) ? courses : []).filter(
-        (item) => {
-            const hasBranchAssignment = (
-                Array.isArray(item.branches) ? item.branches : []
-            ).some(
-                (assignedBranch) =>
-                    Number(assignedBranch.id) === Number(branchId),
-            );
-            const hasAvailableBranchBatch = batches.some(
-                (batch) =>
-                    Number(batch.course_id) === Number(item.id) &&
-                    Number(batch.branch_id) === Number(branchId),
-            );
+    const branchCourses = (Array.isArray(courses) ? courses : []).map((item) => {
+        const hasBranchAssignment = (
+            Array.isArray(item.branches) ? item.branches : []
+        ).some(
+            (assignedBranch) =>
+                Number(assignedBranch.id) === Number(branchId),
+        );
+        const hasAvailableBranchBatch = batches.some(
+            (batch) =>
+                Number(batch.course_id) === Number(item.id) &&
+                Number(batch.branch_id) === Number(branchId),
+        );
 
-            return (
-                (hasBranchAssignment || hasAvailableBranchBatch) &&
-                !unavailableCourseIds.has(Number(item.id))
-            );
-        },
-    );
+        const alreadyEnrolled = unavailableCourseIds.has(Number(item.id));
+        const offeredAtBranch = hasBranchAssignment || hasAvailableBranchBatch;
+
+        return {
+            ...item,
+            selectable:
+                item.is_available_for_enrollment &&
+                offeredAtBranch &&
+                !alreadyEnrolled,
+            unavailableReason: alreadyEnrolled
+                ? 'Already enrolled'
+                : !item.is_available_for_enrollment
+                  ? 'Not open for enrollment'
+                  : !offeredAtBranch
+                    ? 'Not offered at this branch'
+                    : '',
+        };
+    });
     const eligibleBatches = batches.filter(
         (item) => Number(item.branch_id) === Number(branchId),
     );
@@ -483,18 +495,17 @@ export function StudentEnrollmentForm({
                                 disabled={!branchId}
                                 placeholder="Select course"
                                 searchPlaceholder="Search courses..."
-                                emptyMessage={
-                                    unavailableCourseIds.size > 0
-                                        ? 'The student is already enrolled in all courses offered at this branch.'
-                                        : 'No courses are offered at this branch.'
-                                }
+                                emptyMessage="No active courses are available."
                                 onChange={(value) => {
                                     setCourseId(value);
                                     setBatchId('');
                                 }}
                                 options={branchCourses.map((item) => ({
                                     value: String(item.id),
-                                    label: item.name,
+                                    label: item.selectable
+                                        ? item.name
+                                        : `${item.name} · ${item.unavailableReason}`,
+                                    disabled: !item.selectable,
                                 }))}
                             />
                         </Field>

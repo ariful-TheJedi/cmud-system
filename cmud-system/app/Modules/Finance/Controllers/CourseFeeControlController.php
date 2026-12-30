@@ -20,7 +20,12 @@ class CourseFeeControlController extends Controller
 
     public function update(CourseFeeUpdateRequest $request, Course $course, CourseFeeControlService $fees): JsonResponse
     {
-        $price = $fees->updateDefaultFee($course, (string) $request->validated('amount'), (int) $request->user()->id);
+        $price = $fees->updateDefaultFee(
+            $course,
+            (string) $request->validated('amount'),
+            (int) $request->user()->id,
+            $request->validated('effective_from'),
+        );
 
         return response()->json(['data' => $price]);
     }

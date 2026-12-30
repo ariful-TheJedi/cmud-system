@@ -16,6 +16,7 @@ class CourseFeeUpdateRequest extends FormRequest
     {
         return [
             'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'effective_from' => ['sometimes', 'required', 'date_format:Y-m-d'],
         ];
     }
 }

@@ -6,7 +6,7 @@ import { Head, usePage } from '@inertiajs/react';
 import { BookOpen, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, Eye, GraduationCap, Layers3, LoaderCircle, MapPin, Pencil, Plus, Search, Settings2, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
-type BranchOption = { id: number; name: string };
+type BranchOption = { id: number; name: string; is_active?: boolean };
 type CourseOption = { id: number; code: string; name: string };
 type PickerOption = { id: number; name: string; code?: string; course?: Pick<CourseOption, 'name' | 'code'> };
 type SubjectOption = { id: number; code: string; name: string; courses?: CourseOption[]; course_stages?: Array<{ id: number; code: string; name: string; course?: CourseOption }> };
@@ -63,10 +63,15 @@ function paginationItems(currentPage: number, lastPage: number): Array<number | 
 }
 
 /** Provides API-shaped defaults for the create dialog matching each resource. */
+function todayDate(): string {
+    const date = new Date();
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 function createForm(section: Section): FormState {
     switch (section) {
         case 'courses':
-            return { code: '', name: '', description: '', duration_months: 1, completion_period_months: 2, course_duration: 1, course_duration_unit: 'months', course_validity: 2, course_validity_unit: 'months', structure_type: 'semesters', stages: [{ name: 'Semester 1', duration: 1, duration_unit: 'months', requires_exam: false, certificate_enabled: false, subject_ids: [] }], subject_ids: [], course_mode: 'offline', is_active: true };
+            return { code: '', name: '', description: '', duration_months: 1, completion_period_months: 2, course_duration: 1, course_duration_unit: 'months', course_validity: 2, course_validity_unit: 'months', structure_type: 'semesters', stages: [{ name: 'Semester 1', duration: 1, duration_unit: 'months', requires_exam: false, certificate_enabled: false, subject_ids: [] }], subject_ids: [], course_mode: 'offline', is_active: true, price_effective_from: todayDate() };
         case 'batches':
             return { course_id: '', branch_id: '', code: '', name: '', admission_opens_on: '', admission_closes_on: '', starts_on: '', expected_ends_on: '', capacity: '', status: 'active', notes: '' };
         case 'subjects':
@@ -230,16 +235,19 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                 const course = data as CourseRecord;
                 await loadSubjectOptions();
                 const stages = course.stages ?? [];
+                const singleStage = stages.length === 1 && stages[0].code === 'COURSE-SINGLE-SEMESTER' ? stages[0] : null;
                 form = {
                     ...course,
                     course_duration: course.duration_months,
                     course_duration_unit: 'months',
                     course_validity: course.completion_period_months,
                     course_validity_unit: 'months',
+                    structure_type: stages.length === 0 || (stages.length === 1 && stages[0].code === 'COURSE-SINGLE-SEMESTER') ? 'single' : 'semesters',
+                    single_requires_exam: singleStage?.requires_exam ?? false,
                     // Pre-fill the editable field with the approved default fee active today.
                     default_price: currentCoursePriceVersion(course)?.amount ?? '',
-                    structure_type: stages.length ? 'semesters' : 'single',
-                    stages: stages.map((stage) => ({
+                    price_effective_from: currentCoursePriceVersion(course)?.effective_from.slice(0, 10) ?? todayDate(),
+                    stages: singleStage ? [] : stages.map((stage) => ({
                         id: stage.id,
                         name: stage.name,
                         duration: stage.duration_months,
@@ -248,7 +256,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                         certificate_enabled: stage.certificate_enabled,
                         subject_ids: stage.subjects.map((subject) => subject.id),
                     })),
-                    subject_ids: course.subjects.map((subject) => subject.id),
+                    subject_ids: (singleStage?.subjects ?? course.subjects).map((subject) => subject.id),
                     branch_ids: (course.branches ?? []).map((branch) => branch.id),
                 };
             } else if (section === 'batches') {
@@ -366,7 +374,13 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
             const path = `/api/v1/academy-catalog/${editor.section}${editor.id ? `/${editor.id}` : ''}`;
             let result: { message?: string };
             const coursePrice = editor.section === 'courses' ? String(payload.default_price ?? '').trim() : '';
-            if (editor.section === 'courses') delete payload.default_price;
+            const coursePriceEffectiveFrom = editor.section === 'courses'
+                ? String(payload.price_effective_from ?? '').trim() || todayDate()
+                : todayDate();
+            if (editor.section === 'courses') {
+                delete payload.default_price;
+                delete payload.price_effective_from;
+            }
             if (editor.section === 'teachers') {
                 const formData = new FormData();
                 const teacherPayload = { ...payload };
@@ -390,7 +404,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
             if (editor.section === 'courses' && editor.id !== null && coursePrice !== '') {
                 await apiRequest(`/api/v1/academic-fees/courses/${editor.id}/fee`, {
                     method: 'PUT',
-                    body: JSON.stringify({ amount: coursePrice }),
+                    body: JSON.stringify({ amount: coursePrice, effective_from: coursePriceEffectiveFrom }),
                 });
             }
             if (editor.section === 'courses' && editor.id !== null && Array.isArray(payload.stages)) {
@@ -436,6 +450,8 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
                 course_mode: form.course_mode ?? 'offline',
                 // Courses begin in setup until staff attach an Academic or Main certificate template.
                 status: 'draft',
+                structure_type: form.structure_type ?? 'semesters',
+                single_requires_exam: form.structure_type === 'single' && Boolean(form.single_requires_exam),
                 is_available_for_enrollment: false,
                 subject_ids: form.structure_type === 'single' && Array.isArray(form.subject_ids) ? form.subject_ids : [],
                 branch_ids: Array.isArray(form.branch_ids) ? form.branch_ids : [],
@@ -446,7 +462,7 @@ export default function CatalogPage({ section, branches }: ManagementPageProps &
         if (defaultPrice !== '') {
             await apiRequest(`/api/v1/academic-fees/courses/${course.id}/fee`, {
                 method: 'PUT',
-                body: JSON.stringify({ amount: defaultPrice }),
+                body: JSON.stringify({ amount: defaultPrice, effective_from: String(form.price_effective_from ?? '').trim() || todayDate() }),
             });
         }
 
@@ -778,7 +794,7 @@ function EditorModal({ section, id, form, branches, courses, subjects, saving, e
     const batchBranches = section === 'batches' && id !== null
         ? (form.branch ? [form.branch as BranchOption] : branches.filter((branch) => branch.id === Number(form.branch_id)))
         : selectedBatchCourse
-        ? branches.filter((branch) => (selectedBatchCourse.branches ?? []).some((assignedBranch) => assignedBranch.id === branch.id))
+        ? branches.filter((branch) => branch.is_active && (selectedBatchCourse.branches ?? []).some((assignedBranch) => assignedBranch.id === branch.id && assignedBranch.is_active !== false))
         : [];
 
     function toggleId(field: string, idValue: number, checked: boolean) {
@@ -874,7 +890,8 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
         <div className="grid gap-4 sm:grid-cols-2">
             {input('code', 'Course code', 'text', true)}{input('name', 'Course name', 'text', true)}
             {input('default_price', 'Default course price (BDT)', 'number', false, { min: '0.01', step: '0.01' })}
-            <p className="text-xs text-slate-500 sm:col-span-2">Saving a price creates or updates the approved default fee version. Existing enrollments keep their recorded fee.</p>
+            {input('price_effective_from', 'Effective course price date', 'date')}
+            <p className="text-xs text-slate-500 sm:col-span-2">Saving a price creates or updates the approved default fee version from this date. Existing enrollments keep their recorded fee.</p>
             {durationField('course_duration', 'course_duration_unit', 'Course duration')}{durationField('course_validity', 'course_validity_unit', 'Course validity')}
             <SelectTextField label="Course mode" value={String(form.course_mode ?? 'offline')} options={['online', 'offline', 'dual']} onChange={(value) => onChange('course_mode', value)} />
             <div className="sm:col-span-2">{input('description', 'Description')}</div>
@@ -901,8 +918,9 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
         </section>
         <section className="rounded-2xl border border-slate-200 bg-white p-4">
             <h3 className="text-sm font-semibold text-[#17375C]">Course structure</h3>
-            <p className="mt-1 text-xs text-slate-500">Choose semesters with reusable modules assigned to each, or assign modules directly to a course without semesters.</p>
+            <p className="mt-1 text-xs text-slate-500">Choose multiple semesters with modules assigned to each, or a single module semester.</p>
             <div className="mt-3 flex gap-2">{[['semesters', 'Multiple semesters'], ['single', 'No semesters']].map(([value, label]) => <button key={value} type="button" onClick={() => onChange('structure_type', value)} className={`rounded-lg border px-3 py-2 text-xs font-semibold ${form.structure_type === value ? 'border-[#087586] bg-cyan-50 text-[#087586]' : 'border-slate-200 text-slate-600'}`}>{label}</button>)}</div>
+            {form.structure_type === 'single' && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><BooleanField label="Exam required" checked={Boolean(form.single_requires_exam)} onChange={(checked) => onChange('single_requires_exam', checked)} /><p className="mt-1 text-xs text-slate-600">When enabled, paid active enrollments appear in the exam roster once the course duration is complete.</p></div>}
         </section>
         {form.structure_type === 'semesters' ? <div className="space-y-3">
             {stages.map((stage, index) => <section key={index} className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -953,7 +971,7 @@ function CourseSetupForm({ form, branches, subjects, select, input, onChange, to
             {canAddStage && <button type="button" onClick={() => onChange('stages', [...stages, { name: `Semester ${stages.length + 1}`, duration: 1, duration_unit: 'months', requires_exam: false, certificate_enabled: false, subject_ids: [] }])} className="rounded-lg border border-dashed border-[#087586]/50 px-3 py-2 text-xs font-semibold text-[#087586]">+ Add semester</button>}
         </div> : <CheckList title="Course modules / subjects" options={modules} selected={Array.isArray(form.subject_ids) ? form.subject_ids as number[] : []} onToggle={(id, checked) => toggleId('subject_ids', id, checked)} emptyText="No modules loaded. They can be assigned after the course is created." />}
         <p className="rounded-lg bg-cyan-50 px-3 py-2 text-xs text-cyan-900">Module selection links existing modules to the course or semester. It does not create duplicate module records.</p>
-        {isCreating ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">New courses start as drafts. Add an Academic or Main certificate template in Certificate Management before activating the course.</p> : <BooleanField label="Course is active" checked={Boolean(form.is_active)} onChange={(checked) => onChange('is_active', checked)} />}
+        {isCreating ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">New courses start as drafts. Add an Academic or Main certificate template in Certificate Management before activating the course.</p> : <div className="grid gap-3 sm:grid-cols-2"><BooleanField label="Course is active" checked={Boolean(form.is_active)} onChange={(checked) => onChange('is_active', checked)} /><BooleanField label="Available for student enrollment" checked={Boolean(form.is_available_for_enrollment)} onChange={(checked) => onChange('is_available_for_enrollment', checked)} /></div>}
     </div>;
 }
 

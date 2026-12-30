@@ -30,7 +30,7 @@ class AcademyPageDataService
     public function managementPageData(): array
     {
         return [
-            'branches' => Branch::query()->where('institute_id', $this->instituteProfile->id() ?? 0)->orderBy('name')->get(['id', 'institute_id', 'name']),
+            'branches' => Branch::query()->where('institute_id', $this->instituteProfile->id() ?? 0)->orderBy('name')->get(['id', 'institute_id', 'name', 'is_active']),
         ];
     }
 
@@ -69,18 +69,14 @@ class AcademyPageDataService
         $courseQuery = Course::withoutGlobalScope('assigned_branches')
             ->where('institute_id', $this->instituteProfile->id() ?? 0)
             ->where('is_active', true)
-            ->where('is_available_for_enrollment', true)
             ->where('status', 'active')
             ->orderBy('name');
         if (Schema::hasTable('course_branch')) {
-            $courseQuery->whereHas('branches', fn ($query) => $query->whereIn('branches.id', $branches->pluck('id')))
-                ->with(['branches' => fn ($query) => $query->whereIn('branches.id', $branches->pluck('id'))]);
-        } else {
-            $courseQuery->whereIn('id', $batches->pluck('course_id')->unique());
+            $courseQuery->with(['branches' => fn ($query) => $query->whereIn('branches.id', $branches->pluck('id'))]);
         }
         $courses = $courseQuery
             ->with('priceVersions:id,course_id,branch_id,version_number,amount,effective_from,effective_to,status')
-            ->get(['id', 'name']);
+            ->get(['id', 'name', 'is_available_for_enrollment']);
         if (! Schema::hasTable('course_branch')) {
             $courses->each(function (Course $course) use ($batches, $branches): void {
                 $branchIds = $batches->where('course_id', $course->id)->pluck('branch_id')->unique();
