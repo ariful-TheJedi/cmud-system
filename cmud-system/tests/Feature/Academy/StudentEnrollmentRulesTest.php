@@ -5,6 +5,7 @@ namespace Tests\Feature\Academy;
 use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
 use App\Models\Academy\CoursePriceVersion;
+use App\Models\Academy\CourseStage;
 use App\Models\Academy\Enrollment;
 use App\Models\Academy\Student;
 use App\Models\Finance\PaymentMethod;
@@ -15,6 +16,7 @@ use App\Models\Security\User;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;
 use App\Modules\Finance\Services\StudentFinance\StudentPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -163,6 +165,53 @@ class StudentEnrollmentRulesTest extends TestCase
             'enrollment_date' => '2026-11-20',
             ...$this->initialCashPayment(),
         ])->assertUnprocessable()->assertJsonValidationErrors('enrollment_code');
+    }
+
+    public function test_batch_admission_dates_do_not_block_enrollment_when_the_batch_is_available(): void
+    {
+        $this->batch->update([
+            'admission_opens_on' => '2026-01-01',
+            'admission_closes_on' => '2026-10-31',
+        ]);
+
+        $this->postEnrollment()->assertCreated()
+            ->assertJsonPath('data.enrollment.batch_id', $this->batch->id)
+            ->assertJsonPath('data.enrollment.status', 'enrolled');
+    }
+
+    public function test_paid_single_semester_enrollment_appears_on_the_exam_roster_after_course_duration(): void
+    {
+        $this->travelTo(Carbon::parse('2027-12-31 12:00:00'));
+        $this->batch->update([
+            'starts_on' => '2026-12-01',
+            'expected_ends_on' => '2027-12-01',
+        ]);
+        $stage = CourseStage::query()->create([
+            'course_id' => $this->course->id,
+            'code' => 'COURSE-SINGLE-SEMESTER',
+            'name' => 'Semester 1',
+            'sequence_number' => 1,
+            'duration_months' => 12,
+            'is_active' => true,
+            'is_mandatory' => true,
+            'requires_exam' => true,
+        ]);
+
+        $enrollmentId = $this->postEnrollment()
+            ->assertCreated()
+            ->assertJsonPath('data.enrollment.status', 'enrolled')
+            ->assertJsonPath('data.initial_payment.status', 'confirmed')
+            ->json('data.enrollment.id');
+
+        $this->assertDatabaseHas('student_stage_records', [
+            'enrollment_id' => $enrollmentId,
+            'course_stage_id' => $stage->id,
+            'status' => 'ongoing',
+        ]);
+        $this->getJson('/api/v1/exam-control/students?course_id='.$this->course->id)
+            ->assertOk()
+            ->assertJsonPath('data.0.enrollment_id', $enrollmentId)
+            ->assertJsonPath('data.0.stages.0.exam_eligibility.eligible', true);
     }
 
     public function test_failed_initial_payment_rolls_back_the_enrollment(): void

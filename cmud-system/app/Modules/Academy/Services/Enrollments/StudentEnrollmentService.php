@@ -224,21 +224,6 @@ class StudentEnrollmentService
             if ($lockedStudent->admission_date !== null && $enrollmentDate->lt(Carbon::parse($lockedStudent->getRawOriginal('admission_date'))->startOfDay())) {
                 throw ValidationException::withMessages(['enrollment_date' => 'Enrollment cannot precede the student admission date.']);
             }
-            $opensOn = $batch->getRawOriginal('admission_opens_on');
-            $closesOn = $batch->getRawOriginal('admission_closes_on');
-
-            if ($opensOn !== null && $enrollmentDate->lt(Carbon::parse((string) $opensOn)->startOfDay())) {
-                throw ValidationException::withMessages([
-                    'enrollment_date' => 'Enrollment cannot occur before the batch admission period opens.',
-                ]);
-            }
-
-            if ($closesOn !== null && $enrollmentDate->gt(Carbon::parse((string) $closesOn)->endOfDay())) {
-                throw ValidationException::withMessages([
-                    'enrollment_date' => 'Enrollment cannot occur after the batch admission period closes.',
-                ]);
-            }
-
             $this->integrity->assertCourseAvailable($lockedStudent, (int) $course->id);
 
             if ($batch->capacity !== null) {

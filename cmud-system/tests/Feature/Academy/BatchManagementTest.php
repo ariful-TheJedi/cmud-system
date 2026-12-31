@@ -56,6 +56,27 @@ class BatchManagementTest extends TestCase
         ])->assertOk()->assertJsonPath('data.name', 'Updated Evening Cohort');
     }
 
+    public function test_new_batch_cannot_be_created_at_an_inactive_branch(): void
+    {
+        $batch = $this->batch();
+        $inactiveBranch = Branch::query()->create([
+            'institute_id' => $batch->branch->institute_id,
+            'code' => 'INACTIVE', 'name' => 'Inactive Branch',
+            'phone' => '01700001003', 'address' => 'Inactive branch address',
+            'is_active' => false,
+        ]);
+
+        $this->postJson('/api/v1/academy-catalog/batches', [
+            'course_id' => $batch->course_id,
+            'branch_id' => $inactiveBranch->id,
+            'code' => 'INACTIVE-BRANCH-BATCH',
+            'name' => 'Unavailable Batch',
+            'starts_on' => '2026-01-01',
+            'expected_ends_on' => '2026-07-01',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors('branch_id');
+    }
+
     public function test_batch_search_filters_the_entire_list_by_batch_course_and_branch(): void
     {
         $batch = $this->batch();

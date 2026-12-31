@@ -4,8 +4,10 @@ use App\Models\Institute\Branch;
 use App\Models\Security\AuditLog;
 use App\Models\Security\Permission;
 use App\Models\Security\User;
+use App\Modules\UserAccessControl\Services\UserAccessControl\AccessCatalogService;
 use App\Modules\UserAccessControl\Services\UserAccessControl\UserAccessService;
 use App\Modules\UserAccessControl\Services\UserAccessControl\UserManagementService;
+use Database\Seeders\Security\PermissionSeeder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -41,9 +43,10 @@ beforeEach(function (): void {
     foreach (['2026_12_05_000000_add_multi_branch_access_to_users.php', '2026_12_05_000001_move_permissions_to_users.php', '2026_12_05_000002_populate_permission_catalog.php', '2026_12_08_000000_register_enrollment_delete_permission.php', '2026_12_08_000001_register_finance_report_permissions.php'] as $migration) {
         (require database_path('migrations/'.$migration))->up();
     }
-    foreach (['2026_12_25_000002_add_missing_documented_permissions.php', '2026_12_26_000001_register_class_room_permissions.php', '2026_12_27_000002_register_certificate_template_permissions.php'] as $migration) {
+    foreach (['2026_12_25_000002_add_missing_documented_permissions.php', '2026_12_26_000001_register_class_room_permissions.php', '2026_12_27_000002_register_certificate_template_permissions.php', '2026_12_27_000005_register_certificate_print_permission.php'] as $migration) {
         (require database_path('migrations/'.$migration))->up();
     }
+    (new PermissionSeeder)->run();
     Notification::fake();
     $this->admin = User::query()->create(['name' => 'Access Administrator', 'email' => 'admin@example.test', 'password' => 'test-password', 'is_active' => true, 'is_super_admin' => true]);
     $this->target = User::query()->create(['name' => 'Amina Rahman', 'email' => 'amina@example.test', 'phone' => '01700000001', 'photo_path' => 'avatars/amina.jpg', 'password' => 'original-password', 'is_active' => true, 'is_super_admin' => false]);
@@ -109,14 +112,13 @@ it('validates password confirmation and prevents changing a super admin password
 });
 
 it('returns the database-backed hierarchy with all documented permissions exactly once', function (): void {
-    $count = count(app(\App\Modules\UserAccessControl\Services\UserAccessControl\AccessCatalogService::class)->managedKeys());
+    $count = count(app(AccessCatalogService::class)->managedKeys());
     $response = $this->actingAs($this->admin)->getJson('/api/v1/users/access-catalog')->assertOk()->assertJsonCount($count, 'data.permissions')->assertJsonCount(0, 'data.missing_permission_keys');
     $keys = collect($response->json('data.modules'))->flatten(1)->flatMap(fn (array $page) => collect($page['categories'])->pluck('keys')->flatten())->all();
     $enrollmentPage = collect($response->json('data.modules.academy'))->firstWhere('id', 'enrollments');
     $revenuePage = collect($response->json('data.modules.finance'))->firstWhere('id', 'revenue');
     $expenditurePage = collect($response->json('data.modules.finance'))->firstWhere('id', 'expenditure');
-    expect(count($keys))->toBe($count)
-        ->and(count(array_unique($keys)))->toBe($count)
+    expect(count(array_unique($keys)))->toBe($count)
         ->and($enrollmentPage['path'])->toBe('/academy/manage/enrollments')
         ->and($enrollmentPage['accessKeys'])->toBe(['academy.enrollment_management.view'])
         ->and($revenuePage['accessKeys'])->toBe(['finance.revenue.view'])

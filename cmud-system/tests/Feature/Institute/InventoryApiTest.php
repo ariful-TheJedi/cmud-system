@@ -8,8 +8,10 @@ use App\Models\Institute\Institute;
 use App\Models\Institute\Stock;
 use App\Models\Institute\StockCategory;
 use App\Models\Institute\StockMovement;
+use App\Models\Security\Permission;
 use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -33,6 +35,18 @@ function inventoryApiFixture(): array
         'name' => 'Inventory Operator', 'email' => fake()->unique()->safeEmail(), 'password' => 'password', 'is_active' => true,
         'branch_id' => $branches[0]->id,
     ]);
+    $user->branches()->sync($branches->pluck('id')->all());
+    $permissionIds = Permission::query()
+        ->where('guard_name', 'web')
+        ->whereIn('name', [
+            'institute.inventory.view',
+            'institute.inventory.stocks.create',
+            'institute.inventory.stocks.move',
+            'institute.inventory.assets.create',
+            'institute.inventory.assets.move',
+        ])
+        ->pluck('id');
+    $user->permissions()->sync($permissionIds);
 
     return compact('institute', 'branches', 'stockCategory', 'assetCategory', 'user');
 }
@@ -83,7 +97,7 @@ it('shows legacy movements in their stock branch history when endpoint branch ID
         'source_branch_id' => null,
         'destination_branch_id' => null,
         'recorded_by' => $fixture['user']->id,
-        'transaction_key' => (string) Illuminate\Support\Str::uuid(),
+        'transaction_key' => (string) Str::uuid(),
     ]);
 
     $this->actingAs($fixture['user'])

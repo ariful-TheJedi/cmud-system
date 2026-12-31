@@ -12,6 +12,7 @@ class StatusConstraintTest extends TestCase
     use RefreshDatabase;
 
     private ?int $instituteId = null;
+
     private ?int $branchId = null;
 
     protected function setUp(): void
@@ -80,6 +81,24 @@ class StatusConstraintTest extends TestCase
 
         $this->expectException(QueryException::class);
         $this->assertStatusAccepted('student_stage_records', 'in_progress');
+    }
+
+    public function test_invalid_exam_attempt_status_is_rejected_by_the_database(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->assertExamAttemptAccepted('in_progress');
+    }
+
+    public function test_invalid_exam_result_status_is_rejected_by_the_database(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->assertExamResultAccepted('not_recorded');
+    }
+
+    public function test_invalid_certificate_status_is_rejected_by_the_database(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->assertCertificateStatusAccepted('not_issued');
     }
 
     public function test_reissue_status_rejects_invalid_values_and_self_replacement(): void
@@ -199,6 +218,7 @@ class StatusConstraintTest extends TestCase
     {
         if ($table !== 'student_stage_records') {
             DB::table($table)->insert(['status' => $status]);
+
             return;
         }
 

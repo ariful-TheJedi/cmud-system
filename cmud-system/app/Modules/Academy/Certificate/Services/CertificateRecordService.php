@@ -27,7 +27,7 @@ class CertificateRecordService
         private readonly InstituteProfile $instituteProfile,
     ) {}
 
-    /** Return the institute-wide course filter with branch-scoped batch and roster access. */
+    /** @return array<string, mixed> Institute-wide course filter with branch-scoped batch and roster access. */
     public function options(User $user): array
     {
         $visibleBranchIds = BranchAccess::ids($user);
@@ -68,7 +68,7 @@ class CertificateRecordService
         $page = StudentStageRecord::query()
             ->whereHas('enrollment', fn (Builder $query) => $this->access->scopeEnrollments($query, $user))
             // Passing the latest exam makes the student eligible; the optional semester flag must not hide them.
-            ->whereHas('courseStage', fn (Builder $stage) => $stage->where('is_active', true)->where('certificate_enabled', true))
+            ->whereHas('courseStage', fn (Builder $stage) => $stage->where('is_active', true)->where('requires_exam', true))
             ->where('status', 'completed')
             ->whereHas('latestExam', fn (Builder $exam) => $exam->where('result_status', 'passed'))
             ->whereHas('enrollment', fn (Builder $enrollment) => $enrollment->where(function (Builder $eligibleStudent): void {
@@ -108,7 +108,7 @@ class CertificateRecordService
         return $paginator;
     }
 
-    /** Certificate header counts follow the user's branch scope, independent of roster filters. */
+    /** @return array<string, int> Certificate header counts follow the user's branch scope, independent of roster filters. */
     public function summary(User $user): array
     {
         $certificateQuery = Certificate::query()->where(function (Builder $certificate) use ($user): void {

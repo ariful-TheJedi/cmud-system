@@ -3,6 +3,7 @@
 namespace Tests\Feature\Settings;
 
 use App\Models\Institute\Institute;
+use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -10,6 +11,12 @@ use Tests\TestCase;
 class BranchSettingsTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->actingAs(User::factory()->create(['is_active' => true, 'is_super_admin' => true]));
+    }
 
     public function test_institute_settings_page_is_rendered(): void
     {

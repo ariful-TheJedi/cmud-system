@@ -2,8 +2,12 @@
 
 namespace Tests\Feature\Academy;
 
+use App\Models\Academy\Batch;
 use App\Models\Academy\Course;
+use App\Models\Academy\Enrollment;
+use App\Models\Academy\Student;
 use App\Models\Academy\Subject;
+use App\Models\Institute\Branch;
 use App\Models\Institute\Institute;
 use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -187,6 +191,65 @@ class CourseModuleTeacherAssignmentTest extends TestCase
         ])->assertOk()->assertJsonPath('data.requires_exam', false);
 
         $this->assertDatabaseHas('course_stages', ['id' => $stageId, 'requires_exam' => false]);
+    }
+
+    public function test_single_semester_course_exam_requirement_is_saved_and_existing_active_enrollments_reach_the_exam_roster(): void
+    {
+        $institute = $this->createInstitute();
+        $course = $this->createCourse($institute, 'SINGLE-SEMESTER-EXAM-COURSE');
+        $subjectId = (int) $this->postJson('/api/v1/academy-catalog/subjects', [
+            'code' => 'SINGLE-SEMESTER-EXAM-MODULE', 'name' => 'Single Semester Exam Module',
+        ])->assertCreated()->json('data.id');
+        $course->subjects()->attach($subjectId);
+        $branch = Branch::query()->create([
+            'institute_id' => $institute->id, 'code' => 'SINGLE-EXAM-BRANCH', 'name' => 'Single Exam Branch',
+            'phone' => '01700001004', 'address' => 'Single exam test branch', 'is_active' => true,
+        ]);
+        $course->branches()->attach($branch->id);
+        $batch = Batch::query()->create([
+            'course_id' => $course->id, 'branch_id' => $branch->id,
+            'code' => 'SINGLE-EXAM-BATCH', 'name' => 'Single Exam Batch',
+            'starts_on' => now()->subMonths(8)->toDateString(),
+            'expected_ends_on' => now()->subMonths(2)->toDateString(), 'status' => 'active',
+        ]);
+        $student = Student::query()->create([
+            'institute_id' => $institute->id, 'admission_branch_id' => $branch->id,
+            'student_code' => 'SINGLE-EXAM-STUDENT', 'admission_date' => now()->subYear()->toDateString(),
+            'full_name' => 'Single Semester Exam Student', 'phone' => '01700001005', 'status' => 'active',
+        ]);
+        $enrollment = Enrollment::query()->create([
+            'enrollment_code' => 'SINGLE-EXAM-ENROLLMENT', 'student_id' => $student->id,
+            'course_id' => $course->id, 'branch_id' => $branch->id, 'batch_id' => $batch->id,
+            'enrollment_date' => now()->subMonths(8)->toDateString(),
+            'starts_on' => now()->subMonths(8)->toDateString(),
+            'expected_completion_on' => now()->subMonths(2)->toDateString(),
+            'completion_deadline_on' => now()->addMonths(1)->toDateString(),
+            'status' => 'ongoing', 'is_active' => true,
+        ]);
+
+        $this->putJson('/api/v1/academy-catalog/courses/'.$course->id, [
+            'structure_type' => 'single', 'single_requires_exam' => true, 'subject_ids' => [$subjectId],
+        ])->assertOk();
+
+        $stage = $course->stages()->where('code', 'COURSE-SINGLE-SEMESTER')->firstOrFail();
+        $this->assertTrue($stage->requires_exam);
+        $this->assertDatabaseHas('course_stage_subject', ['course_stage_id' => $stage->id, 'subject_id' => $subjectId]);
+        $this->assertDatabaseHas('student_stage_records', [
+            'enrollment_id' => $enrollment->id,
+            'course_stage_id' => $stage->id,
+            'status' => 'ongoing',
+        ]);
+        $this->getJson('/api/v1/exam-control/students?course_id='.$course->id)
+            ->assertOk()
+            ->assertJsonPath('data.0.enrollment_id', $enrollment->id)
+            ->assertJsonPath('data.0.stages.0.exam_eligibility.eligible', true);
+
+        $this->putJson('/api/v1/academy-catalog/courses/'.$course->id, [
+            'structure_type' => 'single', 'single_requires_exam' => false, 'subject_ids' => [$subjectId],
+        ])->assertOk();
+        $this->assertDatabaseHas('course_stages', ['id' => $stage->id, 'requires_exam' => false]);
+        $this->getJson('/api/v1/exam-control/students?course_id='.$course->id)
+            ->assertOk()->assertJsonCount(0, 'data');
     }
 
     private function createInstitute(): Institute

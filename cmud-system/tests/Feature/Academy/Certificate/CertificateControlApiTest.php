@@ -29,7 +29,7 @@ class CertificateControlApiTest extends StudentOverviewTestCase
         $stage = $this->createCourseStage($course, 'CONTROL', 1);
         $stage->update(['requires_exam' => true, 'certificate_enabled' => true]);
         // Passing, not an automatic financial/duration check, admits a row to this workspace.
-        $this->record = $this->createStageRecord($this->enrollment, $stage, $batch, 'CONTROL', 'ongoing');
+        $this->record = $this->createStageRecord($this->enrollment, $stage, $batch, 'CONTROL', 'completed');
         $this->createExam($this->record, 'Final', 1, 'appeared', 'passed');
         $this->createCertificateTemplate($course, 'CONTROL');
         $this->createTuition($this->enrollment, 'CONTROL', '10000.00', '1000.00', true);
@@ -98,7 +98,7 @@ class CertificateControlApiTest extends StudentOverviewTestCase
         $this->assertDatabaseCount('certificate_deliveries', 2);
         $this->assertDatabaseCount('audit_logs', 7);
         $this->assertSame('ongoing', $this->enrollment->fresh()->getRawOriginal('status'));
-        $this->assertSame('ongoing', $this->record->fresh()->getRawOriginal('status'));
+        $this->assertSame('completed', $this->record->fresh()->getRawOriginal('status'));
         $this->getJson($url)->assertOk()->assertJsonPath('data.application.status', 'delivered');
         $this->assertDatabaseCount('audit_logs', 7);
     }

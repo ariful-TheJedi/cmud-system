@@ -49,6 +49,7 @@ beforeEach(function (): void {
         'phone' => '01700000002',
         'address' => 'Main branch address',
     ]);
+    $this->user->branches()->sync([$this->branch->id]);
 
     $this->department = Department::query()->create([
         'institute_id' => $this->institute->id,
@@ -65,6 +66,11 @@ beforeEach(function (): void {
         'designation' => 'Administrator',
         'joining_date' => '2026-01-05',
         'employment_status' => 'active',
+    ]);
+    StuffAssignment::query()->create([
+        'stuff_id' => $this->stuff->id,
+        'branch_id' => $this->branch->id,
+        'department_id' => $this->department->id,
     ]);
 });
 
@@ -219,7 +225,7 @@ it('returns an individual stuff profile and a not found response for an unknown 
         ->assertOk()
         ->assertJsonPath('data.full_name', 'Amina Rahman')
         ->assertJsonPath('data.institute.name', 'Stuff Test Institute')
-        ->assertJsonPath('data.stuff_assignments', [])
+        ->assertJsonPath('data.stuff_assignments.0.branch.id', $this->branch->id)
         ->assertJsonPath('data.teachers', [])
         ->assertJsonPath('data.institute_expenses_count', 0);
 
@@ -241,6 +247,7 @@ it('filters stuff by database ID, code, name, branch, and employment status', fu
         'phone' => '01700000005',
         'address' => 'Uttara branch address',
     ]);
+    $this->user->branches()->syncWithoutDetaching([$secondBranch->id]);
     $secondDepartment = Department::query()->create([
         'institute_id' => $this->institute->id,
         'code' => 'OPS',

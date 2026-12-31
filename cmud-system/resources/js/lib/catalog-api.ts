@@ -1,6 +1,8 @@
 /** Keep failed or cancelled responses out of the catalog's record state. */
 export async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
-    const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
+    const csrfToken = typeof document === 'undefined'
+        ? undefined
+        : document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
     const response = await fetch(url, {
         ...init,
         headers: {

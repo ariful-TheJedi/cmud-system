@@ -5,6 +5,7 @@ use App\Models\Academy\Course;
 use App\Models\Security\Permission;
 use App\Modules\Academy\Certificate\Enums\CertificateTemplateType;
 use App\Modules\Academy\Certificate\Services\CertificatePdfConverter;
+use App\Modules\Academy\Certificate\Services\CertificatePlaceholderService;
 use App\Modules\Academy\Certificate\Services\CertificateTemplateService;
 use App\Modules\Institute\Services\Institute\InstituteProfile;
 use Illuminate\Database\QueryException;
@@ -84,7 +85,7 @@ it('supports multiple academic and extended templates and metadata edits', funct
     $this->get($this->root.'?course_id='.$this->course->id.'&section=extended')->assertInertia(fn (Assert $page) => $page->has('academicTemplates', 2)->has('extendedTemplates', 3)->where('filters.section', 'extended'));
 });
 
-it('normalizes scalar placeholder items during template edits using saved placeholder metadata', function (): void {
+it('rejects scalar placeholder items during template edits', function (): void {
     $this->post($this->root, templatePayload($this->course));
     $template = CertificateTemplate::query()->sole();
     $payload = [
@@ -92,9 +93,7 @@ it('normalizes scalar placeholder items during template edits using saved placeh
         'placeholders' => json_encode(['student_name']),
     ];
 
-    $this->patch(route('academy.certificates.templates.update', $template), $payload)->assertSessionHasNoErrors();
-    expect($template->fresh()->placeholders[0]['key'])->toBe('student_name')
-        ->and($template->fresh()->placeholders[0]['required'])->toBeTrue();
+    $this->patch(route('academy.certificates.templates.update', $template), $payload)->assertSessionHasErrors('placeholders');
 });
 
 it('persists JSON placeholder coordinates and styling and returns them to the edit dialog', function (): void {
@@ -116,7 +115,7 @@ it('persists JSON placeholder coordinates and styling and returns them to the ed
 it('rejects invalid payloads with field errors and preserves the selected course', function (string $case): void {
     $payload = templatePayload($this->course);
     $field = match ($case) {
-        'fake' => 'file', 'size' => 'file', 'extension' => 'file', 'duplicate' => 'placeholders.0.key',
+        'fake' => 'file', 'size' => 'file', 'extension' => 'file', 'duplicate' => 'placeholders',
         'json' => 'placeholders', 'classification' => 'document_type', 'default' => 'is_default',
     };
     if ($case === 'fake') {
@@ -184,6 +183,43 @@ it('replaces the file on the same row increments versions and retains every earl
             ->and(Storage::disk('local')->get($oldPath))->toBe($oldBytes);
     }
     Storage::disk('local')->assertExists($firstPath);
+});
+
+it('preserves the enrollment record ID source when editing a template and resolves its numeric value', function (): void {
+    $templatePayload = templatePayload($this->course, [
+        'placeholders' => [[
+            'key' => 'enrollment_record_id', 'label' => 'Enrollment record ID',
+            'value_source' => 'enrollment.id', 'required' => true,
+        ]],
+    ]);
+    $this->post($this->root, $templatePayload)->assertSessionHasNoErrors();
+    $template = CertificateTemplate::query()->sole();
+
+    $this->patch(route('academy.certificates.templates.update', $template), [
+        'name' => $template->name,
+        'document_type' => 'academic',
+        'placeholders' => json_encode([[
+            'key' => 'enrollment_record_id', 'label' => 'Enrollment record ID',
+            'value_source' => 'enrollment.id', 'required' => true,
+        ]], JSON_THROW_ON_ERROR),
+        'is_default' => false,
+    ])->assertSessionHasNoErrors();
+
+    $batch = $this->createBatch($this->course, 'ENROLLMENT-ID-SOURCE');
+    $enrollment = $this->createEnrollment($this->course, $batch, 'ENROLLMENT-ID-SOURCE');
+    $values = app(CertificatePlaceholderService::class)->values(
+        $enrollment,
+        null,
+        null,
+        null,
+        $template->fresh(),
+        ['enrollment_record_id'],
+        [],
+        'placeholders',
+    );
+
+    expect($template->fresh()->placeholders[0]['value_source'])->toBe('enrollment.id')
+        ->and($values['enrollment_record_id'])->toBe((string) $enrollment->id);
 });
 
 it('authorizes private file responses and blocks all actions without grants', function (): void {

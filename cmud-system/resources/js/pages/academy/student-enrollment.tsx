@@ -4,10 +4,6 @@ import FormSelect from '@/components/academy/form-select';
 import SearchableFormSelect from '@/components/academy/searchable-form-select';
 import StatusMessage from '@/components/academy/status-message';
 import { useApi, ApiRequestError } from '@/hooks/use-api';
-import {
-    admissionWindowMessage,
-    isWithinAdmissionWindow,
-} from '@/lib/admission-window';
 import type { BreadcrumbItem } from '@/types';
 import type { BkashVerificationResult } from '@/types/bkash';
 import BkashVerificationStatus from '@/components/academy/bkash-verification-status';
@@ -38,8 +34,6 @@ type BatchOption = {
     course_id: number;
     branch_id: number;
     name: string;
-    admission_opens_on: string | null;
-    admission_closes_on: string | null;
     starts_on: string;
     status: string;
     course: CourseOption;
@@ -363,12 +357,6 @@ export function StudentEnrollmentForm({
     const courseBatches = eligibleBatches.filter(
         (item) => Number(item.course_id) === Number(courseId),
     );
-    const selectedBatch = courseBatches.find(
-        (item) => Number(item.id) === Number(batchId),
-    );
-    const selectedBatchAllowsDate = selectedBatch
-        ? isWithinAdmissionWindow(selectedBatch, enrollmentDate)
-        : false;
     const price = priceFor(
         branchCourses.find((item) => Number(item.id) === Number(courseId)),
         Number(branchId),
@@ -674,19 +662,6 @@ export function StudentEnrollmentForm({
                                 className={inputClass}
                             />
                         </Field>
-                        {selectedBatch && !selectedBatchAllowsDate && (
-                            <div className="sm:col-span-2">
-                                <StatusMessage
-                                    variant="warning"
-                                    title="This batch is outside its admission period."
-                                >
-                                    {admissionWindowMessage(
-                                        selectedBatch,
-                                        enrollmentDate,
-                                    )}
-                                </StatusMessage>
-                            </div>
-                        )}
                         {!courseId && (
                             <p className="text-xs text-slate-500 sm:col-span-2">
                                 Select a course to view its fee for the
@@ -967,7 +942,6 @@ export function StudentEnrollmentForm({
                                 !studentLookup.student
                                     ?.eligible_for_enrollment ||
                                 !branch ||
-                                !selectedBatchAllowsDate ||
                                 !price ||
                                 !paymentMethodId ||
                                 Number(amount) <= 0 ||

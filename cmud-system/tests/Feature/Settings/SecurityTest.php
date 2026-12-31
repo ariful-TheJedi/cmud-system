@@ -5,6 +5,7 @@ namespace Tests\Feature\Settings;
 use App\Models\Security\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 use Tests\TestCase;
@@ -12,6 +13,13 @@ use Tests\TestCase;
 class SecurityTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_passkey_authentication_is_disabled_while_session_login_remains_available(): void
+    {
+        $this->assertFalse(Features::canManagePasskeys());
+        $this->assertTrue(Route::has('login'));
+        $this->assertFalse(Route::has('well-known.passkeys'));
+    }
 
     public function test_security_page_is_displayed()
     {
@@ -21,31 +29,26 @@ class SecurityTest extends TestCase
             'confirm' => true,
             'confirmPassword' => true,
         ]);
-        
-        Features::passkeys([
-            'confirmPassword' => true,
-        ]);
-        
 
         $user = User::factory()->create();
 
         $this->actingAs($user)
-            
+
             ->withSession(['auth.password_confirmed_at' => time()])
-            
+
             ->get(route('security.edit'))
+            ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('security/settings/security')
-                
-                ->where('canManagePasskeys', true)
-                ->where('passkeys', [])
-                
+
+                ->missing('canManagePasskeys')
+                ->missing('passkeys')
+
                 ->where('canManageTwoFactor', true)
                 ->where('twoFactorEnabled', false),
             );
     }
 
-    
     public function test_security_page_requires_password_confirmation_when_enabled()
     {
         $this->skipUnlessFortifyHas(Features::twoFactorAuthentication());
@@ -62,7 +65,6 @@ class SecurityTest extends TestCase
 
         $response->assertRedirect(route('password.confirm'));
     }
-    
 
     public function test_security_page_renders_without_two_factor_when_feature_is_disabled()
     {
@@ -73,17 +75,17 @@ class SecurityTest extends TestCase
         $user = User::factory()->create();
 
         $this->actingAs($user)
-            
+
             ->withSession(['auth.password_confirmed_at' => time()])
-            
+
             ->get(route('security.edit'))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('security/settings/security')
-                
-                ->where('canManagePasskeys', false)
-                ->where('passkeys', [])
-                
+
+                ->missing('canManagePasskeys')
+                ->missing('passkeys')
+
                 ->where('canManageTwoFactor', false)
                 ->missing('twoFactorEnabled')
                 ->missing('requiresConfirmation'),

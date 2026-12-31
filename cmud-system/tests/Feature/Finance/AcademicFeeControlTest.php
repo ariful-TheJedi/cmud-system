@@ -89,6 +89,26 @@ it('closes the previous default fee version when a new fee is saved', function (
     expect($previous->refresh()->effective_to->toDateString())->toBe(now()->subDay()->toDateString());
 });
 
+it('saves the explicitly selected effective date for a course fee', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-31 12:00:00'));
+    $course = createFeeControlCourse('AFEE-EFFECTIVE-DATE', 'Effective Date Course');
+
+    $this->actingAs(createFeeControlUser())
+        ->putJson("/api/v1/academic-fees/courses/{$course->id}/fee", [
+            'amount' => '30000.00',
+            'effective_from' => '2026-08-31',
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.effective_from', '2026-08-31T00:00:00.000000Z');
+
+    $this->assertDatabaseHas('course_price_versions', [
+        'course_id' => $course->id,
+        'amount' => '30000.00',
+        'effective_from' => '2026-08-31 00:00:00',
+        'status' => 'approved',
+    ]);
+});
+
 it('rejects zero or malformed course fees', function (): void {
     $course = createFeeControlCourse('AFEE-003', 'Invalid Fee Course');
 

@@ -34,7 +34,8 @@ class CertificateRegistryTest extends StudentOverviewTestCase
         $batch = $this->createBatch($course, 'REGISTRY');
         $this->enrollment = $this->createEnrollment($course, $batch, 'REGISTRY');
         $courseStage = $this->createCourseStage($course, 'REGISTRY', 1);
-        $this->stage = $this->createStageRecord($this->enrollment, $courseStage, $batch, 'REGISTRY', 'ongoing');
+        $courseStage->update(['requires_exam' => true]);
+        $this->stage = $this->createStageRecord($this->enrollment, $courseStage, $batch, 'REGISTRY', 'completed');
         $this->createExam($this->stage, 'Final', 1, 'appeared', 'passed');
         foreach (['academic', 'testimony', 'transcript'] as $type) {
             $template = $this->createCertificateTemplate($course, 'REGISTRY-'.$type);
@@ -121,7 +122,8 @@ class CertificateRegistryTest extends StudentOverviewTestCase
         $this->issue('academic');
         $this->issue('testimony');
         $semester = $this->createCourseStage($this->enrollment->course, 'REGISTRY-NEXT', 2);
-        $record = $this->createStageRecord($this->enrollment, $semester, $this->enrollment->batch, 'REGISTRY-NEXT', 'ongoing');
+        $semester->update(['requires_exam' => true]);
+        $record = $this->createStageRecord($this->enrollment, $semester, $this->enrollment->batch, 'REGISTRY-NEXT', 'completed');
         $this->createExam($record, 'Next Final', 1, 'appeared', 'passed');
         $this->get('/academy/certificates?passed_page=2&ready_page=2&per_page=1')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('passed.meta.current_page', 2)->where('ready.meta.current_page', 2)

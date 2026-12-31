@@ -182,10 +182,6 @@ return [
         ]),
         
         
-        Features::passkeys([
-            'confirmPassword' => true,
-        ]),
-        
     ],
 
 ];

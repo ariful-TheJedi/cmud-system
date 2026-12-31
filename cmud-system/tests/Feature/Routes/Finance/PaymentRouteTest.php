@@ -9,8 +9,8 @@ class PaymentRouteTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_finance_payment_endpoints_are_not_registered_until_the_module_route_is_implemented(): void
+    public function test_finance_payment_endpoints_require_authentication(): void
     {
-        $this->getJson('/api/v1/finance/payments')->assertNotFound();
+        $this->getJson('/api/v1/finance/payments')->assertUnauthorized();
     }
 }
