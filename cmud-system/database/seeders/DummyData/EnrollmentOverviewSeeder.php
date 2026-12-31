@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders\Development;
+namespace Database\Seeders\DummyData;
 
 use App\Models\Academy\Student;
 use App\Modules\Academy\Services\Enrollments\StudentEnrollmentService;

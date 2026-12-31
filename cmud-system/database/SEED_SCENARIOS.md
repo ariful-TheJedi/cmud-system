@@ -62,7 +62,7 @@ For a new feature, add or update scenarios here rather than adding detailed scen
 
 ### 3.1 Verified support and blockers
 
-Inspection covered the current migrations, Eloquent models, module route files, service/controller locations, existing seeders and the configured PostgreSQL schema. The four module API route files are stubs; no module controllers, services or request validators implement the listed workflows. Student page components exist, but no corresponding web routes/controllers were found. `DatabaseSeeder` currently calls setup/demo seeders that are stubs, apart from reference payment-method setup (which creates nothing if no institute exists). Before this execution, all application tables except `sessions` were empty; two pre-existing runtime session rows were preserved.
+Inspection covered the current migrations, Eloquent models, module route files, service/controller locations, existing seeders and the configured PostgreSQL schema. The four module API route files are stubs; no module controllers, services or request validators implement the listed workflows. Student page components exist, but no corresponding web routes/controllers were found. The default `DatabaseSeeder` runs setup seeders only; fictional/demo data is kept in the optional `Database\\Seeders\\DummyData` namespace. Before this execution, all application tables except `sessions` were empty; two pre-existing runtime session rows were preserved.
 
 | Scenario(s) | Schema support | Implementation support / required correction |
 |---|---|---|
@@ -330,7 +330,7 @@ The following examples define proposed inputs and outcomes, not verified busines
 ### SD-FIN-009 - Shared student expense catalog
 
 - **Feature / route:** `/finance/academic-control`, `GET /api/v1/academic-expenses`.
-- **Seeder:** `Database\Seeders\Finance\StudentExpenseCatalogSeeder` (standalone; local/testing only).
+- **Seeder:** `Database\Seeders\DummyData\StudentExpenseCatalogSeeder` (standalone; local/testing only).
 - **Tables / dependency:** `student_expense_types`, `student_expense_price_versions`, and the existing active `core.operator@example.invalid` approver in `users`.
 - **Dataset:** Fictional BDT prices below. All type institute ownership and price branch/course/stage scopes are null.
 

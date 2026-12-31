@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders\Finance;
+namespace Database\Seeders\Setup;
 
 use App\Models\Finance\PaymentMethod;
 use App\Models\Institute\Institute;

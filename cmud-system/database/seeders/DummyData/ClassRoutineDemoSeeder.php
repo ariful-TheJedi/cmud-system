@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders\Development;
+namespace Database\Seeders\DummyData;
 
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;

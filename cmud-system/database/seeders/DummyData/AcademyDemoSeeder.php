@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders\Academy;
+namespace Database\Seeders\DummyData;
 
 use Illuminate\Database\Seeder;
 

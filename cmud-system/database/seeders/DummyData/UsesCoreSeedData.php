@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders\Development;
+namespace Database\Seeders\DummyData;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;

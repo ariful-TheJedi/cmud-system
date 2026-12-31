@@ -2,7 +2,7 @@
 
 use App\Models\Security\User;
 use Carbon\CarbonImmutable;
-use Database\Seeders\Finance\StudentExpenseCatalogSeeder;
+use Database\Seeders\DummyData\StudentExpenseCatalogSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;

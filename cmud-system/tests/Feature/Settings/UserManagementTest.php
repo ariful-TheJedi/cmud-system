@@ -7,7 +7,7 @@ use App\Models\Security\User;
 use App\Modules\UserAccessControl\Services\UserAccessControl\AccessCatalogService;
 use App\Modules\UserAccessControl\Services\UserAccessControl\UserAccessService;
 use App\Modules\UserAccessControl\Services\UserAccessControl\UserManagementService;
-use Database\Seeders\Security\PermissionSeeder;
+use Database\Seeders\Setup\PermissionSeeder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;

@@ -166,7 +166,14 @@ database/
 ├── SEED_SCENARIOS.md
 └── seeders/
     ├── DatabaseSeeder.php
-    └── Development/
+    ├── Setup/
+    │   ├── SetupSeeder.php
+    │   ├── InitialSuperAdminSeeder.php
+    │   ├── PermissionSeeder.php
+    │   ├── InstituteSetupSeeder.php
+    │   ├── AcademySetupSeeder.php
+    │   └── PaymentMethodSeeder.php
+    └── DummyData/
         ├── CoreDevelopmentSeeder.php
         ├── UsesCoreSeedData.php
         ├── CoreAccessSeeder.php
@@ -177,22 +184,34 @@ database/
         ├── AcademyVolumeSeeder.php
         ├── EnrollmentOverviewSeeder.php
         ├── CoreFinanceSeeder.php
-        └── FinanceVolumeSeeder.php
+        ├── FinanceVolumeSeeder.php
+        ├── DummySeeder.php
+        ├── InstituteDemoSeeder.php
+        ├── AcademyDemoSeeder.php
+        ├── FinanceDemoSeeder.php
+        ├── StockDemoSeeder.php
+        └── StudentExpenseCatalogSeeder.php
 ```
+
+`Setup/` contains the setup entry point and setup seeders. Run its configuration group with `php artisan db:seed --class="Database\\Seeders\\Setup\\SetupSeeder"`. `DummyData/` contains fictional development and demonstration data and is not called by the setup group. `InitialSuperAdminSeeder` is also in `Setup/`, but run it separately because it prompts for the real administrator's credentials: `php artisan db:seed --class="Database\\Seeders\\Setup\\InitialSuperAdminSeeder"`.
+
+`DatabaseSeeder` calls `Setup\\SetupSeeder`, so plain `php artisan db:seed` runs only system setup configuration and never dummy data.
 
 `AcademyFoundationSeeder` requires the Institute anchors (`CMUD-DEV-CORE`, its three development branches, and `DEV-STUFF-002`) and the Access approver (`core.operator@example.invalid`). It fails with the missing lookup keys instead of creating those parent records. It runs `CoreAcademySeeder` followed by `AcademyVolumeSeeder`; the parent and volume seeders reject environments other than `local` and `testing`. The Academy seeder is not wired into `DatabaseSeeder`.
 
-The full development sequence is Access, Institute core, Institute volume, Academy foundation (core anchors then Academy volume), Finance core, and Finance volume. The Institute and Finance volume seeders extend only namespaced volume rows and preserve core scenario identifiers. The explicit full-core command is `php artisan db:seed --class="Database\\Seeders\\Development\\CoreDevelopmentSeeder"`; it is guarded to `local` and `testing` and is not wired into `DatabaseSeeder`. Observed execution and verification are recorded in `SEED_SCENARIOS.md`.
+All fictional/demo seed data lives under `database/seeders/DummyData`. The default `DatabaseSeeder` runs setup seeders only; it does not add dummy operational records. Run the optional demo set explicitly with `php artisan db:seed --class="Database\\Seeders\\DummyData\\DummySeeder"` in a disposable development database.
 
-For the academic and certificate overview on the current student, run `php artisan db:seed --class="Database\\Seeders\\Development\\EnrollmentOverviewSeeder"`. This development-only seeder adds stage records and an ineligible certificate to existing student `202611001` and enrollment `ENR-E3915C70-8950-418A-B55D-F898FF8E19EC`; it does not create another student or enrollment and is not wired into `DatabaseSeeder`.
+The full development sequence is Access, Institute core, Institute volume, Academy foundation (core anchors then Academy volume), Finance core, and Finance volume. The Institute and Finance volume seeders extend only namespaced volume rows and preserve core scenario identifiers. The explicit full-core command is `php artisan db:seed --class="Database\\Seeders\\DummyData\\CoreDevelopmentSeeder"`; it is guarded to `local` and `testing`. Observed execution and verification are recorded in `SEED_SCENARIOS.md`.
 
-For phone-based student identity lookup without enrollment, run `php artisan db:seed --class="Database\\Seeders\\Development\\UnenrolledPhoneIdentityStudentsSeeder"` after the Institute foundation seeder. It creates three fictional Dhaka students whose IDs are `stu` plus their local phone numbers, and it does not create enrollments. This development-only seeder is not wired into `DatabaseSeeder` and may run only in `local` or `testing`.
+For the academic and certificate overview on the current student, run `php artisan db:seed --class="Database\\Seeders\\DummyData\\EnrollmentOverviewSeeder"`. This dummy seeder adds stage records and an ineligible certificate to existing student `202611001` and enrollment `ENR-E3915C70-8950-418A-B55D-F898FF8E19EC`; it does not create another student or enrollment and is not wired into `DatabaseSeeder`.
+
+For phone-based student identity lookup without enrollment, run `php artisan db:seed --class="Database\\Seeders\\DummyData\\UnenrolledPhoneIdentityStudentsSeeder"` after the Institute foundation seeder. It creates three fictional Dhaka students whose IDs are `stu` plus their local phone numbers, and it does not create enrollments. This dummy seeder is not wired into `DatabaseSeeder` and may run only in `local` or `testing`.
 
 ## 7. Scenario linkage and fixed sample records
 
 ### Shared student expense catalog (2026-12-03)
 
-- Entry point: `php artisan db:seed --class="Database\Seeders\Finance\StudentExpenseCatalogSeeder"`.
+- Entry point: `php artisan db:seed --class="Database\Seeders\DummyData\StudentExpenseCatalogSeeder"`.
 - Purpose: populate `/finance/academic-control` through the real `GET /api/v1/academic-expenses` endpoint (scenario `SD-FIN-009`).
 - Tables: six `student_expense_types` and eight `student_expense_price_versions`; `institute_id`, `branch_id`, `course_id`, and `course_stage_id` are null for this shared catalog. The nullable-institute migration must already be applied.
 - Dependency: an active existing `core.operator@example.invalid` user is resolved as the sample approver. No user, institute, branch, bill, or payment is created by this seeder.

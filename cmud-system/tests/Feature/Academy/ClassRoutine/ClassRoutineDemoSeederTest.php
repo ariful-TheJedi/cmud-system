@@ -6,7 +6,7 @@ use App\Models\Institute\Institute;
 use App\Models\Security\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
-use Database\Seeders\Development\ClassRoutineDemoSeeder;
+use Database\Seeders\DummyData\ClassRoutineDemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 

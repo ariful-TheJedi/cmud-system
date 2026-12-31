@@ -1,6 +1,6 @@
 <?php
 
-use Database\Seeders\Development\CoreDevelopmentSeeder;
+use Database\Seeders\DummyData\CoreDevelopmentSeeder;
 use App\Models\Academy\Enrollment;
 use App\Modules\Academy\Services\AcademicProgress\AcademicProgressService;
 use Illuminate\Foundation\Testing\RefreshDatabase;

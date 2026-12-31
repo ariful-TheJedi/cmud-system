@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders\Development;
+namespace Database\Seeders\DummyData;
 
 use App\Models\Institute\Branch;
 use App\Models\Security\Permission;

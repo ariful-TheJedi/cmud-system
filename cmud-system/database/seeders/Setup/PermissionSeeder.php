@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders\Security;
+namespace Database\Seeders\Setup;
 
 use App\Models\Security\Permission;
 use Illuminate\Database\Seeder;

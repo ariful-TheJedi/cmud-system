@@ -3,8 +3,8 @@
 use App\Models\Academy\Enrollment;
 use App\Modules\Academy\Certificate\Services\CertificateOverviewService;
 use App\Modules\Academy\Services\AcademicProgress\AcademicProgressService;
-use Database\Seeders\Development\CoreDevelopmentSeeder;
-use Database\Seeders\Development\EnrollmentOverviewSeeder;
+use Database\Seeders\DummyData\CoreDevelopmentSeeder;
+use Database\Seeders\DummyData\EnrollmentOverviewSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
